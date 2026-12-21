@@ -28,7 +28,7 @@
     budget: 2000000, reservePct: 25, maxPlayerPct: 5, maxPlayerPctStrong: 7.5, maxTypePct: 30,
     safeMinNet: 500, safeMinRoi: 5, slowMinNet: 1000, slowMinRoi: 1.5, reboundMinNet: 1000, reboundMinRoi: 5,
     bidMinPrice: 5000, bidMaxPrice: 65000, bidMinNet: 1000, bidMinRoi: 5, bidMinLiq: 0.5, bidMaxUnder: 10,
-    bidSkipTotw: true, bidPreset: 2, bidSellMode: "median", liveMaxMin: 30, markupMinRoi: 1.5,
+    bidSkipTotw: true, bidPreset: 2, bidSellMode: "median", liveMaxMin: 30, markupMinRoi: 1.5, lazyPct: 8, lazyMinPrice: 2000, lazyFodder: false,
     notify: true, notifyMin: "BUY", positionAlerts: true, planAlerts: true, staleMinutes: 75, popularMaxAgeH: 24, indexMaxAgeH: 3,
   };
   // Rekommenderade budinställningar (se README). Skrivs över en gång för äldre sparade inställningar.
@@ -367,6 +367,40 @@
     return { rows, old, limit, total: pop.items.length };
   }
 
+  // ------------------------------------------------------------ lazy selling
+  // Kort som rör sig mest just nu (uppskattning: hur ofta lägsta pris ändras de senaste 3 h,
+  // eller FUT.GG:s sälj/timme för kort du öppnat). Lazy-pris = marknad + lazyPct %.
+  function lazyList(cards, s, pageVerdicts, nameOf, now, fbPrices, genTs, limit = 60) {
+    const maxPrice = s.budget * s.maxPlayerPctStrong / 100;
+    const rows = [];
+    for (const c of cards || []) {
+      const name = nameOf ? nameOf(c) : c.name;
+      if (!name || /^Kort #/.test(name)) continue;
+      const live = liveFor(c, fbPrices, now, s.liveMaxMin, genTs);
+      const mkt = live ? live.price : c.price;
+      if (!mkt || mkt < s.lazyMinPrice || mkt > maxPrice) continue;
+      if (s.lazyFodder && !(c.rating >= 84 && c.rating <= 88 && mkt <= 15000)) continue;
+      const pv = pageVerdicts && pageVerdicts[c.id] && now - pageVerdicts[c.id].ts < 12 * 3600000 ? pageVerdicts[c.id] : null;
+      const sph = pv && pv.sph != null ? pv.sph : null;
+      const act = sph != null ? Math.min(1, sph / 20) : (c.liq3 ?? c.liq);
+      if (act == null || act < 0.3) continue;
+      let list = roundUp(mkt * (1 + s.lazyPct / 100));
+      if (list <= mkt) list = roundUp(mkt + priceStep(mkt));
+      if (c.p90 && c.price && list > c.p90 * (mkt / c.price) * 1.15) list = roundDown(c.p90 * (mkt / c.price) * 1.15);
+      const netMarket = netProfit(mkt, list);
+      const buyMax = maxBuyFor(list, Math.max(100, list * 0.03));
+      const ch = c.ch || {}, warn = [];
+      if (c.in_packs) warn.push("i packs – fler säljare");
+      if ((ch["6h"] ?? 0) <= -5 || (ch["1h"] ?? 0) < -2) warn.push("faller");
+      if ((c.flags || []).length) warn.push("prisavvikelse");
+      rows.push({ c, name, mkt, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG", list, netMarket,
+        buyMax, netBuyMax: buyMax ? netProfit(buyMax, list) : null, act, sph, warn,
+        rank: act * (warn.length ? 0.6 : 1) });
+    }
+    rows.sort((a, b) => b.rank - a.rank || b.netMarket - a.netMarket);
+    return rows.slice(0, limit);
+  }
+
   // ------------------------------------------------------------ namn i skärmdump (OCR-text)
   function normName(x) {
     return String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
@@ -520,7 +554,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

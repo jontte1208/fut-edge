@@ -448,6 +448,40 @@
     document.querySelectorAll("tbody tr[data-id]").forEach(tr => tr.onclick = () => { S.sel = +tr.dataset.id; location.hash = "#radar"; });
   }
 
+  // ---------------------------------------------------------- lazy selling
+  function viewLazy() {
+    const s = S.settings;
+    const rows = R.lazyList(S.data.cards, s, S.pageVerdicts, nameOf, now(), S.futbinPrices, S.data.generated_at, 60);
+    let h = banners() + `<div class="card"><h2>Lazy selling – kort som rör sig mest just nu</h2>
+      <div class="note">Lista över marknaden och låt köpare som inte jämför priser betala extra. Sökresultaten i spelet visar korten som går ut snart först, så <b>lista på 1 timme</b> – då hamnar ditt kort högt upp i listan sista minuterna. Lista många olika kort (fullt transfer list), och lista om varje timme.</div>
+      <div class="note" style="margin-top:6px"><b>Aktivitet</b> är en uppskattning: hur ofta lägsta pris har ändrats de senaste 3 h (radarn mäter var 10:e min). Kort du öppnat på FUT.GG visar riktiga sälj/timme. Ingen sajt visar exakt försäljningsvolym för alla kort.</div>
+      <div class="form" style="margin-top:8px">
+        <label>Påslag<select id="lz-pct">${[5, 8, 12, 15, 20].map(p => `<option value="${p}"${s.lazyPct === p ? " selected" : ""}>+${p} %</option>`).join("")}</select></label>
+        <label>Lägsta pris<select id="lz-min">${[2000, 5000, 10000, 20000].map(p => `<option value="${p}"${s.lazyMinPrice === p ? " selected" : ""}>${fmt(p)}</option>`).join("")}</select></label>
+        <label class="mut" style="align-self:end"><input type="checkbox" id="lz-fod"${s.lazyFodder ? " checked" : ""}> Bara fodder (84–88, under 15k)</label></div></div>`;
+    if (!rows.length) return h + `<div class="card mut">Inga kort med tillräcklig aktivitet i det spannet just nu.</div>`;
+    h += `<div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Pris nu</th><th>Lista på (1 h)</th><th>Netto om köpt till marknad</th><th>Köp ≤ (3 % vinst)</th><th>Aktivitet</th><th class="hide-m">1h / 6h</th><th class="l">Obs</th></tr></thead><tbody>
+      ${rows.map(r => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(r.c.rarity || "")}</span></td>
+        <td>${fmt(r.mkt)}<br><span class="mut">${r.src}</span></td>
+        <td><b data-copy="${r.list}" style="cursor:pointer">${fmt(r.list)}</b></td>
+        <td class="${r.netMarket >= 0 ? "pos" : "neg"}">${fmt(r.netMarket)}</td>
+        <td><span data-copy="${r.buyMax}" style="cursor:pointer">${fmt(r.buyMax)}</span><br><span class="mut">netto ${fmt(r.netBuyMax)}</span></td>
+        <td>${r.sph != null ? `<b>${r.sph}</b> sälj/h` : `${Math.round(r.act * 100)} %*`}</td>
+        <td class="hide-m">${pct(r.c.ch?.["1h"])} ${pct(r.c.ch?.["6h"])}</td>
+        <td class="l">${r.warn.length ? `<span style="color:#eab308">${esc(r.warn.join(" · "))}</span>` : ""}</td></tr>`).join("")}</tbody></table></div>
+      <div class="note">Netto efter 5 % skatt. Under +5 % blir det ofta minus om du köpte till marknadspris – lazy selling lönar sig främst på kort du fått billigt (bud, packs, SBC-belöningar) eller köpt under "Köp ≤".</div>`;
+    return h;
+  }
+  function bindLazy() {
+    const upd = async patch => { S.settings = Object.assign({}, S.settings, patch); await save("settings", S.settings); render(); };
+    const p = $("#lz-pct"), m = $("#lz-min"), f = $("#lz-fod");
+    if (p) p.onchange = () => upd({ lazyPct: +p.value });
+    if (m) m.onchange = () => upd({ lazyMinPrice: +m.value });
+    if (f) f.onchange = () => upd({ lazyFodder: f.checked });
+    document.querySelectorAll("[data-copy]").forEach(el => el.onclick = e => { e.stopPropagation(); navigator.clipboard.writeText(el.dataset.copy); el.style.color = "#22c55e"; });
+    document.querySelectorAll("tbody tr[data-id]").forEach(tr => tr.onclick = () => { S.sel = +tr.dataset.id; location.hash = "#radar"; });
+  }
+
   // ---------------------------------------------------------- populärt & marknad
   function viewPopular() {
     const reg = regime();
@@ -732,7 +766,7 @@
   const tab = () => {
     const h = location.hash.slice(1);
     if (h.startsWith("card=")) return "radar";
-    return ["radar", "rebound", "bids", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "radar";
+    return ["radar", "rebound", "bids", "lazy", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "radar";
   };
   let lastTab = null;
   async function render() {
@@ -746,6 +780,7 @@
     if (t === "radar") { main.innerHTML = viewRadar(false); bindFilters(); bindTable(); bindDetail(); }
     if (t === "rebound") { main.innerHTML = viewRadar(true); bindFilters(); bindTable(); bindDetail(); }
     if (t === "bids") { main.innerHTML = viewBids(); bindBids(); }
+    if (t === "lazy") { main.innerHTML = viewLazy(); bindLazy(); }
     if (t === "popular") { main.innerHTML = viewPopular(); bindTable(); }
     if (t === "watch") { main.innerHTML = viewWatch(); bindWatch(); }
     if (t === "portfolio") { main.innerHTML = viewPortfolio(); bindPortfolio(); }

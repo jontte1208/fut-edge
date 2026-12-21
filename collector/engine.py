@@ -144,6 +144,10 @@ def series_stats(ts: list[int], prices: list, now: int) -> dict | None:
     # Likviditet (uppskattning): hur ofta lägsta BIN ändras mellan mätningar.
     pairs = list(zip(last24, last24[1:]))
     out["liq"] = round(sum(1 for a, b in pairs if a != b) / len(pairs), 2) if len(pairs) >= 6 else None
+    # Samma sak de senaste 3 timmarna: vad som rör sig just nu.
+    last3 = [p for t, p in pts if t >= cur_ts - 3 * 3600]
+    pairs3 = list(zip(last3, last3[1:]))
+    out["liq3"] = round(sum(1 for a, b in pairs3 if a != b) / len(pairs3), 2) if len(pairs3) >= 5 else None
 
     # Trend: median senaste 24 h mot median 24-72 h bakåt
     older = [p for t, p in pts if cur_ts - WINDOW_H * 3600 <= t < cur_ts - 24 * 3600]

@@ -223,4 +223,19 @@ t("FUTBIN-pris används bara när det är färskare än radarn", () => {
   assert.strictEqual(R.liveFor(c, pc, gen * 1000 + 120000, 30, gen), null);
 });
 
+t("lazy-lista: påslag, aktivitet och varning", () => {
+  const s = R.withDefaults({ bidPreset: 2, lazyPct: 8, budget: 2000000 });
+  const base = { rarity: "Rare", hours: 20, flags: [], ch: { "1h": 0, "6h": 0 }, p90: 40000 };
+  const cards = [
+    Object.assign({ id: 1, name: "Aktiv", rating: 87, price: 30000, liq3: 0.8 }, base),
+    Object.assign({ id: 2, name: "Död", rating: 87, price: 30000, liq3: 0.1 }, base),
+    Object.assign({ id: 3, name: "Packs", rating: 87, price: 30000, liq3: 0.9, in_packs: true }, base),
+  ];
+  const rows = R.lazyList(cards, s, {}, null, Date.now(), {}, null);
+  assert.deepStrictEqual(rows.map(r => r.name), ["Aktiv", "Packs"]);
+  assert.strictEqual(rows[0].list, 32500);                 // 30 000 + 8 % = 32 400 → prissteg 250 uppåt
+  assert.strictEqual(rows[0].netMarket, 32500 - Math.ceil(32500 * 0.05) - 30000);
+  assert.ok(rows[1].warn.length);
+});
+
 console.log(`lib: ${n} tester OK`);
