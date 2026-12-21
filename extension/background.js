@@ -3,13 +3,17 @@
 // GitHub-repo, cachar den och skickar notiser om nya köpsignaler.
 // Gör inga anrop mot EA, FUT.GG eller FUTBIN.
 importScripts("lib.js");
+try { importScripts("token.local.js"); } catch (e) { /* ingen inbyggd token */ }
 
 const FILES = ["cards.json", "paper.json", "latest.json", "backtest.json"];
 const CACHE_MS = 4 * 60 * 1000;
 const memo = {};
 
 async function cfg() {
-  return chrome.storage.sync.get({ repo: "jontte1208/fut-edge", ghToken: "" });
+  const c = await chrome.storage.sync.get({ repo: "jontte1208/fut-edge", ghToken: "" });
+  // Inbyggd token används när ingen är sparad, så att den aldrig behöver skrivas in igen.
+  if (!c.ghToken && self.RADAR_DEFAULT_TOKEN) c.ghToken = self.RADAR_DEFAULT_TOKEN;
+  return c;
 }
 
 async function getFile(file, force) {
