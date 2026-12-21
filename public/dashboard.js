@@ -63,9 +63,10 @@
   const fbUrl = c => (S.futbinMap[c.id] && S.futbinMap[c.id].url) || `https://www.futbin.com/players?search=${encodeURIComponent(c.name || popName(c.id) || "")}`;
   const realized = () => R.stats(S.positions, () => null, now()).realized;
 
-  function rowFor(c, reg) {
+  function rowFor(c, reg, strat) {
     const r = R.bestFor(c, S.data.texts, S.settings, S.pop, reg.state, now());
-    let st = S.f.strat !== "best" ? r.strategies.find(x => x.key === S.f.strat) : r.best;
+    const k = strat || S.f.strat;
+    let st = k !== "best" ? r.strategies.find(x => x.key === k) : r.best;
     st = Object.assign({}, st, { capsText: st.capsText.slice() });
     if (stale() && R.isBuy(st.signal)) { st.signal = "WATCH"; st.capsText.push("datan är för gammal – inga köpsignaler"); }
     const buy = st.buy_now ? st.rec_buy : st.max_buy;
@@ -73,10 +74,10 @@
     return { c, st, all: r.strategies, popRank: r.popRank, qty: q, risk: R.riskOf(c, reg.state), name: nameOf(c) };
   }
 
-  function rows() {
+  function rows(strat) {
     if (!S.data) return [];
     const reg = regime(), f = S.f, minR = R.SIG_RANK[f.minSig] ?? 0;
-    let out = S.data.cards.filter(c => !f.named || c.name || popName(c.id)).map(c => rowFor(c, reg));
+    let out = S.data.cards.filter(c => !f.named || c.name || popName(c.id)).map(c => rowFor(c, reg, strat));
     out = out.filter(r => R.SIG_RANK[r.st.signal] >= minR
       && (!f.q || r.name.toLowerCase().includes(f.q.toLowerCase()))
       && (!f.min || r.c.price >= +f.min) && (!f.max || r.c.price <= +f.max)
@@ -134,13 +135,13 @@
   const currentPrice = id => { const c = S.data && S.data.cards.find(x => String(x.id) === String(id)); return c ? c.price : null; };
 
   // ---------------------------------------------------------- radar
-  function filtersHtml(showView) {
+  function filtersHtml(showView, hideStrat) {
     const f = S.f;
     const groups = S.data ? [...new Set(S.data.cards.map(c => c.group).filter(Boolean))].sort() : [];
     return `<details class="fbox"${window.innerWidth > 640 ? " open" : ""}><summary class="mut">Filter</summary><div class="filters">
       ${showView ? `<select id="f-view"><option value="top"${S.view === "top" ? " selected" : ""}>Topp 10</option><option value="all"${S.view === "all" ? " selected" : ""}>Alla</option></select>` : ""}
       <input id="f-q" placeholder="Sök spelare" value="${esc(f.q)}">
-      <select id="f-strat">${["best", "safe", "slow", "rebound"].map(k => `<option value="${k}"${f.strat === k ? " selected" : ""}>${k === "best" ? "Bästa strategi" : STRAT[k]}</option>`).join("")}</select>
+      ${hideStrat ? "" : `<select id="f-strat">`}${hideStrat ? "" : ["best", "safe", "slow", "rebound"].map(k => `<option value="${k}"${f.strat === k ? " selected" : ""}>${k === "best" ? "Bästa strategi" : STRAT[k]}</option>`).join("") + "</select>"}
       <select id="f-minSig">${["STRONG BUY", "BUY", "WATCH", "HOLD/WAIT", "AVOID"].map(k => `<option${f.minSig === k ? " selected" : ""}>${k}</option>`).join("")}</select>
       <input id="f-min" type="number" placeholder="Pris från" value="${esc(f.min)}"><input id="f-max" type="number" placeholder="Pris till" value="${esc(f.max)}">
       <select id="f-group"><option value="">Alla korttyper</option>${groups.map(g => `<option${f.group === g ? " selected" : ""}>${esc(g)}</option>`).join("")}</select>
@@ -168,8 +169,9 @@
         <td><span class="star${watched.has(String(c.id)) ? " on" : ""}" data-star="${c.id}">★</span></td>
         <td>${r.rank}</td>
         <td class="l"><b>${esc(r.name)}</b> ${c.rating || ""}<br><span class="mut">${esc(c.rarity || "")} · ${STRAT[st.key]}</span></td>
-        <td>${fmt(c.price)}</td><td><b>${fmt(st.max_buy)}</b></td><td class="hide-m">${st.buy_now ? fmt(st.rec_buy) : `<span class="mut">snipa</span>`}</td>
-        <td>${fmt(st.sell)}</td><td class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</td><td>${st.roi != null ? st.roi.toFixed(1) + " %" : "–"}</td>
+        <td>${fmt(c.price)}</td><td>${st.valid ? `<b>${fmt(st.max_buy)}</b>` : `<span class="mut" title="Strategins villkor uppfylls inte – bara ett räkneexempel">${fmt(st.max_buy)}</span>`}</td>
+        <td class="hide-m">${!st.valid ? '<span class="mut">ej giltig</span>' : st.buy_now ? fmt(st.rec_buy) : `<span class="mut">snipa</span>`}</td>
+        <td>${st.valid ? fmt(st.sell) : `<span class="mut">${fmt(st.sell)}</span>`}</td><td class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</td><td>${st.roi != null ? st.roi.toFixed(1) + " %" : "–"}</td>
         <td class="hide-m">${pct(c.ch?.["30m"])}</td><td class="hide-m">${pct(c.ch?.["1h"])}</td><td class="hide-m">${pct(c.ch?.["24h"])}</td>
         <td class="hide-m">${r.popRank ? "#" + r.popRank : c.meta ? `<span class="mut" title="FUT.GG meta-betyg">${c.meta.toFixed(1)}</span>` : '<span class="mut">–</span>'}</td>
         <td class="hide-m r-${r.risk.level}">${r.risk.level}</td><td><b>${st.score}</b><br><span class="mut">${c.rel_label}</span></td>
@@ -288,14 +290,13 @@
   }
 
   function viewRadar(onlyRebound) {
-    if (onlyRebound) S.f.strat = "rebound";
-    let list = rows();
+    let list = rows(onlyRebound ? "rebound" : null);
     _cnt = list.filter(r => R.isBuy(r.st.signal)).length;
     const top = !onlyRebound && S.view === "top";
     if (top) list = list.filter(r => R.SIG_RANK[r.st.signal] >= R.SIG_RANK.WATCH || r.rank <= 10).slice(0, 10);
     const head = onlyRebound
       ? `<div class="card"><h2>Rebound – kort som fallit och bromsar in</h2><div class="note">Ett fall räcker aldrig: kräver bekräftat tak (minst 2 toppar), högre botten, inget pågående fall senaste timmen, inget ras som tyder på ny version/SBC och att hela korttypen inte faller.</div></div>` : "";
-    return banners() + kpis() + detail() + head + filtersHtml(!onlyRebound) + (top ? `<div class="note" style="margin-bottom:6px">Topp 10 efter signal, pålitlighet och score. Byt till "Alla" för hela listan.</div>` : "") + table(list);
+    return banners() + kpis() + detail() + head + filtersHtml(!onlyRebound, onlyRebound) + (top ? `<div class="note" style="margin-bottom:6px">Topp 10 efter signal, pålitlighet och score. Byt till "Alla" för hela listan.</div>` : "") + table(list);
   }
 
   // ---------------------------------------------------------- populärt & marknad
@@ -494,7 +495,6 @@
     const h = location.hash.slice(1);
     if (h.startsWith("card=")) { S.sel = +h.slice(5); history.replaceState(null, "", "#radar"); }
     const t = tab();
-    if (t !== lastTab && t === "radar" && S.f.strat === "rebound" && lastTab === "rebound") S.f.strat = "best";
     lastTab = t;
     if (S.data) header();
     const main = $("#main");
