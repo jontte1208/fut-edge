@@ -37,6 +37,7 @@ DEFAULTS = {
     "safe_min_net": 500,
     "safe_margin_pct": 3.0,
     "slow_min_net": 1000,
+    "slow_min_roi": 1.5,        # dyra kort: minst så här mycket i ROI, annars är risken för stor
     "slow_markup_level": "low",   # low | mid | high inom bandet
     "rebound_min_drop": 8.0,
     "rebound_min_net": 1000,
@@ -52,6 +53,8 @@ MARKUP_BANDS = [
     (70_000, 100_000, 2_500, 4_000),
     (100_000, 200_000, 3_000, 7_000),
 ]
+
+META_POPULAR = 90.0   # FUT.GG:s meta-betyg (gg rating) som räknas som "meta-kort"
 
 WEIGHTS = {"popularity": 20, "trend": 15, "recovery": 15, "liquidity": 15,
            "net": 15, "stability": 10, "market": 10}
@@ -270,7 +273,7 @@ def strategy_slow(s: dict, cfg: dict, adj: dict, popular: bool | None) -> dict:
     sell = round_up(m + mk) if mk else 0
     if sell and sell > s["p90"]:
         sell = round_down(s["p90"])
-    required = cfg["slow_min_net"] * (1 + adj["extra_margin_pct"] / 100)
+    required = max(cfg["slow_min_net"], m * (cfg["slow_min_roi"] + adj["extra_margin_pct"]) / 100)
     out = _pricing(m, sell, required, s) if sell > m else {"market": m, "max_buy": 0, "rec_buy": 0,
                                                              "snipe": 0, "sell": sell, "buy_now": False}
     if not mk:
@@ -288,9 +291,9 @@ def strategy_slow(s: dict, cfg: dict, adj: dict, popular: bool | None) -> dict:
     if popular is False:
         reasons.append("inte bland populära kort")
     out.update({"key": "slow", "label": "SLOW FLIP", "valid": not reasons, "reasons": reasons, "markup": mk,
-                "rule": f"Snipa under marknad, lista +{mk:,} (hypotesband), krav ≥{cfg['slow_min_net']:,} netto".replace(",", " ")})
+                "rule": f"Snipa under marknad, lista +{mk:,} (hypotesband), krav ≥{cfg['slow_min_net']:,} netto och ≥{cfg['slow_min_roi']:g} % ROI".replace(",", " ")})
     if popular is None:
-        out["note"] = "popularitet okänd – öppna FUTBIN Popular med tillägget"
+        out["note"] = "inte bekräftat populärt eller meta – öppna FUTBIN Popular med tillägget"
     return out
 
 
@@ -339,9 +342,15 @@ def clamp(x, lo=0, hi=100):
 
 
 def components(s: dict, strat: dict, regime: dict, popularity_rank: int | None,
-               group_6h: float | None, buy_ok: bool) -> dict:
+               group_6h: float | None, buy_ok: bool, meta_rating: float | None = None) -> dict:
     c = {}
-    c["popularity"] = None if popularity_rank is None else clamp(100 - (popularity_rank - 1) * 2, 20, 100)
+    if popularity_rank is not None:
+        c["popularity"] = clamp(100 - (popularity_rank - 1) * 2, 20, 100)
+    elif meta_rating is not None:
+        # FUT.GG:s meta-betyg som ersättning tills FUTBIN Popular är öppnad: 80 -> 0, 90 -> 65, 95+ -> 100
+        c["popularity"] = clamp((meta_rating - 80) * 6.5)
+    else:
+        c["popularity"] = None
     tr = s["trend"] if s["trend"] is not None else s["ch"]["24h"]
     if tr is None:
         c["trend"] = None
@@ -420,16 +429,20 @@ def signal_for(score: int, strat: dict, rel: int, s: dict, regime: dict, buy_ok:
 
 
 def evaluate(s: dict, *, regime: dict, cfg: dict | None = None, popularity_rank: int | None = None,
-             group_6h: float | None = None, buy_ok: bool = True, known: bool = True) -> dict:
+             group_6h: float | None = None, buy_ok: bool = True, known: bool = True,
+             meta_rating: float | None = None) -> dict:
     cfg = {**DEFAULTS, **(cfg or {})}
     adj = REGIME_ADJ[regime["state"]]
-    popular = None if popularity_rank is None else popularity_rank <= 50
+    meta_ok = meta_rating is not None and meta_rating >= META_POPULAR
+    popular = True if (popularity_rank is not None and popularity_rank <= 50) or meta_ok else \
+        (False if popularity_rank is not None else None)
     strats = [strategy_safe(s, cfg, adj), strategy_slow(s, cfg, adj, popular),
               strategy_rebound(s, cfg, adj, group_6h)]
     rel = reliability(s, known, cfg["stale_minutes"])
     best = None
     for st in strats:
-        comp = components(s, st, regime, popularity_rank, group_6h, buy_ok)
+        comp = components(s, st, regime, popularity_rank, group_6h, buy_ok, meta_rating)
+        st["meta_ok"] = meta_ok
         st["components"] = comp
         st["score"] = combine(comp)
         st["signal"], st["caps"] = signal_for(st["score"], st, rel, s, regime, buy_ok, cfg["stale_minutes"])

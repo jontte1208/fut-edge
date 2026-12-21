@@ -26,7 +26,7 @@
   // ------------------------------------------------------------ inställningar
   const DEFAULT_SETTINGS = {
     budget: 2000000, reservePct: 25, maxPlayerPct: 5, maxPlayerPctStrong: 7.5, maxTypePct: 30,
-    safeMinNet: 500, safeMinRoi: 5, slowMinNet: 1000, reboundMinNet: 1000, reboundMinRoi: 5,
+    safeMinNet: 500, safeMinRoi: 5, slowMinNet: 1000, slowMinRoi: 1.5, reboundMinNet: 1000, reboundMinRoi: 5,
     notify: true, notifyMin: "BUY", staleMinutes: 75, popularMaxAgeH: 24, indexMaxAgeH: 3,
   };
   const withDefaults = s => Object.assign({}, DEFAULT_SETTINGS, s || {});
@@ -68,6 +68,7 @@
       let required = req;
       if (st.key === "safe") required = Math.max(req, (st.sell - tax(st.sell)) - Math.floor((st.sell - tax(st.sell)) / (1 + s.safeMinRoi / 100)));
       if (st.key === "rebound") required = Math.max(req, st.market * s.reboundMinRoi / 100);
+      if (st.key === "slow") required = Math.max(req, st.market * s.slowMinRoi / 100);
       const mb = maxBuyFor(st.sell, required);
       st.max_buy = mb;
       st.rec_buy = Math.min(mb, st.market);
@@ -79,15 +80,16 @@
     // Kortformat (ogiltig sidostrategi) saknar komponenter: behåll motorns score
     if (st.components) {
       const comp = Object.assign({}, st.components);
-      comp.popularity = popularityComponent(popRank);
+      // FUTBIN Popular (om du öppnat den) går före FUT.GG:s meta-betyg från motorn
+      if (popRank != null) comp.popularity = popularityComponent(popRank);
       st.components = comp;
       st.score = combine(comp);
     }
     let sig = signalOf(st.score);
     if (!st.valid) sig = (strat.signal === "AVOID" || st.score < 60) ? "AVOID" : "HOLD/WAIT";
     if (isBuy(sig) && caps.length) sig = "WATCH";
-    if (isBuy(sig) && st.key === "slow" && popRank == null) {
-      sig = "WATCH"; caps.push("inte bekräftad som populär – öppna FUTBIN Popular");
+    if (isBuy(sig) && st.key === "slow" && popRank == null && !st.meta_ok) {
+      sig = "WATCH"; caps.push("inte bekräftat populärt eller meta – öppna FUTBIN Popular");
     }
     if (isBuy(sig) && regimeState === "MARKET CRASH") { sig = "WATCH"; caps.push("marknadskrasch – köp pausade"); }
     st.signal = sig; st.reasonsText = reasons; st.capsText = caps;

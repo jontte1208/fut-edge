@@ -171,7 +171,7 @@
         <td>${fmt(c.price)}</td><td><b>${fmt(st.max_buy)}</b></td><td class="hide-m">${st.buy_now ? fmt(st.rec_buy) : `<span class="mut">snipa</span>`}</td>
         <td>${fmt(st.sell)}</td><td class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</td><td>${st.roi != null ? st.roi.toFixed(1) + " %" : "–"}</td>
         <td class="hide-m">${pct(c.ch?.["30m"])}</td><td class="hide-m">${pct(c.ch?.["1h"])}</td><td class="hide-m">${pct(c.ch?.["24h"])}</td>
-        <td class="hide-m">${r.popRank ? "#" + r.popRank : '<span class="mut">–</span>'}</td>
+        <td class="hide-m">${r.popRank ? "#" + r.popRank : c.meta ? `<span class="mut" title="FUT.GG meta-betyg">${c.meta.toFixed(1)}</span>` : '<span class="mut">–</span>'}</td>
         <td class="hide-m r-${r.risk.level}">${r.risk.level}</td><td><b>${st.score}</b><br><span class="mut">${c.rel_label}</span></td>
         <td class="hide-m">${r.qty.qty}</td><td>${sigTag(st.signal)}</td></tr>`; }).join("")}
       </tbody></table></div>
@@ -259,6 +259,7 @@
         <div class="kv"><span>Förändring 30m/1h/3h/6h/12h/24h/7d</span><span>${["30m", "1h", "3h", "6h", "12h", "24h", "7d"].map(k => pct(c.ch?.[k])).join(" ")}</span></div>
         <div class="kv"><span>Volatilitet / svängning / likviditet*</span><span>${c.vol ?? "–"} % / ${c.range_pct ?? "–"} % / ${c.liq != null ? Math.round(c.liq * 100) + " %" : "–"}</span></div>
         <div class="kv"><span>Toppar på taket (72 h)</span><span>${c.touches ?? "–"}</span></div>
+        <div class="kv"><span>Popularitet / meta</span><span>${r.popRank ? `FUTBIN Popular #${r.popRank}` : "ej på FUTBIN Popular"} · FUT.GG meta ${c.meta != null ? c.meta.toFixed(1) : "–"}${st.meta_ok ? " (meta-kort)" : ""}</span></div>
         ${why.length ? `<ul class="why">${why.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : `<div class="pos" style="margin-top:6px">Alla villkor för strategin är uppfyllda.</div>`}
         ${st.note ? `<div class="note">${esc(st.note)}</div>` : ""}
         <div class="note">*Likviditet är en uppskattning: hur ofta lägsta pris ändras mellan mätningar. Försäljningsvolym, utbud och om kortet finns i packs går inte att läsa från datakällorna och visas därför inte.</div>
@@ -449,7 +450,7 @@
   const SETTINGS_FORM = [
     ["Bankrulle", [["budget", "Budget (coins)"], ["reservePct", "Reserv som aldrig investeras (%)"], ["maxPlayerPct", "Max per spelare, BUY (%)"],
       ["maxPlayerPctStrong", "Max per spelare, STRONG BUY (%)"], ["maxTypePct", "Max per korttyp (%)"]]],
-    ["Vinstkrav (räknas om i dashboarden)", [["safeMinNet", "SAFE: minsta netto"], ["safeMinRoi", "SAFE: minsta ROI (%)"], ["slowMinNet", "SLOW: minsta netto"],
+    ["Vinstkrav (räknas om i dashboarden)", [["safeMinNet", "SAFE: minsta netto"], ["safeMinRoi", "SAFE: minsta ROI (%)"], ["slowMinNet", "SLOW: minsta netto"], ["slowMinRoi", "SLOW: minsta ROI (%)"],
       ["reboundMinNet", "REBOUND: minsta netto"], ["reboundMinRoi", "REBOUND: minsta ROI (%)"]]],
     ["Data", [["staleMinutes", "Data räknas som gammal efter (min)"], ["popularMaxAgeH", "FUTBIN Popular giltig i (h)"], ["indexMaxAgeH", "FUTBIN-index giltigt i (h)"]]],
   ];

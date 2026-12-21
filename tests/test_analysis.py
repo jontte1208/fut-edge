@@ -224,6 +224,13 @@ class Collector(unittest.TestCase):
         blob = {"id0": 10, "d": [5, 2], "p": [100, 200, 300], "s": [0, 1, 0]}
         self.assertEqual(decode_price_blob(blob), {10: 100, 17: 300})
 
+    def test_merge_dyn(self):
+        from collect import merge_dyn
+        blob = {"id0": 10, "d": [5, 2], "p": [100, 200, 300], "s": [0, 1, 0]}
+        prices = decode_price_blob(blob)
+        self.assertEqual(merge_dyn(blob, {"p": [110, 0, 290], "s": [0, 0, 0]}, prices), {10: 110, 17: 290})
+        self.assertEqual(merge_dyn(blob, {"p": [1], "s": [0]}, prices), prices)  # fel längd: ignoreras
+
     def test_snapshots_and_prune(self):
         h = {"v": 1, "ts": [], "blob_hash": [], "prices": {}}
         add_snapshot(h, 0, "a", {1: 5_000, 2: 500})

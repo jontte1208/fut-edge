@@ -186,6 +186,20 @@ class Strategies(unittest.TestCase):
         self.assertFalse(sf["valid"])
         self.assertTrue(any("över max köp" in r for r in sf["reasons"]))
 
+    def test_meta_rating_fills_popularity(self):
+        ts, p = rebound_case()
+        st = series_stats(ts, p, T0 + 60)
+        a = evaluate(st, regime=STABLE)
+        b = evaluate(st, regime=STABLE, meta_rating=94.0)
+        rb_a = next(x for x in a["strategies"] if x["key"] == "rebound")
+        rb_b = next(x for x in b["strategies"] if x["key"] == "rebound")
+        self.assertIsNone(rb_a["components"]["popularity"])
+        self.assertEqual(rb_b["components"]["popularity"], 91)
+        self.assertTrue(rb_b["meta_ok"])
+        # FUTBIN-rang går före meta
+        c = evaluate(st, regime=STABLE, meta_rating=94.0, popularity_rank=1)
+        self.assertEqual(next(x for x in c["strategies"] if x["key"] == "rebound")["components"]["popularity"], 100)
+
     def test_combine_skips_missing(self):
         self.assertEqual(combine({"popularity": None, "trend": 100, "recovery": 0, "liquidity": None,
                                   "net": None, "stability": None, "market": None}), 50)

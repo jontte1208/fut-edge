@@ -72,6 +72,36 @@ def decode_price_blob(blob: dict) -> dict[int, int]:
     return {i: p for i, p, s in zip(ids, blob["p"], blob["s"]) if s == 0 and p}
 
 
+def merge_dyn(blob: dict, dyn: dict, prices: dict[int, int]) -> dict[int, int]:
+    """dyn-filen har samma kortordning som huvudfilen; använd dess pris när det finns."""
+    ids = [blob["id0"]]
+    for delta in blob["d"]:
+        ids.append(ids[-1] + delta)
+    if len(dyn.get("p", [])) != len(ids):
+        return prices
+    out = dict(prices)
+    for i, p, st in zip(ids, dyn["p"], dyn["s"]):
+        if st == 0 and p:
+            out[i] = p
+    return out
+
+
+def load_gg(data_dir: Path, manifest: dict | None, errors: list) -> dict[str, float]:
+    path = data_dir / "gg.json"
+    cache = json.loads(path.read_text()) if path.exists() else {"hash": None, "sc": {}}
+    if manifest and manifest.get("player-gg-ratings") and manifest["player-gg-ratings"] != cache.get("hash"):
+        try:
+            g = fetch_json(f"{CDN}/player-gg-ratings.v{manifest.get('_version', 1)}.{manifest['player-gg-ratings']}.json")
+            ids = [g["id0"]]
+            for delta in g["d"]:
+                ids.append(ids[-1] + delta)
+            cache = {"hash": manifest["player-gg-ratings"], "sc": {str(i): sc / 100 for i, sc in zip(ids, g["sc"]) if sc}}
+            path.write_text(json.dumps(cache, separators=(",", ":")))
+        except Exception as e:
+            errors.append(f"meta-betyg: {e}")
+    return cache.get("sc", {})
+
+
 def load_history(path: Path) -> dict:
     if path.exists():
         with gzip.open(path, "rt", encoding="utf-8") as f:
@@ -177,7 +207,7 @@ SIG_RANK = {"STRONG BUY": 4, "BUY": 3, "WATCH": 2, "HOLD/WAIT": 1, "AVOID": 0}
 
 FULL_KEYS = ("key", "valid", "reasons", "market", "max_buy", "rec_buy", "snipe", "sell", "quick_sell",
              "slow_sell", "buy_now", "break_even", "net", "roi", "net_expected", "net_potential", "stress",
-             "exit", "exit_loss", "score", "signal", "caps", "components", "markup", "note")
+             "exit", "exit_loss", "score", "signal", "caps", "components", "markup", "note", "meta_ok")
 SHORT_KEYS = ("key", "valid", "reasons", "max_buy", "sell", "score", "signal")
 
 
@@ -205,7 +235,9 @@ def _spark(ts: list[int], arr: list, n: int) -> list:
     return [pts[int(i * step)] for i in range(n - 1)] + [pts[-1]]
 
 
-def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_dir: Path) -> dict:
+def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_dir: Path,
+                gg: dict | None = None) -> dict:
+    gg = gg or {}
     cards_meta = meta.get("cards", {})
     stats = {k: series_stats(h["ts"], v, now) for k, v in h["prices"].items()}
     stats = {k: s for k, s in stats.items() if s}
@@ -215,11 +247,13 @@ def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_
         mc = cards_meta.get(cid, {})
         grp = group_of(mc.get("r", "")) if mc else None
         g6 = (groups.get(grp) or {}).get("6h") if grp else None
-        ev = evaluate(s, regime=regime, group_6h=g6, buy_ok=window["buy_ok"], known=bool(mc.get("n")))
+        ev = evaluate(s, regime=regime, group_6h=g6, buy_ok=window["buy_ok"], known=bool(mc.get("n")),
+                      meta_rating=gg.get(cid))
         evaluated[cid] = ev
         best = next(x for x in ev["strategies"] if x["key"] == ev["best"])
         rows.append({
             "id": int(cid), "name": mc.get("n"), "rating": mc.get("o"), "rarity": mc.get("r"), "group": grp,
+            "meta": gg.get(cid),
             "url": ("https://www.fut.gg" + mc["u"]) if mc.get("u") else None, "img": mc.get("i"),
             "price": s["cur"], "age_min": s["age_min"], "hours": s["hours"], "ch": s["ch"],
             "low": s["low"], "high": s["high"], "p10": s["p10"], "p50": s["p50"], "p80": s["p80"],
@@ -257,28 +291,39 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
     now = int(time.time())
     errors: list[str] = []
 
-    # 1-2. Prisfil
+    # 1-2. Prisfiler: huvudfilen + FUT.GG:s "dyn"-fil (uppdateras oftare, samma ordning)
     prices: dict[int, int] = {}
     blob_hash = ""
+    manifest = None
     try:
         if offline_blob:
             blob = json.loads(offline_blob.read_text())
-            blob_hash = "offline"
+            prices = decode_price_blob(blob)
+            add_snapshot(h, now, "offline", prices)
         else:
             manifest = fetch_json(f"{CDN}/manifest.json")
-            blob_hash = manifest["player-prices-ps5"]
             version = manifest.get("_version", 1)
-            blob = None
+            main_hash = manifest["player-prices-ps5"]
+            dyn_hash = manifest.get("player-prices-ps5-dyn", "")
+            blob_hash = f"{main_hash}:{dyn_hash}"
             if h["blob_hash"] and h["blob_hash"][-1] == blob_hash:
-                errors.append("prisfilen oförändrad sedan förra körningen")
+                errors.append("prisfilerna oförändrade sedan förra körningen")
                 prices = {int(k): v[-1] for k, v in h["prices"].items() if v and v[-1]}
             else:
-                blob = fetch_json(f"{CDN}/player-prices-ps5.v{version}.{blob_hash}.json")
-        if blob:
-            prices = decode_price_blob(blob)
-            add_snapshot(h, now, blob_hash, prices)
+                blob = fetch_json(f"{CDN}/player-prices-ps5.v{version}.{main_hash}.json")
+                prices = decode_price_blob(blob)
+                if dyn_hash:
+                    try:
+                        dyn = fetch_json(f"{CDN}/player-prices-ps5-dyn.v{version}.{dyn_hash}.json")
+                        prices = merge_dyn(blob, dyn, prices)
+                    except Exception as e:
+                        errors.append(f"dyn-pris: {e}")
+                add_snapshot(h, now, blob_hash, prices)
     except Exception as e:  # nätverk/format: fortsätt med det vi har
         errors.append(f"prisfil: {e}")
+
+    # FUT.GG:s meta-betyg per kort (används som meta-signal i score)
+    gg = load_gg(data_dir, manifest, errors)
 
     prune(h, now)
     save_history(hist_path, h)
@@ -358,7 +403,7 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
                                    -c["score"] if c["basis"] == "graf" else c["mom6h"]))
 
     # 4. Strategimotorn på alla spårade kort
-    radar = build_radar(h, meta, now, window, groups, data_dir)
+    radar = build_radar(h, meta, now, window, groups, data_dir, gg)
 
     hours = (now - h["ts"][0]) / 3600 if h["ts"] else 0
     latest = {

@@ -126,4 +126,12 @@ t("kortformat utan komponenter behåller motorns score", () => {
   assert.strictEqual(x.signal, "AVOID");
 });
 
+t("meta-betyg från motorn behålls utan FUTBIN-rang, och meta låser upp slow flip", () => {
+  const s = R.withDefaults({});
+  const c2 = Object.assign({}, comp, { popularity: 91, net: 100 });
+  const x = R.applyUser({}, strat({ key: "slow", components: c2, meta_ok: true, market: 50000, max_buy: 48250, rec_buy: 48250, sell: 52000, buy_now: false }), s, null, "STABLE");
+  assert.strictEqual(x.components.popularity, 91);
+  assert.ok(!x.capsText.some(c => /populärt/.test(c)));
+});
+
 console.log(`lib: ${n} tester OK`);
