@@ -261,4 +261,16 @@ t("snipe-filter: min köp nu över billiga kort, max ger netto, minst två mål"
   assert.ok(!f.hits.some(h => h.x.c.id === 1));
 });
 
+t("eget filter: position + liga ger fönster och mål", () => {
+  const s = R.withDefaults({ bidPreset: 2, bidSellMode: "markup", budget: 2000000 });
+  const mk = (id, price, pos) => ({ id, name: "K" + id, rating: 85, rarity: "Rare", quality: "GOLD", league: "Premier League", pos, nation: "England",
+    price, med24: price, p50: price, p80: price * 1.04, p90: price * 1.08, hours: 30, flags: [], ch: { "1h": 0, "6h": 0 }, liq3: 0.8 });
+  const cards = [mk(1, 20000, "ST"), mk(2, 21000, "ST"), mk(3, 20500, "CB")];
+  const f = R.customFilter(cards, s, { q: "GOLD", l: "Premier League", p: "ST" });
+  assert.ok(!f.none);
+  assert.deepStrictEqual(f.hits.map(h => h.x.c.id).sort(), [1, 2]);
+  assert.ok(f.fields.some(x => x[0] === "Position" && x[1] === "ST"));
+  assert.deepStrictEqual(R.filterOptions(cards).p, ["CB", "ST"]);
+});
+
 console.log(`lib: ${n} tester OK`);

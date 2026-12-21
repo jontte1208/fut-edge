@@ -35,6 +35,7 @@
     await loadLocal();
     try { S.data = await fetchData("cards.json", force); S.err = null; } catch (e) { S.err = e.message; }
     applyLive();
+    S.fopts = null;
     render();
   }
 
@@ -480,25 +481,46 @@
         <li>Köp <b>bara</b> spelare som står i "Köp om du ser". Andra kort i resultaten är billigare kort som någon listat för dyrt – låt dem vara. Lista på <b>Lista på</b>-priset (1 h, kvällstid).</li>
       </ol>
       <div class="note" style="margin-top:6px">Min Köp nu ligger strax över de kort i filtret som normalt kostar mindre – de skulle annars fylla resultaten. Netto räknas på att du betalar Max Köp nu; billigare fynd ger mer. Snitt ${S.settings.bidMinNet ? `minst ${fmt(S.settings.bidMinNet)}` : ""} netto per köp, Markos prissättning.</div>
-      <div class="note" style="margin-top:6px">Metadata finns för ${fmt(known)} av ${fmt(S.data.cards.length)} kort och fylls på varje mätning. "Okända" = kort utan metadata i prisspannet som också kan dyka upp – fler okända betyder lite mer brus.</div></div>`;
+      <div class="note" style="margin-top:6px">Metadata finns för ${fmt(known)} av ${fmt(S.data.cards.length)} kort (nation/position för ${fmt(S.data.cards.filter(c => c.nation).length)}) och fylls på varje mätning. "Okända" = kort utan metadata i prisspannet som också kan dyka upp – fler okända betyder lite mer brus.</div></div>`;
+    h += customHtml(s);
+    h += `<h2 style="margin:14px 0 8px">Radarns bästa filter just nu</h2>`;
     if (!list.length) return h + `<div class="card mut">Inga filter hittades just nu. Prova igen efter nästa mätning.</div>`;
-    list.forEach((f, i) => {
-      const txt = f.fields.map(([k, v]) => `${k}: ${typeof v === "number" ? v : v}`).join(" · ");
-      h += `<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:start">
-        <h2 style="margin:0">#${i + 1} ${esc(f.fields.filter(x => !/Köp nu/.test(x[0])).map(x => x[1]).join(" · "))}</h2>
-        <button class="btn sm" data-ftxt="${esc(txt)}">Kopiera filtret</button></div>
-        <div class="kpis" style="margin-top:8px">${f.fields.map(([k, v]) => `<div class="kpi"><small>${esc(k)}</small><b${/Köp nu/.test(k) ? ` data-copy="${v}" style="cursor:pointer"` : ""}>${typeof v === "number" ? fmt(v) : esc(v)}</b></div>`).join("")}
-          <div class="kpi"><small>Mål i filtret</small><b>${f.hits.length}</b><i>snitt ${fmt(f.avgNet)} netto</i></div>
-          <div class="kpi"><small>Okända i spannet</small><b>${f.unknown}</b></div></div>
-        <div class="tw"><table><thead><tr><th class="l">Köp om du ser</th><th>Normalt pris</th><th>Under normalt</th><th>Lista på</th><th>Netto (köpt på max)</th><th>Aktivitet</th></tr></thead><tbody>
-        ${f.hits.map(hh => `<tr data-id="${hh.x.c.id}"><td class="l"><b>${esc(nameOf(hh.x.c))}</b> ${hh.x.c.rating || ""}<br><span class="mut">${esc(hh.x.c.club || hh.x.c.league || "")}${hh.x.c.pos ? " · " + esc(hh.x.c.pos) : ""}</span></td>
-          <td>${fmt(hh.x.m)}</td><td>−${hh.disc} %</td><td data-copy="${hh.x.sell}" style="cursor:pointer"><b>${fmt(hh.x.sell)}</b></td><td class="pos">${fmt(hh.net)}</td><td>${Math.round(hh.x.act * 100)} %*</td></tr>`).join("")}
-        </tbody></table></div>
-        ${f.ignore && f.ignore.length ? `<div class="note" style="margin-top:6px"><b>Kan dyka upp men är inte fynd</b> (billigare kort som listats över sitt pris – köp inte): ${f.ignore.map(x => `${esc(nameOf(x.c))} ${x.c.rating || ""} <span class="mut">(normalt ${fmt(x.m)})</span>`).join(", ")}</div>` : ""}</div>`;
-    });
+    list.forEach((f, i) => { h += filterCard(f, `#${i + 1}`); });
+    return h;
+  }
+  function filterCard(f, label) {
+    const txt = f.fields.map(([k, v]) => `${k}: ${v}`).join(" · ");
+    return `<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:start">
+      <h2 style="margin:0">${label} ${esc(f.fields.filter(x => !/Köp nu/.test(x[0])).map(x => x[1]).join(" · "))}</h2>
+      <button class="btn sm" data-ftxt="${esc(txt)}">Kopiera filtret</button></div>
+      <div class="kpis" style="margin-top:8px">${f.fields.map(([k, v]) => `<div class="kpi"><small>${esc(k)}</small><b${/Köp nu/.test(k) ? ` data-copy="${v}" style="cursor:pointer"` : ""}>${typeof v === "number" ? fmt(v) : esc(v)}</b></div>`).join("")}
+        <div class="kpi"><small>Mål i filtret</small><b>${f.hits.length}</b><i>snitt ${fmt(f.avgNet)} netto</i></div>
+        <div class="kpi"><small>Okända i spannet</small><b>${f.unknown}</b></div></div>
+      <div class="tw"><table><thead><tr><th class="l">Köp om du ser</th><th>Normalt pris</th><th>Under normalt</th><th>Lista på</th><th>Netto (köpt på max)</th><th>Aktivitet</th></tr></thead><tbody>
+      ${f.hits.map(hh => `<tr data-id="${hh.x.c.id}"><td class="l"><b>${esc(nameOf(hh.x.c))}</b> ${hh.x.c.rating || ""}<br><span class="mut">${esc([hh.x.c.rarity, hh.x.c.pos, hh.x.c.nation, hh.x.c.club || hh.x.c.league].filter(Boolean).join(" · "))}</span></td>
+        <td>${fmt(hh.x.m)}</td><td>−${hh.disc} %</td><td data-copy="${hh.x.sell}" style="cursor:pointer"><b>${fmt(hh.x.sell)}</b></td><td class="pos">${fmt(hh.net)}</td><td>${Math.round(hh.x.act * 100)} %*</td></tr>`).join("")}
+      </tbody></table></div>
+      ${f.ignore && f.ignore.length ? `<div class="note" style="margin-top:6px"><b>Kan dyka upp men är inte fynd</b> (billigare kort som listats över sitt pris – köp inte): ${f.ignore.map(x => `${esc(nameOf(x.c))} ${x.c.rating || ""} <span class="mut">(normalt ${fmt(x.m)})</span>`).join(", ")}</div>` : ""}</div>`;
+  }
+  // Bygg eget filter: välj fält som i spelet, radarn räknar resten.
+  function customHtml(s) {
+    const o = S.fopts || (S.fopts = R.filterOptions(S.data.cards));
+    const cf = S.f.cf || {};
+    const sel = (d, label, map) => `<label>${label}<select data-cf="${d}"><option value="">Alla</option>${o[d].map(v => `<option value="${esc(v)}"${cf[d] === v ? " selected" : ""}>${esc((map && map[v]) || v)}</option>`).join("")}</select></label>`;
+    let h = `<div class="card"><h2>Bygg eget filter</h2><div class="note">Välj fälten som i spelets sökning. Radarn räknar fram Min/Max Köp nu och vilka kort som är fynd i just det filtret.</div>
+      <div class="form" style="margin-top:8px">${sel("q", "Kvalitet", R.QUAL_SV)}${sel("r", "Sällsynthet", R.RAR_SV)}${sel("p", "Position")}${sel("na", "Nation")}${sel("l", "Liga")}${sel("c", "Klubb")}
+      <button class="btn sm" id="cf-clear" style="align-self:end">Rensa</button></div></div>`;
+    if (Object.values(cf).some(Boolean)) {
+      const r = R.customFilter(S.data.cards, s, cf, { now: now(), fbPrices: S.futbinPrices, genTs: S.data.generated_at });
+      if (r.none) h += `<div class="card mut">${r.members} kort matchar filtret, ${r.targets} av dem duger som mål just nu – inget Min/Max-spann ger minst ${fmt(S.settings.bidMinNet)} netto utan att billigare kort fyller resultaten. Ta bort ett fält eller prova ett annat.</div>`;
+      else h += filterCard(r, "Ditt filter:");
+    }
     return h;
   }
   function bindFilterTab() {
+    document.querySelectorAll("[data-cf]").forEach(el => el.onchange = () => { S.f.cf = Object.assign({}, S.f.cf, { [el.dataset.cf]: el.value }); save("filters", S.f); render(); });
+    const cl = $("#cf-clear");
+    if (cl) cl.onclick = () => { S.f.cf = {}; save("filters", S.f); render(); };
     document.querySelectorAll("[data-ftxt]").forEach(el => el.onclick = () => { navigator.clipboard.writeText(el.dataset.ftxt); el.textContent = "Kopierat ✓"; });
     document.querySelectorAll("[data-copy]").forEach(el => el.onclick = e => { e.stopPropagation(); navigator.clipboard.writeText(el.dataset.copy); el.style.color = "#22c55e"; });
     document.querySelectorAll("tbody tr[data-id]").forEach(tr => tr.onclick = () => { S.sel = +tr.dataset.id; location.hash = "#radar"; });

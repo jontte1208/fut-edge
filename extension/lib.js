@@ -425,117 +425,150 @@
   // Min Köp nu (Y): strax över de kort i filtret som normalt kostar under X – de skulle annars fylla
   // sökresultaten med listningar som inte är fynd. Mål = kort i filtret som normalt kostar mer än X.
   function qualityOf(c) {
-    if (c.quality) return String(c.quality).toUpperCase() === "GOLD" && /^(Rare|Common)$/.test(c.rarity || "") ? "GOLD" : String(c.quality).toUpperCase();
     if (!c.rarity) return null;
+    if (!/^(Rare|Common)$/.test(c.rarity)) return "SPECIAL";                // promokort, Icons, Heroes
+    if (c.quality) return String(c.quality).toUpperCase();
     if (/^(Rare|Common)$/.test(c.rarity)) return (c.rating || 0) >= 75 ? "GOLD" : (c.rating || 0) >= 65 ? "SILVER" : "BRONZE";
     return "SPECIAL";
   }
   const QUAL_SV = { GOLD: "Guld", SILVER: "Silver", BRONZE: "Brons", SPECIAL: "Special" };
   const RAR_SV = { Rare: "Sällsynt", Common: "Vanlig" };
-  function snipeFilters(cards, s, opts = {}) {
+  // Förbereder alla kort: marknadspris, kvalitet, om de duger som mål och säljpris.
+  function filterPool(cards, s, opts) {
     const now = opts.now || Date.now();
     const maxPrice = s.budget * s.maxPlayerPctStrong / 100;
-    const minNet = s.bidMinNet;
-    // Alla kort med pris (även osäkra) räknas som "brus" om de matchar filtret.
     const all = [];
     for (const c of cards || []) {
       const live = opts.fbPrices ? liveFor(c, opts.fbPrices, now, s.liveMaxMin, opts.genTs) : null;
       const m = live ? live.price : c.price;
       if (!m) continue;
-      const q = qualityOf(c);
-      all.push({ c, m, q, known: !!c.rarity });
-    }
-    // Möjliga mål: friska kort med historik, inte i packs, inte fallande, vettigt pris.
-    for (const x of all) {
-      const c = x.c, ch = c.ch || {};
-      x.target = x.known && (c.hours || 0) >= 12 && !(c.flags || []).length && !c.in_packs && !oddPrice(c, x.m)
+      const x = { c, m, q: qualityOf(c), known: !!c.rarity };
+      const ch = c.ch || {};
+      x.target = x.known && (c.hours || 0) >= 12 && !(c.flags || []).length && !c.in_packs && !oddPrice(c, m)
         && (ch["6h"] ?? 0) > -5 && (ch["1h"] ?? 0) >= -2 && (ch["1h"] ?? 0) < 10 && (c.trend == null || c.trend >= -8)
-        && x.m >= 3000 && x.m <= maxPrice * 1.15;
+        && m >= 3000 && m <= maxPrice * 1.15;
       if (x.target) {
-        const k = snipeCalc(x.m, c, s);
-        x.sell = k && k.sell > x.m ? k.sell : null;                     // säljpris måste ligga över marknaden
+        const k = snipeCalc(m, c, s);
+        x.sell = k && k.sell > m ? k.sell : null;                       // säljpris måste ligga över marknaden
         x.act = Math.max(0.1, Math.min(1, c.liq3 ?? c.liq ?? 0.3));
       }
+      all.push(x);
     }
-    // Filtertyper som finns i spelets sökning.
-    const dims = [
-      ["q", "r"], ["q", "r", "l"], ["q", "r", "na"], ["q", "r", "l", "p"], ["q", "r", "na", "p"], ["q", "r", "c"], ["q", "r", "p"],
+    return { all, maxPrice };
+  }
+  const FDIM = {
+    q: x => x.q, r: x => x.c.rarity, l: x => x.c.league, na: x => x.c.nation, p: x => x.c.pos, c: x => x.c.club,
+  };
+  // Bästa Min/Max Köp nu för en grupp kort som matchar ett filter.
+  function bestWindow(members, pool, s, minHits = 2) {
+    const minNet = s.bidMinNet;
+    const tg = members.filter(x => x.target && x.sell);
+    if (tg.length < minHits) return null;
+    let best = null;
+    const cands = new Set(tg.map(x => maxBuyFor(x.sell, minNet)).filter(v => v && v <= pool.maxPrice));
+    for (const X of cands) {
+      // Billigare kort i filtret listas ofta över sitt pris. Min Köp nu läggs minst 20 % över det
+      // dyraste av dem, så att de flesta sådana listningar hamnar under spannet.
+      const below = members.filter(x => x.m <= X);
+      const hiNoise = below.length ? Math.max(...below.map(x => x.m)) : 0;
+      const Y = Math.max(roundUp(hiNoise * 1.2 + 1), roundDown(X * 0.6), 2000);
+      if (Y >= X) continue;
+      const noise = members.filter(x => x.m < Y && x.m * 1.35 >= Y);   // kan dyka upp om de överprisas 20–35 %
+      const hits = [];
+      let score = 0;
+      for (const x of tg) {
+        if (x.m <= X) continue;
+        const net = netProfit(X, x.sell);
+        if (net < minNet) continue;
+        const disc = 1 - X / x.m;                                       // hur långt under marknad
+        const like = Math.max(0, 1 - disc / 0.15);                      // 0–15 % under är vanligt, mer är sällsynt
+        const lo = Math.max(Y, x.m * 0.75);
+        const cover = X > lo ? Math.min(1, (X - lo) / Math.max(1, X - x.m * 0.75)) : 0;
+        if (like <= 0 || cover <= 0) continue;
+        const w = x.act * like * cover;
+        score += w * net;
+        hits.push({ x, net, disc: +(disc * 100).toFixed(1), w });
+      }
+      if (hits.length < minHits) continue;
+      const unknown = pool.all.filter(x => !x.known && x.m * 1.35 >= Y && x.m <= X).length;
+      score *= 1 / (1 + unknown * 0.15 + noise.length * 0.1);
+      if (!best || score > best.score) best = { X, Y, hits, score, unknown,
+        ignore: noise.sort((a, b) => b.m - a.m).slice(0, 10).map(x => ({ c: x.c, m: x.m })) };
+    }
+    return best;
+  }
+  function decorate(f) {
+    f.hits.sort((a, b) => b.w * b.net - a.w * a.net);
+    const lab = {};
+    f.dm.forEach((d, i) => { lab[d] = f.vals[i]; });
+    f.fields = [
+      lab.q ? ["Kvalitet", QUAL_SV[lab.q] || lab.q] : null,
+      lab.r ? ["Sällsynthet", RAR_SV[lab.r] || lab.r] : null,
+      lab.p ? ["Position", lab.p] : null,
+      lab.na ? ["Nation", lab.na] : null,
+      lab.l ? ["Liga", lab.l] : null,
+      lab.c ? ["Klubb", lab.c] : null,
+      ["Min Köp nu", f.Y], ["Max Köp nu", f.X],
+    ].filter(Boolean);
+    f.avgNet = Math.round(f.hits.reduce((t, h) => t + h.net, 0) / f.hits.length);
+    return f;
+  }
+  // Alla meningsfulla filterkombinationer, rangordnade.
+  function snipeFilters(cards, s, opts = {}) {
+    const pool = filterPool(cards, s, opts);
+    const dims = opts.dims || [
+      ["q", "r"], ["q", "r", "l"], ["q", "r", "na"], ["q", "r", "p"], ["q", "r", "c"],
+      ["q", "r", "l", "p"], ["q", "r", "na", "p"], ["q", "r", "l", "na"],
+      ["q", "l"], ["q", "na"], ["q", "p"], ["q", "l", "p"], ["q", "na", "p"], ["q", "l", "na"],
     ];
-    const val = (x, d) => d === "q" ? x.q : d === "r" ? x.c.rarity : d === "l" ? x.c.league : d === "na" ? x.c.nation : d === "p" ? x.c.pos : d === "c" ? x.c.club : null;
     const out = [];
     for (const dm of dims) {
       const groups = new Map();
-      for (const x of all) {
+      for (const x of pool.all) {
         if (!x.known) continue;
-        const vals = dm.map(d => val(x, d));
+        const vals = dm.map(d => FDIM[d](x));
         if (vals.some(v => v == null || v === "")) continue;
-        const key = dm.join("|") + "=" + vals.join("|");
+        const key = vals.join("|");
         if (!groups.has(key)) groups.set(key, { dm, vals, members: [] });
         groups.get(key).members.push(x);
       }
       for (const g of groups.values()) {
-        const tg = g.members.filter(x => x.target && x.sell);
-        if (tg.length < 2) continue;
-        let best = null;
-        const cands = new Set(tg.map(x => maxBuyFor(x.sell, minNet)).filter(v => v && v <= maxPrice));
-        for (const X of cands) {
-          // Billigare kort i filtret listas ofta över sitt pris. Min Köp nu läggs minst 20 % över det
-          // dyraste av dem, så att de flesta sådana listningar hamnar under spannet.
-          const below = g.members.filter(x => x.m <= X);
-          const hiNoise = below.length ? Math.max(...below.map(x => x.m)) : 0;
-          let Y = Math.max(roundUp(hiNoise * 1.2 + 1), roundDown(X * 0.6), 2000);
-          if (Y >= X) continue;
-          // Kort som ändå kan dyka upp om någon listar dem 20–35 % över marknaden.
-          const noise = g.members.filter(x => x.m < Y && x.m * 1.35 >= Y);
-          const hits = [];
-          let score = 0;
-          for (const x of tg) {
-            if (x.m <= X) continue;
-            const net = netProfit(X, x.sell);
-            if (net < minNet) continue;
-            const disc = 1 - X / x.m;                                   // hur långt under marknad
-            const like = Math.max(0, 1 - disc / 0.15);                  // 0–15 % under är vanligt, mer är sällsynt
-            const lo = Math.max(Y, x.m * 0.75);
-            const cover = X > lo ? Math.min(1, (X - lo) / Math.max(1, X - x.m * 0.75)) : 0;
-            if (like <= 0 || cover <= 0) continue;
-            const w = x.act * like * cover;
-            score += w * net;
-            hits.push({ x, net, disc: +(disc * 100).toFixed(1), w });
-          }
-          if (hits.length < 2) continue;
-          // Okända kort (utan metadata) i prisspannet kan också dyka upp i sökningen.
-          const unknown = all.filter(x => !x.known && x.m * 1.35 >= Y && x.m <= X).length;
-          score *= 1 / (1 + unknown * 0.15 + noise.length * 0.1);
-          if (!best || score > best.score) best = { X, Y, hits, score, unknown,
-            ignore: noise.sort((a, b) => b.m - a.m).slice(0, 10).map(x => ({ c: x.c, m: x.m })) };
-        }
-        if (best) out.push({ dm: g.dm, vals: g.vals, ...best });
+        const best = bestWindow(g.members, pool, s);
+        if (best) out.push(Object.assign({ dm: g.dm, vals: g.vals }, best));
       }
     }
-    // Rangordna och ta bort filter som bara är smalare varianter av ett bättre filter med samma mål.
     out.sort((a, b) => b.score - a.score);
     const res = [];
     for (const f of out) {
       const ids = f.hits.map(h => h.x.c.id).sort().join(",");
       if (res.some(r => r.ids === ids || (r.X === f.X && f.hits.every(h => r.hits.some(q => q.x.c.id === h.x.c.id))))) continue;
       f.ids = ids;
-      f.hits.sort((a, b) => b.w * b.net - a.w * a.net);
-      const lab = {};
-      f.dm.forEach((d, i) => { lab[d] = f.vals[i]; });
-      f.fields = [
-        ["Kvalitet", QUAL_SV[lab.q] || lab.q],
-        ["Sällsynthet", RAR_SV[lab.r] || lab.r],
-        lab.p ? ["Position", lab.p] : null,
-        lab.na ? ["Nation", lab.na] : null,
-        lab.l ? ["Liga", lab.l] : null,
-        lab.c ? ["Klubb", lab.c] : null,
-        ["Min Köp nu", f.Y], ["Max Köp nu", f.X],
-      ].filter(Boolean);
-      f.avgNet = Math.round(f.hits.reduce((t, h) => t + h.net, 0) / f.hits.length);
-      res.push(f);
+      res.push(decorate(f));
       if (res.length >= (opts.limit || 20)) break;
     }
     return res;
+  }
+  // Eget filter: du väljer fälten, radarn räknar Min/Max Köp nu och vilka kort som är fynd.
+  function customFilter(cards, s, crit, opts = {}) {
+    const pool = filterPool(cards, s, opts);
+    const dm = Object.keys(FDIM).filter(d => crit[d]);
+    const members = pool.all.filter(x => x.known && dm.every(d => FDIM[d](x) === crit[d]));
+    const best = bestWindow(members, pool, s, 1);
+    const n = members.length;
+    if (!best) return { none: true, members: n, targets: members.filter(x => x.target && x.sell).length };
+    return Object.assign(decorate(Object.assign({ dm, vals: dm.map(d => crit[d]) }, best)), { members: n });
+  }
+  // Värden som finns i datan för varje fält (för rullistorna).
+  function filterOptions(cards) {
+    const o = { q: new Set(), r: new Set(), l: new Set(), na: new Set(), p: new Set(), c: new Set() };
+    for (const c of cards || []) {
+      if (!c.rarity) continue;
+      const x = { c, q: qualityOf(c) };
+      for (const d of Object.keys(o)) { const v = FDIM[d](x); if (v) o[d].add(v); }
+    }
+    const out = {};
+    for (const d of Object.keys(o)) out[d] = [...o[d]].sort((a, b) => String(a).localeCompare(String(b), "sv"));
+    return out;
   }
 
   // ------------------------------------------------------------ namn i skärmdump (OCR-text)
@@ -691,7 +724,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, snipeFilters, qualityOf, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

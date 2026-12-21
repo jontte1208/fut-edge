@@ -37,7 +37,7 @@ MOMENTUM_PAGES = int(os.environ.get("FUT_EDGE_MOMENTUM_PAGES", "2"))
 ROTATE_PAGES = 1             # extra sidor per körning för att lära sig kortens grupp
 ALL_MOMENTUM_URL = ("https://www.fut.gg/api/fut/players/v2/momentum/6/"
                     "?game=27&platform=ps5&page={page}")
-DEF_PER_RUN = 8              # kort utan metadata som slås upp per körning (FUT.GG item definitions)
+DEF_PER_RUN = 15             # kort utan metadata som slås upp per körning (FUT.GG item definitions)
 DEF_URL = "https://www.fut.gg/api/fut/player-item-definitions/27/{id}/"
 POS_NAMES = {0: "GK", 2: "RWB", 3: "RB", 5: "CB", 7: "LB", 8: "LWB", 10: "CDM", 12: "RM", 14: "CM",
              16: "LM", 18: "CAM", 21: "CF", 23: "RW", 25: "ST", 27: "LW"}
