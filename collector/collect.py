@@ -294,7 +294,7 @@ def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_
         rows.append({
             "id": int(cid), "name": mc.get("n"), "rating": mc.get("o"), "rarity": mc.get("r"), "group": grp,
             "meta": gg.get(cid), "club": mc.get("c"), "league": mc.get("l"),
-            "nation": mc.get("na"), "pos": mc.get("p"), "quality": mc.get("qu"),
+            "nation": mc.get("na"), "pos": mc.get("p"), "quality": mc.get("qu"), "holo": mc.get("ho"),
             "in_packs": in_packs(mc, squads, now) if mc else None,
             "url": ("https://www.fut.gg" + mc["u"]) if mc.get("u") else None, "img": mc.get("i"),
             "price": s["cur"], "age_min": s["age_min"], "hours": s["hours"], "ch": s["ch"],
@@ -317,6 +317,18 @@ def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_
     paper = update_paper(paper, h, evaluated, names, now)
     paper_path.write_text(json.dumps(paper, ensure_ascii=False, separators=(",", ":")))
 
+    # Holografiska versioner (nytt i FC 27) har eget id och eget pris. Saknas uppgiften ännu:
+    # samma namn, rating och sällsynthet två gånger → de dyrare är troligen holo.
+    grp: dict = {}
+    for r in rows:
+        if r.get("name") and r.get("rarity"):
+            grp.setdefault((r["name"], r.get("rating"), r["rarity"]), []).append(r)
+    for g in grp.values():
+        if len(g) > 1:
+            g.sort(key=lambda r: r.get("price") or 0)
+            for r in g[1:]:
+                if r.get("holo") is None:
+                    r["holo"] = "trolig"
     cards = {"generated_at": now, "last_snapshot": h["ts"][-1] if h["ts"] else None,
              "history_hours": round((now - h["ts"][0]) / 3600, 1) if h["ts"] else 0,
              "platform": "konsol (PS + Xbox)", "regime": regime, "window": window, "groups": groups,
@@ -433,13 +445,14 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
                 "u": m.get("url"), "i": m.get("cardImageUrl"),
                 "c": nm(m.get("club")), "l": nm(m.get("league")), "s": bool(m.get("isSpecial")),
                 "q": m.get("raritySquadId"), "na": nm(m.get("nation")),
-                "p": POS_NAMES.get(pos, pos) if isinstance(pos, int) else pos, "qu": m.get("quality")}
+                "p": POS_NAMES.get(pos, pos) if isinstance(pos, int) else pos, "qu": m.get("quality"),
+                "ho": m.get("holographicType") or ""}
     # Kort som inte syns i momentumlistorna: slå upp några per körning (dyraste/aktiva först).
     if not offline_momentum:
         nodef = meta.setdefault("nodef", {})
         # Saknas helt, eller saknar nation/position (äldre poster): slå upp. Tar slut av sig självt.
         missing = [cid for cid, p in prices.items() if p and p >= 2000
-                   and (str(cid) not in meta["cards"] or "na" not in meta["cards"][str(cid)])
+                   and (str(cid) not in meta["cards"] or "na" not in meta["cards"][str(cid)] or "ho" not in meta["cards"][str(cid)])
                    and now - nodef.get(str(cid), 0) > 86400]
         missing.sort(key=lambda cid: (not (2000 <= prices[cid] <= 300_000), -prices[cid]))
         for cid in missing[:DEF_PER_RUN]:
@@ -460,7 +473,7 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
                     "s": bool(rar.get("isSpecial")) if isinstance(rar, dict) and "isSpecial" in rar else rname not in ("Rare", "Common", ""),
                     "q": d.get("raritySquadId"), "na": nm(d.get("nation")),
                     "p": POS_NAMES.get(pos, pos) if isinstance(pos, int) else pos,
-                    "qu": prev.get("qu")}
+                    "qu": prev.get("qu"), "ho": d.get("holographicType") or ""}
             except Exception as e:
                 nodef[str(cid)] = now
                 errors.append(f"definition {cid}: {e}")

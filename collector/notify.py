@@ -43,7 +43,7 @@ def buy_ideas(cards: list[dict]) -> list[dict]:
         name, m = c.get("name"), c.get("price")
         if not name or not m or m < 3000 or m > max_price:
             continue
-        if (c.get("hours") or 0) < 12 or c.get("flags") or c.get("in_packs") or odd(c, m):
+        if (c.get("hours") or 0) < 12 or c.get("flags") or c.get("in_packs") or c.get("holo") or odd(c, m):
             continue
         ch = c.get("ch") or {}
         if (ch.get("6h") or 0) <= -5 or (ch.get("1h") or 0) < -2 or (ch.get("1h") or 0) >= 8:
@@ -73,7 +73,8 @@ def buy_ideas(cards: list[dict]) -> list[dict]:
             continue                                    # bara kort som går att köpa nu
         net = net_profit(m, sell)
         conf = "HÖG" if (c.get("hours") or 0) >= 48 and act >= 0.6 else "MEDEL" if (c.get("hours") or 0) >= 24 else "LÅG"
-        out.append({"id": c["id"], "name": name, "rating": c.get("rating"), "price": m, "buy_max": buy_max,
+        out.append({"id": c["id"], "name": name, "rating": c.get("rating"), "rarity": c.get("rarity"), "url": c.get("url"),
+                    "price": m, "buy_max": buy_max,
                     "sell": sell, "net": net, "conf": conf, "rank": net * act * (1.2 - pos)})
     out.sort(key=lambda r: -r["rank"])
     return out
@@ -116,12 +117,12 @@ def main(data_dir: str = "data") -> int:
         key = f"idea:{r['id']}"
         if sent >= MAX_PER_RUN or now - state.get(key, 0) < DEDUPE_S:
             continue
-        title = f"Köpläge: {r['name']} {r['rating'] or ''}".strip()
+        title = f"Köpläge: {r['name']} {r['rating'] or ''} ({r['rarity'] or ''})".replace(" ()", "").strip()
         body = (f"Köp ≤ {fmt(r['buy_max'])} (nu {fmt(r['price'])})\n"
                 f"Lista på {fmt(r['sell'])} · netto ca {fmt(r['net'])}\n"
                 f"Säkerhet {r['conf']} – kolla priset i spelet först.")
         try:
-            send(topic, title, body, f"https://www.fut.gg/players/?search={urllib.parse.quote(r['name'])}")
+            send(topic, title, body, r.get("url") or f"https://www.fut.gg/players/?search={urllib.parse.quote(r['name'])}")
             state[key] = now
             sent += 1
         except Exception as e:  # nätverk: försök nästa körning

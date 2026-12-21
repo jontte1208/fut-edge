@@ -96,6 +96,7 @@
     return m ? m[1].split("-").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ") : null;
   };
   const nameOf = c => c.name || popName(c.id) || `Kort #${c.id}`;
+  const rar = c => (c.rarity || "") + (c.holo ? (c.holo === "pristine" ? " · PRISTINE HOLO" : c.holo === "trolig" ? " · trolig HOLO" : " · HOLO") : "");
   const fbUrl = c => (S.futbinMap[c.id] && S.futbinMap[c.id].url) || `https://www.futbin.com/players?search=${encodeURIComponent(c.name || popName(c.id) || "")}`;
   const realized = () => R.stats(S.positions, () => null, now()).realized;
 
@@ -207,7 +208,7 @@
       ${list.map(r => { const c = r.c, st = r.st; return `<tr data-id="${c.id}" class="${S.sel === c.id ? "sel" : ""}">
         <td><span class="star${watched.has(String(c.id)) ? " on" : ""}" data-star="${c.id}">★</span></td>
         <td>${r.rank}</td>
-        <td class="l"><b>${esc(r.name)}</b> ${c.rating || ""}<br><span class="mut">${esc(c.rarity || "")}${c.club ? " · " + esc(c.club) : ""} · ${STRAT[st.key]}</span>${c.in_packs ? ' <span style="color:#eab308">· i packs</span>' : ""}${pvTag(c.id)}</td>
+        <td class="l"><b>${esc(r.name)}</b> ${c.rating || ""}<br><span class="mut">${esc(rar(c))}${c.club ? " · " + esc(c.club) : ""} · ${STRAT[st.key]}</span>${c.in_packs ? ' <span style="color:#eab308">· i packs</span>' : ""}${pvTag(c.id)}</td>
         <td>${fmt(c.price)}</td><td>${!st.max_buy ? '<span class="mut">–</span>' : st.valid ? `<b>${fmt(st.max_buy)}</b>` : `<span class="mut" title="Strategins villkor uppfylls inte – bara ett räkneexempel">${fmt(st.max_buy)}</span>`}</td>
         <td class="hide-m">${!st.valid ? '<span class="mut">ej giltig</span>' : st.buy_now ? fmt(st.rec_buy) : `<span class="mut">snipa</span>`}</td>
         <td>${!st.max_buy ? '<span class="mut">–</span>' : st.valid ? fmt(st.sell) : `<span class="mut">${fmt(st.sell)}</span>`}</td><td class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</td><td>${st.roi != null ? st.roi.toFixed(1) + " %" : "–"}</td>
@@ -217,7 +218,7 @@
         <td class="hide-m">${r.qty.qty}</td><td>${sigTag(st.signal)}</td></tr>`; }).join("")}
       </tbody></table></div>
       <div class="mlist">${list.map(r => { const c = r.c, st = r.st; return `<div class="mrow${S.sel === c.id ? " sel" : ""}" data-id="${c.id}">
-        <div class="mtop"><span><b>${esc(r.name)}</b> ${c.rating || ""} <span class="mut">${esc(c.rarity || "")}</span></span>${sigTag(st.signal)}</div>
+        <div class="mtop"><span><b>${esc(r.name)}</b> ${c.rating || ""} <span class="mut">${esc(rar(c))}</span></span>${sigTag(st.signal)}</div>
         <div class="mgrid"><div><small>Pris</small>${fmt(c.price)}</div><div><small>Max köp</small><b>${fmt(st.max_buy)}</b></div>
         <div><small>Sälj</small>${fmt(st.sell)}</div><div><small>Netto</small><span class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</span></div></div>
         <div class="mut">${STRAT[st.key]} · score ${st.score} · ${c.rel_label} · ${st.buy_now ? "köp nu" : "snipa"} · 1h ${c.ch?.["1h"] ?? "–"} %</div></div>`; }).join("")}</div>
@@ -294,7 +295,7 @@
         <label>Målpris<input id="lg-t" type="number" value="${st.sell || ""}"></label>
         <button class="btn pri" id="lg-ok">Spara köp</button></div>` : "";
     return `<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:start">
-      <div><h2 style="margin:0">${esc(r.name)} ${c.rating || ""} <span class="mut">${esc(c.rarity || "")}</span></h2>
+      <div><h2 style="margin:0">${esc(r.name)} ${c.rating || ""} <span class="mut">${esc(rar(c))}</span></h2>
       <div class="mut">${STRAT[st.key]} · score ${st.score} · pålitlighet ${c.rel_label} (${c.reliability}) · risk <span class="r-${r.risk.level}">${r.risk.level}</span>${r.risk.why.length ? " (" + esc(r.risk.why.join(", ")) + ")" : ""}</div></div>
       <div>${sigTag(st.signal)} <button class="btn sm" id="d-close">Stäng</button></div></div>
       <div class="detail"><div>
@@ -424,7 +425,7 @@
     if (!list.length) return h + `<div style="margin-bottom:8px"><label class="mut"><input type="checkbox" id="bid-pop"${S.f.bidPop ? " checked" : ""}> Bara FUTBIN-populära (Markos metod)</label></div><div class="card mut">Inga kort uppfyller kraven just nu.${S.f.bidPop ? " Inga populära kort klarar kraven – stäng av \"Bara FUTBIN-populära\" eller öppna FUTBIN Popular igen." : " Prova att höja \"Budlista: max pris\" eller sänka vinstkravet under Inställningar."}</div>`;
     h += `<div style="margin-bottom:8px"><label class="mut" style="margin-right:12px"><input type="checkbox" id="bid-marko"${S.settings.bidSellMode === "markup" ? " checked" : ""}> Markos prissättning (marknad + påslag, minst ${fmt(S.settings.bidMinNet)} netto)</label><label class="mut" style="margin-right:12px"><input type="checkbox" id="bid-pop"${S.f.bidPop ? " checked" : ""}> Bara FUTBIN-populära (Markos metod)</label><button class="btn" id="bid-copy">Kopiera listan som text</button> <span class="note">${list.length} kort · max pris ${fmt(Math.min(S.settings.bidMaxPrice, S.settings.budget * S.settings.maxPlayerPct / 100))}</span></div>
       <div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Pris nu</th><th>Max Köp nu</th><th>Maxbud</th><th>Sälj</th><th>Netto snipe</th><th>Netto bud</th><th class="hide-m">Under pris</th><th>Aktivitet</th><th class="hide-m">1h / 6h</th></tr></thead><tbody>
-      ${list.map(r => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(r.c.rarity || "")}${r.c.club ? " · " + esc(r.c.club) : ""}${r.totw ? ' · <span style="color:#eab308">i packs just nu</span>' : ""}</span></td>
+      ${list.map(r => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(rar(r.c))}${r.c.club ? " · " + esc(r.c.club) : ""}${r.totw ? ' · <span style="color:#eab308">i packs just nu</span>' : ""}</span></td>
         <td>${fmt(r.mkt)}<br><span class="${r.src === "FUTBIN" ? "pos" : "mut"}">${r.src} ${r.srcAge != null ? r.srcAge + " min" : ""}</span>${r.diff != null && Math.abs(r.diff) >= 2 ? `<br><span class="mut">FUT.GG ${fmt(r.c.price)}</span>` : ""}</td><td><b data-copy="${r.maxSnipe}" style="cursor:pointer">${fmt(r.maxSnipe)}</b>${r.buyNow ? '<br><span class="pos">köp nu</span>' : r.check ? '<br><span style="color:#eab308">ovanligt lågt – kolla i spelet</span>' : ""}</td>
         <td data-copy="${r.maxBid}" style="cursor:pointer">${fmt(r.maxBid)}</td><td>${fmt(r.sell)}</td><td class="pos">${fmt(r.net)}<br><span class="mut">${r.roi} %</span></td><td class="pos">${fmt(r.netBid)}</td>
         <td class="hide-m">${r.under > 0 ? "−" + r.under + " %" : "under max"}</td>
@@ -492,7 +493,7 @@
       <div class="note" style="margin-top:6px">Säkerhet: HÖG = minst 48 h egen graf och hög aktivitet, MEDEL = minst 24 h, LÅG = kortare graf. <b>Klicka på FUT.GG-länken</b> vid ett kort – då läser tillägget FUT.GG:s 3-dagarsgraf och höjer säkerheten ett steg om den bekräftar (eller sänker om den avråder). Radarns egen graf: ${S.data.history_hours} h.</div></div>`;
     if (!rows.length) return h + `<div class="card mut">Inga kort ligger i ett bra köpläge just nu. Titta igen om en stund – listan uppdateras automatiskt.</div>`;
     h += `<div class="tw"><table><thead><tr><th class="l">Spelare</th><th class="hide-m">Graf</th><th>Pris nu</th><th>Köp ≤</th><th>Avstånd</th><th>Maxbud</th><th>Lista på</th><th>Netto</th><th>Säkerhet</th><th class="l hide-m">Varför</th><th></th></tr></thead><tbody>
-      ${rows.map((r, i) => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(r.c.rarity || "")}</span>${r.c.url ? ` · <a href="${esc(r.c.url)}" target="_blank" data-ext="1">FUT.GG</a>` : ""}</td>
+      ${rows.map((r, i) => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(rar(r.c))}</span>${r.c.url ? ` · <a href="${esc(r.c.url)}" target="_blank" data-ext="1">FUT.GG</a>` : ""}</td>
         <td class="hide-m">${ideaSpark(r)}</td>
         <td>${fmt(r.m)}<br><span class="mut">${r.src}</span></td>
         <td><b data-copy="${r.buyMax}" style="cursor:pointer">${fmt(r.buyMax)}</b>${r.buyNow ? '<br><span class="pos">köp nu</span>' : ""}</td>
@@ -618,7 +619,7 @@
         <label class="mut" style="align-self:end"><input type="checkbox" id="lz-fod"${s.lazyFodder ? " checked" : ""}> Bara fodder (84–88, under 15k)</label></div></div>`;
     if (!rows.length) return h + `<div class="card mut">Inga kort med tillräcklig aktivitet i det spannet just nu.</div>`;
     h += `<div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Pris nu</th><th>Lista på (1 h)</th><th>Netto om köpt till marknad</th><th>Köp ≤ (3 % vinst)</th><th>Aktivitet</th><th class="hide-m">1h / 6h</th><th class="l">Obs</th></tr></thead><tbody>
-      ${rows.map(r => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(r.c.rarity || "")}</span></td>
+      ${rows.map(r => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(rar(r.c))}</span></td>
         <td>${fmt(r.mkt)}<br><span class="mut">${r.src}</span></td>
         <td><b data-copy="${r.list}" style="cursor:pointer">${fmt(r.list)}</b></td>
         <td class="${r.netMarket >= 0 ? "pos" : "neg"}">${fmt(r.netMarket)}</td>

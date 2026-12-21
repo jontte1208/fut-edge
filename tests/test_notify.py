@@ -23,6 +23,10 @@ class Notify(unittest.TestCase):
         self.assertLessEqual(r["price"], r["buy_max"])
         self.assertGreaterEqual(r["net"], notify.MIN_NET)
 
+    def test_skips_holo_and_choppy(self):
+        self.assertEqual(notify.buy_ideas([card(1, 26000, holo="pristine")]), [])
+        self.assertEqual(notify.buy_ideas([card(2, 26000, vol=12)]), [])
+
     def test_no_topic_no_send(self):
         self.assertEqual(notify.main("/nonexistent"), 0)
 

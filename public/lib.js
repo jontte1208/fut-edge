@@ -310,7 +310,7 @@
       const name = nameOf ? nameOf(c) : c.name;
       if (!c.name && !(nameOf && name && !/^Kort #/.test(name))) continue;
       if (c.price < s.bidMinPrice || c.price > maxPrice) continue;
-      if ((c.hours || 0) < 12 || (c.flags || []).length) continue;
+      if ((c.hours || 0) < 12 || (c.flags || []).length || c.holo) continue;   // holo: eget pris, svårt att skilja i sökningen
       // Kort som finns i packs just nu (veckans TOTW, nya promos): utbudet ökar
       const packs = c.in_packs != null ? c.in_packs : /team of the week/i.test(c.rarity || "");
       if (s.bidSkipTotw && packs) continue;
@@ -372,12 +372,13 @@
         if ((ch["1h"] ?? 0) >= 10 || (ch["6h"] ?? 0) >= 15) why.push("rusar just nu – risk att köpa toppen");
         if ((c.flags || []).length) why.push("prisavvikelse i datan");
         if ((c.hours || 0) < 12) why.push("under 12 h historik");
+        if (c.holo) why.push("holografisk version – eget pris, kolla att det är rätt kort");
         const odd = oddPrice(c, mkt);
         if (odd) why.push(odd === "far" ? "priset avviker kraftigt från normalt – troligen datafel, kolla i spelet" : "ovanligt lågt pris – kolla i spelet");
       }
       if (mkt > s.budget * s.maxPlayerPctStrong / 100) why.push("dyrare än din gräns per kort");
       if (!k) why.push(`ger inte ${s.bidMinNet} netto`);
-      const hard = why.some(w => /packs|faller|rusar|avvikelse|avviker|gräns|netto/.test(w));
+      const hard = why.some(w => /packs|faller|rusar|avvikelse|avviker|gräns|netto|holografisk/.test(w));
       return { it, c, mkt, src, k, why, ok: !!k && !hard, trend6h: c && c.ch ? c.ch["6h"] : null };
     });
     return { rows, old, limit, total: pop.items.length };
@@ -396,7 +397,7 @@
       const mkt = live ? live.price : c.price;
       if (!mkt || mkt < s.lazyMinPrice || mkt > maxPrice) continue;
       if (s.lazyFodder && !(c.rating >= 84 && c.rating <= 88 && mkt <= 15000)) continue;
-      if (oddPrice(c, mkt) === "far") continue;
+      if (oddPrice(c, mkt) === "far" || c.holo) continue;
       const pv = pageVerdicts && pageVerdicts[c.id] && now - pageVerdicts[c.id].ts < 12 * 3600000 ? pageVerdicts[c.id] : null;
       const sph = pv && pv.sph != null ? pv.sph : null;
       const act = sph != null ? Math.min(1, sph / 20) : (c.liq3 ?? c.liq);
@@ -431,7 +432,7 @@
       const live = opts.fbPrices ? liveFor(c, opts.fbPrices, now, s.liveMaxMin, opts.genTs) : null;
       const m = live ? live.price : c.price;
       if (!m || m < 3000 || m > maxPrice) continue;
-      if ((c.hours || 0) < 12 || (c.flags || []).length || c.in_packs || oddPrice(c, m)) continue;
+      if ((c.hours || 0) < 12 || (c.flags || []).length || c.in_packs || c.holo || oddPrice(c, m)) continue;
       const ch = c.ch || {};
       if ((ch["6h"] ?? 0) <= -5 || (ch["1h"] ?? 0) < -2 || (ch["1h"] ?? 0) >= 8) continue;   // faller eller rusar
       if (c.trend != null && c.trend < -6) continue;
@@ -448,6 +449,7 @@
       // Hackig graf (stora hopp upp och ner) betyder oftast få listningar – topparna är inte riktiga
       // försäljningar. Då siktar vi på medianen i stället för övre delen av spannet.
       const choppy = range > 0.3 || (c.vol ?? 0) > 8;
+      if (choppy) continue;                                            // hackig graf: toppar är inga riktiga försäljningar
       const sell = roundDown(Math.max(choppy ? med : (med + p80) / 2, m + priceStep(m) * 2));
       if (sell > hi) continue;
       const need = Math.max(s.bidMinNet, sell * (s.ideaMinRoi ?? 4) / 100);
@@ -536,7 +538,7 @@
       if (!m) continue;
       const x = { c, m, q: qualityOf(c), known: !!c.rarity };
       const ch = c.ch || {};
-      x.target = x.known && (c.hours || 0) >= 12 && !(c.flags || []).length && !c.in_packs && !oddPrice(c, m)
+      x.target = x.known && !c.holo && (c.hours || 0) >= 12 && !(c.flags || []).length && !c.in_packs && !oddPrice(c, m)
         && (ch["6h"] ?? 0) > -5 && (ch["1h"] ?? 0) >= -2 && (ch["1h"] ?? 0) < 10 && (c.trend == null || c.trend >= -8)
         && m >= 3000 && m <= maxPrice * 1.15;
       if (x.target) {
