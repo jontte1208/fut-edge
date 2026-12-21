@@ -41,7 +41,7 @@ jobs:
       - name: Samla och analysera
         run: |
           # Backtest var 6:e timme (tar längre tid)
-          if [ $(( $(date -u +%H) % 6 )) -eq 0 ] && [ "$(date -u +%M)" -lt 30 ]; then BT=--backtest; else BT=; fi
+          if [ $(( 10#$(date -u +%H) % 6 )) -eq 0 ] && [ "$(date -u +%M)" -lt 30 ]; then BT=--backtest; else BT=; fi
           python3 collector/collect.py --data-dir data $BT
 
       - name: Publicera till gren "data"
