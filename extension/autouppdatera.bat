@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 rem Dubbelklicka EN gång: Windows kör sedan uppdateringen automatiskt varje timme.
 schtasks /Create /F /SC HOURLY /TN "FC27 Radar uppdatering" /TR "\"%~dp0uppdatera.bat\" tyst"
 echo.
