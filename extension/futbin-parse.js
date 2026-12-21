@@ -127,12 +127,21 @@
     const rg = (box && box.parentElement ? txt(box.parentElement) : text).match(/Price Range:\s*([\d,]+)\s*-\s*([\d,]+)/i);
     out.range = rg ? [Number(rg[1].replace(/,/g, "")), Number(rg[2].replace(/,/g, ""))] : null;
     out.updatedMin = R.parseAgoMin((text.match(/Price Updated:\s*([^\n]+)/i) || [])[1]);
-    const alts = [...document.querySelectorAll('[aria-label="Platform Button"] img')].map(i => (i.alt || "").toLowerCase());
-    out.platform = alts.includes("pc") ? "pc" : alts.length ? "console" : null;
+    // Plattformsknappen kan innehålla en dold meny med alla plattformar: titta
+    // bara på synliga bilder när det går, och konsol vinner om den syns.
+    const imgsP = [...document.querySelectorAll('[aria-label="Platform Button"] img')];
+    const vis = imgsP.filter(i => i.getClientRects && i.getClientRects().length);
+    const alts = (vis.length ? vis : imgsP).map(i => (i.alt || i.getAttribute("src") || "").toLowerCase());
+    const isConsole = alts.some(a => /\bps\b|ps[45]|playstation|xbox/.test(a));
+    const isPc = alts.some(a => /\bpc\b/.test(a));
+    out.platform = isConsole ? "console" : isPc ? "pc" : null;
     const v = document.querySelector('a[href*="players?version="]');
     out.version = v ? txt(v).replace(/\n/g, " ").trim() : null;
     out.rating = Number(((document.title || "").match(/ - (\d{2}) - /) || [])[1]) || null;
-    out.name = txt(document.querySelector("h1")).replace(/\n/g, " ").split(" - ")[0].trim() || null;
+    // "RAPHINHA EA FC 27 Prices and Rating" / "MARADONA - Icon EA FC 27 Prices and Rating"
+    const h1 = txt(document.querySelector("h1")).replace(/\n/g, " ");
+    const nm = h1.split(" - ")[0].replace(/\s+EA\s*FC\s*\d+.*$/i, "").replace(/\s+Prices.*$/i, "").trim();
+    out.name = nm ? nm.toLowerCase().replace(/(^|[\s-])\p{L}/gu, m => m.toUpperCase()) : null;
     const mainCard = document.querySelector("main [title] img") ? document.querySelector("main [title]") : document.querySelector("main");
     out.eaId = imgsOf(mainCard || document).map(R.eaIdFromImg).find(Boolean) || null;
     return out;

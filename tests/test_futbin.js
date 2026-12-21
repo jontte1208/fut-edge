@@ -73,7 +73,17 @@ t("Spelarsida: pris, lägsta BIN, trend, intervall, ålder, plattform, version, 
   assert.strictEqual(p.platform, "console");
   assert.strictEqual(p.version, "Winter Wildcards Icon");
   assert.strictEqual(p.rating, 87);
-  assert.strictEqual(p.name, "MARADONA");
+  assert.strictEqual(p.name, "Maradona");
+});
+
+t("Spelarsida: namn utan bindestreck, konsol trots dold meny med PC", () => {
+  const html = `<main><h1>RAPHINHA EA FC 27 Prices and Rating</h1><div title="Raphael Dias Belloli">${img("231943")}</div>
+    <button aria-label="Platform Button"><img alt="ps"><img alt="xbox"><ul><li><img alt="pc"></li></ul></button></main>`;
+  const dom = new JSDOM(html, { url: "https://www.futbin.com/27/player/546/raphael-dias-belloli" });
+  const p = P.readPlayer(dom.window.document, dom.window.location);
+  assert.strictEqual(p.name, "Raphinha");
+  assert.strictEqual(p.platform, "console");
+  assert.strictEqual(p.eaId, 231943);
 });
 
 t("Spelarsida på PC varnas", () => {
