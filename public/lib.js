@@ -479,10 +479,14 @@
         let best = null;
         const cands = new Set(tg.map(x => maxBuyFor(x.sell, minNet)).filter(v => v && v <= maxPrice));
         for (const X of cands) {
+          // Billigare kort i filtret listas ofta över sitt pris. Min Köp nu läggs minst 20 % över det
+          // dyraste av dem, så att de flesta sådana listningar hamnar under spannet.
           const below = g.members.filter(x => x.m <= X);
           const hiNoise = below.length ? Math.max(...below.map(x => x.m)) : 0;
-          let Y = Math.max(roundUp(hiNoise + 1), roundDown(X * 0.6), 2000);
+          let Y = Math.max(roundUp(hiNoise * 1.2 + 1), roundDown(X * 0.6), 2000);
           if (Y >= X) continue;
+          // Kort som ändå kan dyka upp om någon listar dem 20–35 % över marknaden.
+          const noise = g.members.filter(x => x.m < Y && x.m * 1.35 >= Y);
           const hits = [];
           let score = 0;
           for (const x of tg) {
@@ -500,9 +504,10 @@
           }
           if (hits.length < 2) continue;
           // Okända kort (utan metadata) i prisspannet kan också dyka upp i sökningen.
-          const unknown = all.filter(x => !x.known && x.m >= Y && x.m <= X).length;
-          score *= 1 / (1 + unknown * 0.15);
-          if (!best || score > best.score) best = { X, Y, hits, score, unknown };
+          const unknown = all.filter(x => !x.known && x.m * 1.35 >= Y && x.m <= X).length;
+          score *= 1 / (1 + unknown * 0.15 + noise.length * 0.1);
+          if (!best || score > best.score) best = { X, Y, hits, score, unknown,
+            ignore: noise.sort((a, b) => b.m - a.m).slice(0, 10).map(x => ({ c: x.c, m: x.m })) };
         }
         if (best) out.push({ dm: g.dm, vals: g.vals, ...best });
       }

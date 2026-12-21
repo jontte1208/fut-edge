@@ -477,7 +477,7 @@
       <ol class="why" style="margin:8px 0 0 18px">
         <li>Ställ in fälten exakt som kortet visar (Kvalitet, Sällsynthet, Liga …) och <b>Min/Max Köp nu</b>.</li>
         <li>Sök. Byt <b>Min budpris</b> ett steg (t.ex. 150 → 200 → 250 → 150) mellan varje sökning, så får du färska resultat.</li>
-        <li>Dyker en spelare från listan upp: köp. Lista på <b>Lista på</b>-priset (1 h, kvällstid). Okända namn: köp inte.</li>
+        <li>Köp <b>bara</b> spelare som står i "Köp om du ser". Andra kort i resultaten är billigare kort som någon listat för dyrt – låt dem vara. Lista på <b>Lista på</b>-priset (1 h, kvällstid).</li>
       </ol>
       <div class="note" style="margin-top:6px">Min Köp nu ligger strax över de kort i filtret som normalt kostar mindre – de skulle annars fylla resultaten. Netto räknas på att du betalar Max Köp nu; billigare fynd ger mer. Snitt ${S.settings.bidMinNet ? `minst ${fmt(S.settings.bidMinNet)}` : ""} netto per köp, Markos prissättning.</div>
       <div class="note" style="margin-top:6px">Metadata finns för ${fmt(known)} av ${fmt(S.data.cards.length)} kort och fylls på varje mätning. "Okända" = kort utan metadata i prisspannet som också kan dyka upp – fler okända betyder lite mer brus.</div></div>`;
@@ -493,7 +493,8 @@
         <div class="tw"><table><thead><tr><th class="l">Köp om du ser</th><th>Normalt pris</th><th>Under normalt</th><th>Lista på</th><th>Netto (köpt på max)</th><th>Aktivitet</th></tr></thead><tbody>
         ${f.hits.map(hh => `<tr data-id="${hh.x.c.id}"><td class="l"><b>${esc(nameOf(hh.x.c))}</b> ${hh.x.c.rating || ""}<br><span class="mut">${esc(hh.x.c.club || hh.x.c.league || "")}${hh.x.c.pos ? " · " + esc(hh.x.c.pos) : ""}</span></td>
           <td>${fmt(hh.x.m)}</td><td>−${hh.disc} %</td><td data-copy="${hh.x.sell}" style="cursor:pointer"><b>${fmt(hh.x.sell)}</b></td><td class="pos">${fmt(hh.net)}</td><td>${Math.round(hh.x.act * 100)} %*</td></tr>`).join("")}
-        </tbody></table></div></div>`;
+        </tbody></table></div>
+        ${f.ignore && f.ignore.length ? `<div class="note" style="margin-top:6px"><b>Kan dyka upp men är inte fynd</b> (billigare kort som listats över sitt pris – köp inte): ${f.ignore.map(x => `${esc(nameOf(x.c))} ${x.c.rating || ""} <span class="mut">(normalt ${fmt(x.m)})</span>`).join(", ")}</div>` : ""}</div>`;
     });
     return h;
   }
