@@ -488,8 +488,91 @@
   }
 
   // ---------------------------------------------------------- bevakning
+  // ---------- import från skärmdump: läses lokalt med Tesseract (OCR), inget skickas iväg
+  function shotHtml() {
+    if (!Store.inExtension) return `<div class="card"><h2>Importera från skärmdump</h2><div class="mut">Finns i Chrome-tillägget på datorn.</div></div>`;
+    const st = S.shot || {};
+    let body = "";
+    if (st.busy) body = `<div class="mut">${esc(st.busy)}</div>`;
+    else if (st.err) body = `<div class="banner err">${esc(st.err)}</div>`;
+    else if (st.rows) {
+      if (!st.rows.length) body = `<div class="mut">Hittade inga spelare som radarn följer i bilden. Tydligare bild eller större text hjälper.</div>`;
+      else body = `<div class="tw"><table><thead><tr><th></th><th class="l">Hittat i bilden</th><th class="l">Version</th><th>Pris nu</th><th>Snipa ≤</th><th>Maxbud</th><th>Lista på</th><th>Netto</th><th class="l">Status</th></tr></thead><tbody>
+        ${st.rows.map((r, i) => {
+          const c = r.pick, k = R.snipeCalc(c.price, c, Object.assign({}, S.settings, { bidSellMode: "markup" }));
+          const ch = c.ch || {}, warn = [];
+          if (r.rating && c.rating !== r.rating) warn.push(`ingen ${r.rating}:a hittad – kontrollera version`);
+          if (c.in_packs) warn.push("i packs just nu");
+          if ((ch["6h"] ?? 0) <= -5 || (ch["1h"] ?? 0) < -2) warn.push("faller");
+          if ((ch["1h"] ?? 0) >= 10) warn.push("rusar");
+          const inW = S.watchlist.some(w => String(w.eaId) === String(c.id));
+          return `<tr><td><input type="checkbox" data-shot="${i}"${r.on !== false && !inW ? " checked" : ""}${inW ? " disabled" : ""}></td>
+            <td class="l">${esc(r.text)}${r.rating ? ` (${r.rating})` : ""}</td>
+            <td class="l"><select data-ver="${i}">${r.versions.map(v => `<option value="${v.id}"${v.id === c.id ? " selected" : ""}>${esc(v.name)} ${v.rating || ""} · ${esc(v.rarity || "")} · ${fmt(v.price)}</option>`).join("")}</select></td>
+            <td>${fmt(c.price)}</td><td><b>${k ? fmt(k.maxSnipe) : "–"}</b></td><td>${k ? fmt(k.maxBid) : "–"}</td><td>${k ? fmt(k.sell) : "–"}</td><td class="pos">${k ? fmt(k.net) : "–"}</td>
+            <td class="l">${inW ? '<span class="mut">bevakas redan</span>' : warn.length ? `<span style="color:#eab308">${esc(warn.join(" · "))}</span>` : '<span class="pos">OK</span>'}</td></tr>`;
+        }).join("")}</tbody></table></div>
+        <div style="margin-top:8px"><button class="btn pri" id="shot-add">Bevaka markerade</button> <span class="note">Målpris = Snipa ≤. Du får notis när priset når dit.</span></div>`;
+    }
+    return `<div class="card"><h2>Importera från skärmdump</h2>
+      <div class="note">Välj en bild eller klistra in med <b>Ctrl+V</b> här på sidan. Namnen läses lokalt i din dator och matchas mot korten radarn följer.</div>
+      <div style="margin:8px 0"><input type="file" id="shot-file" accept="image/*"></div>${body}</div>`;
+  }
+  let ocrLib = null;
+  function loadOcr() {
+    if (ocrLib) return ocrLib;
+    ocrLib = new Promise((res, rej) => {
+      const sc = document.createElement("script");
+      sc.src = "vendor/tesseract.min.js";
+      sc.onload = () => res(window.Tesseract);
+      sc.onerror = () => { ocrLib = null; rej(new Error("Kunde inte ladda bildläsaren (vendor/tesseract.min.js saknas?).")); };
+      document.head.appendChild(sc);
+    });
+    return ocrLib;
+  }
+  async function readShot(blob) {
+    S.shot = { busy: "Läser bilden … (första gången tar det några sekunder)" }; render();
+    try {
+      const T = await loadOcr();
+      const base = new URL("vendor/", location.href).href;
+      let fail;
+      const failed = new Promise((_, rej) => { fail = rej; setTimeout(() => rej(new Error("tog för lång tid")), 90000); });
+      const w = await Promise.race([T.createWorker("eng", 1, { workerPath: base + "worker.min.js", corePath: base + "core", langPath: base + "lang",
+        gzip: true, workerBlobURL: false, cacheMethod: "none", errorHandler: e => fail(new Error(String(e))) }), failed]);
+      const r = await Promise.race([w.recognize(blob), failed]).finally(() => w.terminate());
+      const rows = R.findNamesInText(r.data.text, S.data ? S.data.cards : [], c => nameOf(c));
+      S.shot = { rows, text: r.data.text };
+    } catch (e) { S.shot = { err: "Kunde inte läsa bilden: " + (e.message || e) }; }
+    render();
+  }
+  function bindShot() {
+    const f = $("#shot-file");
+    if (f) f.onchange = () => f.files[0] && readShot(f.files[0]);
+    document.querySelectorAll("[data-ver]").forEach(el => el.onchange = () => {
+      const r = S.shot.rows[+el.dataset.ver]; r.pick = r.versions.find(v => String(v.id) === el.value) || r.pick; render();
+    });
+    document.querySelectorAll("[data-shot]").forEach(el => el.onchange = () => { S.shot.rows[+el.dataset.shot].on = el.checked; });
+    const add = $("#shot-add");
+    if (add) add.onclick = async () => {
+      let n = 0;
+      S.shot.rows.forEach(r => {
+        if (r.on === false || S.watchlist.some(w => String(w.eaId) === String(r.pick.id))) return;
+        const k = R.snipeCalc(r.pick.price, r.pick, Object.assign({}, S.settings, { bidSellMode: "markup" }));
+        S.watchlist.push({ eaId: r.pick.id, name: `${nameOf(r.pick)} ${r.pick.rating || ""}`.trim(), target: k ? k.maxSnipe : null, added: now() });
+        n++;
+      });
+      await save("watchlist", S.watchlist);
+      S.shot = null; render(); flash(`${n} kort tillagda i bevakningen.`);
+    };
+  }
+  document.addEventListener("paste", e => {
+    if (tab() !== "watch") return;
+    const it = [...(e.clipboardData ? e.clipboardData.items : [])].find(x => x.type.startsWith("image/"));
+    if (it) { e.preventDefault(); readShot(it.getAsFile()); }
+  });
+
   function viewWatch() {
-    let h = `<div class="card"><h2>Bevakning</h2><div class="note">Klicka ★ i tabellen eller "Bevaka" på ett kort. Du får notis när lägsta pris når ditt mål (tillägget, var 15:e minut).</div></div>`;
+    let h = `<div class="card"><h2>Bevakning</h2><div class="note">Klicka ★ i tabellen eller "Bevaka" på ett kort, eller importera en skärmdump nedan. Du får notis när lägsta pris når ditt mål (tillägget, var 15:e minut).</div></div>` + shotHtml();
     if (!S.watchlist.length) return h + `<div class="card mut">Inga bevakade kort ännu.</div>`;
     const reg = regime();
     h += `<div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Pris nu</th><th>Ditt mål</th><th>Max köp</th><th>Sälj</th><th>Signal</th><th></th></tr></thead><tbody>
@@ -504,6 +587,7 @@
     return h;
   }
   function bindWatch() {
+    bindShot();
     document.querySelectorAll("[data-target]").forEach(el => el.onchange = async () => { S.watchlist[+el.dataset.target].target = +el.value || null; await save("watchlist", S.watchlist); });
     document.querySelectorAll("[data-rm]").forEach(el => el.onclick = async () => { S.watchlist.splice(+el.dataset.rm, 1); await save("watchlist", S.watchlist); render(); });
     document.querySelectorAll("[data-open]").forEach(el => el.onclick = () => { S.sel = +el.dataset.open; location.hash = "#radar"; });

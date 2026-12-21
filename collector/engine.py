@@ -51,7 +51,7 @@ MARKUP_BANDS = [
     (20_000, 40_000, 1_000, 2_000),
     (40_000, 70_000, 2_000, 3_000),
     (70_000, 100_000, 2_500, 4_000),
-    (100_000, 200_000, 3_000, 7_000),
+    (100_000, 200_000, 5_000, 7_000),   # Marko: minst +5k över 100k
 ]
 
 META_POPULAR = 90.0   # FUT.GG:s meta-betyg (gg rating) som räknas som "meta-kort"
@@ -94,7 +94,7 @@ def markup_for(price: int, level: str = "low") -> int:
             return {"low": mlo, "mid": (mlo + mhi) // 2, "high": mhi}.get(level, mlo)
     if price >= 200_000:
         pct = {"low": 0.025, "mid": 0.03, "high": 0.035}.get(level, 0.025)
-        return int(price * pct)
+        return max(5_000, int(price * pct))
     return 0  # under 10 000: slow flip räknas inte
 
 

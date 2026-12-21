@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FC27 Trading Radar",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "description": "Beslutsstöd för manuell trading i FC 27 Ultimate Team (konsol). Läser FUT.GG- och FUTBIN-sidor du själv öppnar.",
   "permissions": [
     "storage",
@@ -54,5 +54,8 @@
     }
   },
   "options_page": "dashboard.html",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnsApjCgiaiW1iHTWBVQfwALFLp4lmnjKYaHmwnX9Arp8PTa2plJwo908wM/3YAQGLkGsDCPZuEBL+JKCx26rpewTVHUeg4fgzbxLyAeI9pBCbn3GftOfO+sH5Wd7b7yrIMeJjopLE60FBb0wC6KrX6z2N+FxQlFTWpSvXFR5NAg3TWd4FVp3j1iakoukxsbSBENg9ldNoNZrKZ3hggJp4NpsmXPaJ9nuhdoTPWFw3YXavQgcVJLpO4Occ84vi9cbUvL+cvaNjKtdhJWQ29E0mNRQJ2rVvu9Ez8fMtbTSi+PmaR2r065z2zb4H1URBO3Owps1nYICkB3N2STqyt2f8QIDAQAB"
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnsApjCgiaiW1iHTWBVQfwALFLp4lmnjKYaHmwnX9Arp8PTa2plJwo908wM/3YAQGLkGsDCPZuEBL+JKCx26rpewTVHUeg4fgzbxLyAeI9pBCbn3GftOfO+sH5Wd7b7yrIMeJjopLE60FBb0wC6KrX6z2N+FxQlFTWpSvXFR5NAg3TWd4FVp3j1iakoukxsbSBENg9ldNoNZrKZ3hggJp4NpsmXPaJ9nuhdoTPWFw3YXavQgcVJLpO4Occ84vi9cbUvL+cvaNjKtdhJWQ29E0mNRQJ2rVvu9Ez8fMtbTSi+PmaR2r065z2zb4H1URBO3Owps1nYICkB3N2STqyt2f8QIDAQAB",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
 }

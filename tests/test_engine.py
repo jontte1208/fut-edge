@@ -52,7 +52,8 @@ class Pricing(unittest.TestCase):
         self.assertEqual(markup_for(15_000), 500)
         self.assertEqual(markup_for(50_000), 2_000)
         self.assertEqual(markup_for(50_000, "high"), 3_000)
-        self.assertEqual(markup_for(150_000, "mid"), 5_000)
+        self.assertEqual(markup_for(150_000), 5_000)            # Marko: minst +5k över 100k
+        self.assertEqual(markup_for(150_000, "mid"), 6_000)
         self.assertEqual(markup_for(300_000), 7_500)
         self.assertEqual(markup_for(5_000), 0)
 

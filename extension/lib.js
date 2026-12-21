@@ -235,9 +235,10 @@
 
   // Påslag för slow flip (Markos hypotesband, lägsta nivån) – samma som i insamlaren.
   function markupFor(price) {
-    const bands = [[10000, 20000, 500], [20000, 40000, 1000], [40000, 70000, 2000], [70000, 100000, 2500], [100000, 200000, 3000]];
+    // Marko: aldrig sälja till marknadspris, minst +5k på kort över 100k.
+    const bands = [[10000, 20000, 500], [20000, 40000, 1000], [40000, 70000, 2000], [70000, 100000, 2500]];
     for (const [lo, hi, m] of bands) if (price >= lo && price < hi) return m;
-    return price >= 200000 ? Math.round(price * 0.025) : 0;
+    return price >= 100000 ? Math.max(5000, Math.round(price * 0.025)) : 0;
   }
 
   // Färskt FUTBIN-pris (sidan du öppnade) går före radarns mätning om det är högst liveMaxMin gammalt.
@@ -366,6 +367,70 @@
     return { rows, old, limit, total: pop.items.length };
   }
 
+  // ------------------------------------------------------------ namn i skärmdump (OCR-text)
+  function normName(x) {
+    return String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+      .replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function similar(a, b) {
+    if (a === b) return 1;
+    const m = a.length, n = b.length;
+    if (Math.abs(m - n) > 3) return 0;
+    let prev = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+      const cur = [i];
+      for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return 1 - prev[n] / Math.max(m, n);
+  }
+  // Hittar spelarnamn i text (t.ex. från en skärmdump). Flerordsnamn matchas även med OCR-fel,
+  // ettordsnamn (Pedri, Gabriel) bara exakt och minst 5 tecken. Rating efter namnet väljer version.
+  function findNamesInText(text, cards, nameOf) {
+    const name = nameOf || (c => c.name);
+    const idx = new Map();
+    for (const c of cards || []) {
+      const n = normName(name(c));
+      if (!n || n.length < 4 || /^kort \d/.test(n)) continue;
+      if (!idx.has(n)) idx.set(n, []);
+      idx.get(n).push(c);
+    }
+    const multi = [...idx.keys()].filter(k => k.includes(" "));
+    const found = new Map();
+    for (const line of String(text || "").split(/\n/)) {
+      const w = normName(line).split(" ").filter(Boolean);
+      for (let i = 0; i < w.length; i++) {
+        for (let len = 4; len >= 1; len--) {
+          if (i + len > w.length) continue;
+          const g = w.slice(i, i + len).join(" ");
+          let key = null;
+          if (idx.has(g) && (len > 1 || g.length >= 5)) key = g;
+          else if (len > 1 && g.length >= 8) {
+            let best = 0;
+            for (const k of multi) {
+              if (Math.abs(k.length - g.length) > 2 || k[0] !== g[0]) continue;
+              const sc = similar(k, g);
+              if (sc > best) { best = sc; key = sc >= 0.85 ? k : key; }
+            }
+            if (best < 0.85) key = null;
+          }
+          if (!key) continue;
+          const next = Number(w[i + len]);
+          const rating = next >= 40 && next <= 99 ? next : null;
+          const prevHit = found.get(key);
+          if (!prevHit || (!prevHit.rating && rating)) found.set(key, { key, text: g, rating, cards: idx.get(key) });
+          i += len - 1;
+          break;
+        }
+      }
+    }
+    return [...found.values()].map(f => {
+      const vs = f.cards.slice().sort((a, b) => (a.price || 0) - (b.price || 0));
+      const pick = (f.rating && vs.find(c => c.rating === f.rating)) || vs[0];
+      return Object.assign(f, { versions: vs, pick });
+    });
+  }
+
   // ------------------------------------------------------------ dagsplan
   // Svensk tid: veckodag (0=sön) och timme.
   function swedishTime(ms) {
@@ -455,7 +520,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
