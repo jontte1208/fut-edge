@@ -149,10 +149,10 @@
   const own = id => data && (data.candidates || []).find(c => String(c.id) === String(id));
 
   // Radarns besked (tre strategier, score, pålitlighet) från cards.json
-  let cards = null, rset = null, rpop = null;
+  let cards = null, rset = null, rpop = null, cardsErr = null;
   async function loadCards() {
-    const r = await chrome.runtime.sendMessage({ type: "getFile", file: "cards.json" }).catch(() => null);
-    if (r && r.data) cards = r.data;
+    const r = await chrome.runtime.sendMessage({ type: "getFile", file: "cards.json" }).catch(e => ({ error: String(e) }));
+    if (r && r.data) { cards = r.data; cardsErr = null; } else cardsErr = (r && r.error) || "ingen data";
     const st = await chrome.storage.local.get({ settings: {}, futbinPopular: null });
     rset = self.Radar.withDefaults(st.settings); rpop = st.futbinPopular;
   }
@@ -208,43 +208,51 @@
     const d = root.querySelector("#dash"); if (d) d.onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#card=" + d.dataset.id });
   }
 
-  // ---------------------------------------------------------- kandidatlistan
+  // ---------------------------------------------------------- radarns topplista
+  function radarRows() {
+    if (!cards) return [];
+    const now = Date.now();
+    return cards.cards.filter(c => c.name).map(c => ({ c, best: self.Radar.bestFor(c, cards.texts, rset, rpop, cards.regime.state, now).best }))
+      .sort((x, y) => (self.Radar.SIG_RANK[y.best.signal] - self.Radar.SIG_RANK[x.best.signal]) || (y.best.score - x.best.score));
+  }
   async function renderCands() {
     const el = root.querySelector("#cands");
-    const r = await loadData();
-    if (!data) { el.innerHTML = `<h3>Kandidater</h3><div class="err">${esc(r && r.error || "Ingen data")}</div>`; return; }
-    const { budget } = await chrome.storage.sync.get({ budget: 0 });
-    const max = budget ? budget / 5 : Infinity;
-    const list = (data.candidates || []).filter(c => c.price <= max && !c.flags.includes("TOTW") && c.action !== "UNDVIK").slice(0, 20);
-    const age = data.last_snapshot ? Math.round((Date.now() / 1000 - data.last_snapshot) / 60) : null;
-    el.innerHTML = `<h3>Kandidater (6h-fall) · data ${age == null ? "saknas" : age + " min"} · historik ${fmt(data.history_hours)} h</h3>` +
-      (list.length ? list.map(c => `<div class="row"><div><a href="${esc(c.url)}#prices">${esc(c.name)} ${esc(c.rating)}</a>
-        <div class="p">${fmt(c.price)} · ${c.mom6h.toFixed(1).replace(".", ",")} % · köp ≤ ${fmt(c.buy_max)} · sälj ${fmt(c.sell)}</div></div>${badge(c.action)}</div>`).join("")
-        : `<div class="muted">Inga kort matchar just nu. Att inte köpa är också ett svar.</div>`);
+    await loadCards();
+    if (!cards) { el.innerHTML = `<h3>Radar</h3><div class="err">${esc(cardsErr)}</div>`; return; }
+    const age = Math.round((Date.now() / 1000 - cards.last_snapshot) / 60);
+    const list = radarRows().filter(r => self.Radar.SIG_RANK[r.best.signal] >= self.Radar.SIG_RANK.WATCH).slice(0, 10);
+    el.innerHTML = `<h3>Radar · ${esc(cards.regime.state)} · data ${age} min · historik ${fmt(cards.history_hours)} h</h3>` +
+      (list.length ? list.map(({ c, best }) => `<div class="row"><div><a href="${esc(c.url || "#")}#prices">${esc(c.name)} ${esc(c.rating)}</a>
+        <div class="p">${fmt(c.price)} · max köp ${fmt(best.max_buy)} · sälj ${fmt(best.sell)} · score ${best.score}</div></div>
+        <span class="badge" style="color:${SC[best.signal]};background:#1e293b">${best.signal}</span></div>`).join("")
+        : `<div class="muted">Inga kort når WATCH eller bättre just nu. Att inte köpa är också ett svar.</div>`) +
+      `<button class="btn" id="dash2">Öppna dashboard</button>`;
+    root.querySelector("#dash2").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard" });
   }
 
   // ---------------------------------------------------------- etiketter på Momentum-sidan
+  let tagMap = null;
   function markTiles() {
-    if (!data) return;
+    if (!cards) return;
+    if (!tagMap) tagMap = new Map(radarRows().map(r => [String(r.c.id), r.best]));
     for (const a of document.querySelectorAll('a[href*="/players/"]')) {
       const m = a.getAttribute("href").match(/\/27-(\d+)\//); if (!m) continue;
-      const c = own(m[1]); if (!c || a.querySelector(".fe-tag")) continue;
-      const [t, col, bg] = V[c.action] || V.VANTA;
+      const b = tagMap.get(m[1]); if (!b || a.querySelector(".fe-tag")) continue;
       const tag = document.createElement("span");
       tag.className = "fe-tag";
-      tag.textContent = "FE " + t;
-      tag.style.cssText = `position:absolute;top:4px;left:4px;z-index:5;font:800 10px/1 sans-serif;padding:3px 5px;border-radius:5px;color:${col};background:${bg};border:1px solid ${col}66;pointer-events:none`;
+      tag.textContent = b.signal + " " + b.score;
+      tag.style.cssText = `position:absolute;top:4px;left:4px;z-index:5;font:800 10px/1 sans-serif;padding:3px 5px;border-radius:5px;color:${SC[b.signal]};background:#0b0f14;border:1px solid ${SC[b.signal]}66;pointer-events:none`;
       if (getComputedStyle(a).position === "static") a.style.position = "relative";
       a.appendChild(tag);
     }
   }
 
-  async function refresh() { await Promise.all([renderCands(), loadCards()]); renderCard(); markTiles(); }
+  async function refresh() { await Promise.all([renderCands(), loadData()]); tagMap = null; renderCard(); markTiles(); }
 
   // fut.gg byter sida utan omladdning: följ adressen, läs om när innehållet laddats
   let lastPath = location.pathname;
   chrome.storage.sync.get({ autoOpen: true }).then(({ autoOpen }) => {
-    loadData().then(markTiles);
+    Promise.all([loadData(), loadCards()]).then(markTiles);
     if (autoOpen && itemId()) toggle(true);
   });
   setInterval(() => {
