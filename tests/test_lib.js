@@ -135,7 +135,7 @@ t("meta-betyg från motorn behålls utan FUTBIN-rang, och meta låser upp slow f
 });
 
 t("budlista: aktiva kort som inte faller, rätt max köp och maxbud", () => {
-  const s = R.withDefaults({});
+  const s = R.withDefaults({ bidMinPrice: 3000, bidMinNet: 500, bidMinLiq: 0.35, bidMaxUnder: 12, bidPreset: 2 });
   const base = { name: "A", rating: 86, rarity: "Winter Wildcards", hours: 20, flags: [], ch: { "1h": 0, "6h": 1 }, trend: null, liq: 0.6 };
   const cards = [
     Object.assign({ id: 1, price: 20000, med24: 21000, p50: 21000, p80: 22000 }, base),
@@ -154,6 +154,17 @@ t("budlista: aktiva kort som inte faller, rätt max köp och maxbud", () => {
   assert.ok(R.netProfit(a.maxSnipe, a.sell) >= 1050);
   assert.ok(a.maxBid < a.maxSnipe);
   assert.deepStrictEqual(R.bidList(cards, s, "MARKET CRASH", {}, null, Date.now()).rows, []);
+});
+
+t("rekommenderade budinställningar läggs på äldre sparade inställningar en gång", () => {
+  const old = R.withDefaults({ budget: 1300000, bidMinNet: 500, bidMinPrice: 3000 });
+  assert.strictEqual(old.bidMinNet, 1000);
+  assert.strictEqual(old.bidSkipTotw, true);
+  assert.strictEqual(old.budget, 1300000);
+  const mine = R.withDefaults({ bidPreset: 2, bidMinNet: 700 });
+  assert.strictEqual(mine.bidMinNet, 700); // egna val efter förinställningen behålls
+  const totw = { id: 9, name: "T", rarity: "Team of the week", price: 20000, med24: 21000, p50: 21000, p80: 22000, hours: 20, flags: [], ch: {}, liq: 0.9 };
+  assert.strictEqual(R.bidList([totw], R.withDefaults({}), "STABLE", {}, null, Date.now()).rows.length, 0);
 });
 
 console.log(`lib: ${n} tester OK`);

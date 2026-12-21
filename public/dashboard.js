@@ -508,6 +508,9 @@
     const s = S.settings;
     let h = `<div class="card"><h2>Inställningar</h2><div class="note">Säljpriser och strategivillkor räknas i insamlaren (GitHub). Här ändrar du bankrulle och vinstkrav – max köp, netto och signal räknas om direkt.</div></div>`;
     for (const [t, fields] of SETTINGS_FORM) h += `<div class="card"><h2>${t}</h2><div class="set">${fields.map(([k, l]) => `<label>${l}<input data-s="${k}" type="number" step="any" value="${s[k]}"></label>`).join("")}</div></div>`;
+    h += `<div class="card"><h2>Budlista – övrigt</h2><div class="set"><label>Hoppa över Team of the week<select data-s="bidSkipTotw"><option value="true"${s.bidSkipTotw ? " selected" : ""}>Ja (rekommenderat)</option><option value="false"${!s.bidSkipTotw ? " selected" : ""}>Nej</option></select></label></div>
+      <button class="btn" id="s-bidpreset" style="margin-top:8px">Använd rekommenderade budinställningar</button>
+      <div class="note">Rekommenderat: 5 000–65 000 coins, minst 1 000 netto och 5 % ROI, aktivitet minst 0,5 (eller 6 sälj/h), högst 10 % under dagens pris, inga TOTW-kort.</div></div>`;
     h += `<div class="card"><h2>Notiser</h2><div class="set"><label>Notiser på<select data-s="notify"><option value="true"${s.notify ? " selected" : ""}>Ja</option><option value="false"${!s.notify ? " selected" : ""}>Nej</option></select></label>
       <label>Lägsta signal för notis<select data-s="notifyMin"><option${s.notifyMin === "STRONG BUY" ? " selected" : ""}>STRONG BUY</option><option${s.notifyMin === "BUY" ? " selected" : ""}>BUY</option></select></label></div>
       <div class="note">Notiser kommer från tillägget var 30:e minut, max 3 åt gången och samma kort högst var 6:e timme.${Store.inExtension ? "" : " Fungerar inte på mobilsidan."}</div></div>`;
@@ -515,7 +518,7 @@
       const g = await chrome.storage.sync.get({ ghToken: "", repo: "jontte1208/fut-edge" });
       h += `<div class="card"><h2>Koppling till din data</h2><div class="set"><label>GitHub-repo<input id="g-repo" value="${esc(g.repo)}"></label>
         <label>GitHub-token (bara läsrätt)<input id="g-token" type="password" value="${esc(g.ghToken)}"></label></div>
-        <div class="note">Fine-grained token med Contents: Read-only på bara ditt fut-edge-repo. Sparas i din Chrome (synkas med ditt Google-konto) och finns kvar när du uppdaterar tillägget. Den försvinner bara om du tar bort tillägget.</div></div>`;
+        <div class="note">Fine-grained token med Contents: Read-only på bara ditt fut-edge-repo. Sparas i din Chrome och finns kvar vid varje uppdatering (skriv över filerna + ladda om). Den försvinner bara om du tar bort tillägget.</div></div>`;
     }
     h += `<button class="btn pri" id="s-save">Spara</button> <button class="btn" id="s-reset">Återställ standard</button> <span id="s-ok" class="pos"></span>`;
     return h;
@@ -525,12 +528,13 @@
     if (!b) return;
     b.onclick = async () => {
       const s = Object.assign({}, S.settings);
-      document.querySelectorAll("[data-s]").forEach(el => { const k = el.dataset.s; s[k] = k === "notify" ? el.value === "true" : k === "notifyMin" ? el.value : +el.value; });
+      document.querySelectorAll("[data-s]").forEach(el => { const k = el.dataset.s; s[k] = (k === "notify" || k === "bidSkipTotw") ? el.value === "true" : k === "notifyMin" ? el.value : +el.value; });
       S.settings = R.withDefaults(s); await save("settings", S.settings);
       if (Store.inExtension) await chrome.storage.sync.set({ repo: $("#g-repo").value.trim() || "jontte1208/fut-edge", ghToken: $("#g-token").value.trim() });
       $("#s-ok").textContent = "Sparat"; load(true);
     };
     $("#s-reset").onclick = async () => { S.settings = R.withDefaults({}); await save("settings", {}); render(); };
+    $("#s-bidpreset").onclick = async () => { S.settings = Object.assign({}, S.settings, R.BID_PRESET); await save("settings", S.settings); render(); };
   }
 
   // ---------------------------------------------------------- routing

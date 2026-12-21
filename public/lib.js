@@ -27,10 +27,17 @@
   const DEFAULT_SETTINGS = {
     budget: 2000000, reservePct: 25, maxPlayerPct: 5, maxPlayerPctStrong: 7.5, maxTypePct: 30,
     safeMinNet: 500, safeMinRoi: 5, slowMinNet: 1000, slowMinRoi: 1.5, reboundMinNet: 1000, reboundMinRoi: 5,
-    bidMinPrice: 3000, bidMaxPrice: 60000, bidMinNet: 500, bidMinRoi: 5, bidMinLiq: 0.35, bidMaxUnder: 12,
+    bidMinPrice: 5000, bidMaxPrice: 65000, bidMinNet: 1000, bidMinRoi: 5, bidMinLiq: 0.5, bidMaxUnder: 10,
+    bidSkipTotw: true, bidPreset: 2,
     notify: true, notifyMin: "BUY", staleMinutes: 75, popularMaxAgeH: 24, indexMaxAgeH: 3,
   };
-  const withDefaults = s => Object.assign({}, DEFAULT_SETTINGS, s || {});
+  // Rekommenderade budinställningar (se README). Skrivs över en gång för äldre sparade inställningar.
+  const BID_PRESET = { bidMinPrice: 5000, bidMaxPrice: 65000, bidMinNet: 1000, bidMinRoi: 5, bidMinLiq: 0.5,
+    bidMaxUnder: 10, bidSkipTotw: true, bidPreset: 2 };
+  const withDefaults = s => {
+    const out = Object.assign({}, DEFAULT_SETTINGS, s || {});
+    return (out.bidPreset || 0) < 2 ? Object.assign(out, BID_PRESET) : out;
+  };
 
   // ------------------------------------------------------------ score & signal
   const WEIGHTS = { popularity: 20, trend: 15, recovery: 15, liquidity: 15, net: 15, stability: 10, market: 10 };
@@ -237,6 +244,7 @@
       if (!c.name && !(nameOf && name && !/^Kort #/.test(name))) continue;
       if (c.price < s.bidMinPrice || c.price > maxPrice) continue;
       if ((c.hours || 0) < 12 || (c.flags || []).length) continue;
+      if (s.bidSkipTotw && /team of the week/i.test(c.rarity || "")) continue;  // kan finnas i packs
       const ch = c.ch || {};
       if ((ch["6h"] ?? 0) <= -5 || (ch["1h"] ?? 0) < -2) continue;     // pågående fall
       if ((ch["1h"] ?? 0) >= 10 || (ch["6h"] ?? 0) >= 15) continue;      // rusar just nu – vänta tills det lugnat sig
@@ -294,7 +302,7 @@
 
   const api = {
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
-    DEFAULT_SETTINGS, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
+    DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
     exposure, capital, maxQty, stats, bidList, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
