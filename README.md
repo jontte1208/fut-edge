@@ -1,147 +1,151 @@
-# FUT EDGE v1
+# FC27 Trading Radar (FUT EDGE v2)
 
-Trading-assistent för EA FC 27 Ultimate Team, konsolmarknaden (PS + Xbox).
-Hittar specialkort som fallit minst 10 % på 6 timmar och räknar ut maxpris
-att snipea för samt säljpris, enligt metoden i EnaffCoins video
-"This FC27 Trading Method Makes You Millions".
+Beslutsstöd för **manuell** trading i EA FC 27 Ultimate Team på **konsol** (PS + Xbox).
+Verktyget loggar aldrig in på EA, rör aldrig transfermarknaden och köper eller säljer
+aldrig något. Du gör alla köp och sälj själv.
 
-Appen loggar aldrig in på EA och rör aldrig transfermarknaden. Du köper och
-säljer själv.
-
-## Så fungerar det
+## Hur det hänger ihop
 
 ```
-GitHub Actions (var 30:e min)          Vercel
-  collector/collect.py   ──►  gren "data"  ──►  api/data.js  ──►  public/index.html
-  - FUT.GG CDN-manifest        latest.json        (läser med token)    (mobil + dator)
-  - konsolprisfil (1 st)       history.json.gz
-  - Momentum 6h, sida 1-2
+GitHub Actions (var 30:e min)                Din Chrome
+┌─────────────────────────────┐              ┌──────────────────────────────────┐
+│ collector/collect.py        │   gren       │ Tillägget "FC27 Trading Radar"   │
+│  FUT.GG publik prisfil      │──"data"────▶ │  dashboard (radar, portfölj …)   │
+│  FUT.GG Momentum (namn/typ) │  cards.json  │  panel på FUTBIN och FUT.GG      │
+│  egen historik 8 dygn       │  paper.json  │  läser FUTBIN-sidor du öppnar    │
+│  engine.py: 3 strategier,   │  backtest    │  notiser om nya köpsignaler      │
+│  marknadsläge, score        │              └──────────────────────────────────┘
+└─────────────────────────────┘              Mobil (valfritt): samma dashboard via Vercel
 ```
 
-Fyra små anrop per körning. Graf- och försäljningsanropet på FUT.GG är
-skyddat och används inte. I stället bygger appen en egen prishistorik.
+## Datakällor
 
-## Analysen (collector/analysis.py)
-
-| Steg | Regel | Källa |
+| Källa | Hur | Status |
 |---|---|---|
-| Kandidater | Specialkort, fall minst 5 % på 6 h (10 % markeras rött) | Videon 1:07 |
-| Golv / tak | 20:e och 80:e percentilen av egen 72 h-historik (spikar ignoreras) | Videon 1:41 |
-| Säljpris | Taket, avrundat ned till giltigt prissteg | Videon 2:48 |
-| Max köp | Säljpris minus 10 %, avrundat ned | Videon 3:27 |
-| Netto | Säljpris minus 5 % EA-skatt (avrundad uppåt) minus köppris | |
-| Fallande kniv | Median sista 24 h minst 8 % under första 24 h ger UNDVIK | Egen regel |
-| TOTW | Flaggas och döljs som standard | Videon 0:48 |
-| Budget | Max kortpris = budget / 5 | Videon 0:32 |
-| Gruppen faller | Ikoner/Heroes/TOTW/promos: median −5 % på 24 h eller −4 % på 6 h ger VÄNTA | Egen regel |
-| Följer marknaden | Kortet har inte fallit minst 4 %-enheter mer än sin grupp: högst BEVAKA | Egen regel |
-| Tajming | Ingen KÖP fredag 16–19 (svensk tid) eller 24 h före händelser i `collector/events.json` | Veckocykeln |
+| FUT.GG prisfil (CDN, alla kort, konsol) | 1 anrop/30 min från GitHub | fungerar |
+| FUT.GG Momentum 6h (specialkort: namn, typ, betyg) | 4 sidor/30 min | fungerar |
+| FUT.GG spelarsida (graf, Recent Sales) | läses i din webbläsare när du öppnar sidan | fungerar sedan v0.4 |
+| FUTBIN Popular | läses i din webbläsare när du öppnar sidan | byggd och testad mot kopierad sidstruktur |
+| FUTBIN Market (index, vinnare/förlorare) | läses i din webbläsare | byggd och testad mot kopierad sidstruktur |
+| FUTBIN spelarsida (pris, lägsta BIN, intervall) | läses i din webbläsare | byggd och testad mot kopierad sidstruktur |
 
-Signaler: KÖP (pris vid eller under max köp), BEVAKA (inom 5 %),
-KOLLA GRAF (köpläge men under 24 h egen historik), VÄNTA, UNDVIK.
+Insamlaren hämtar **aldrig** något från FUTBIN (FUTBIN:s villkor förbjuder skrapning),
+och den hämtar inget från FUT.GG:s skyddade endpoints (signerade URL:er och Cloudflare).
+FUTBIN-delen körs bara i din webbläsare, på sidor du själv har öppnat.
 
-**Score 0–100 är preliminär.** Vikterna är valda för hand och inte testade.
-De ska ersättas när backtesting finns (v2). Inga sannolikheter eller
-försäljningstider visas, eftersom appen inte har försäljningsdata.
+**Kortmatchning:** FUTBIN:s kortbild heter t.ex. `p100853338.png`, och 100853338 är
+samma id som FUT.GG använder för samma kortversion. Korten matchas på det id:t, aldrig
+på namn, så olika versioner av samma spelare blandas inte ihop.
 
-## Installation (cirka 15 minuter)
+**Det här finns inte i datakällorna och visas därför inte:** försäljningsvolym, utbud,
+om kortet finns i packs och förväntad försäljningstid. Likviditet visas som en
+uppskattning (hur ofta lägsta pris ändras mellan mätningar) och är märkt så.
 
-### 1. Skapa ett privat repo på GitHub
+## Strategierna (collector/engine.py)
 
-Skapa `fut-edge` som **privat** repo och ladda upp filerna:
+Alla priser avrundas till giltiga prissteg och räknas efter 5 % skatt.
 
-```bash
-cd fut-edge
-git remote add origin https://github.com/jontte1208/fut-edge.git
-git push -u origin main
-```
+* **Netto** = Säljpris − 5 % skatt − Köp
+* **Max köp** = Säljpris × 0,95 − krav på vinst, avrundat nedåt
 
-### 2. Starta insamlingen
+| Strategi | Säljpris | Krav | Villkor (alla måste gälla) |
+|---|---|---|---|
+| SAFE FLIP | median senaste 24 h (högst P80) − 3 % säkerhetsmarginal | ≥5 % ROI och ≥500 netto | ≥12 h historik, ingen fallande trend, inget pågående fall, svängning <40 %, ingen avvikande data |
+| SLOW FLIP | marknadspris + påslag enligt band (lägsta nivån) | ≥1 000 netto | nära lokal botten (≤P30), inget pågående fall, popularitet bekräftad via FUTBIN Popular |
+| REBOUND | halva vägen tillbaka mot taket (P80) | ≥1 000 och ≥5 % ROI | ≥24 h graf, tydligt fall, tak bekräftat (≥2 toppar), högre botten, inget fall senaste timmen, inte >15 % under tidigare botten, inget bekräftat ras >25 % (ny version/SBC), korttypen faller inte, inte >35 % ras på 24 h |
 
-På GitHub: **Actions** → **Samla priser** → **Run workflow**.
-Efter cirka en minut finns grenen `data` med `latest.json`.
-Därefter körs workflowet automatiskt var 30:e minut.
+Påslagsbanden för slow flip (10–20k: 500–1 000 osv.) är hypoteser, inte bevisat optimala.
+**Viktigt:** att köpa till marknadspris 50 000 och lista på 52 000 ger −600 efter skatt.
+Slow flip kräver därför att du snipar under marknaden; radarn visar exakt hur lågt (max köp).
 
-Ett privat repo har 2 000 gratisminuter per månad i GitHub Actions.
-30 minuters intervall ger ungefär 1 450 minuter per månad, så det ryms.
+## Trading Score och signaler
 
-### 3. Skapa en läs-token
+Viktat betyg 0–100 (ingen sannolikhet): popularitet 20, trend 15, återhämtning 15,
+likviditet 15, netto/ROI 15, stabilitet 10, marknadsrisk 10. Saknas en del (t.ex.
+popularitet innan du öppnat FUTBIN Popular) räknas den inte som noll, utan resten vägs om.
 
-GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate:
+90–100 STRONG BUY · 80–89 BUY · 70–79 WATCH · 60–69 HOLD/WAIT · <60 AVOID
 
-- Repository access: bara `fut-edge`
-- Permissions: **Contents: Read-only**
+Köpsignal stoppas (blir WATCH) när: strategins villkor inte uppfylls, datapålitligheten
+är låg, datan är äldre än 75 min, marknaden kraschar, eller innehåll släpps inom 24 h.
+Datapålitlighet (HÖG/MEDEL/LÅG) visas separat och bygger på historikens längd, antal
+mätningar, datans ålder och avvikelser.
 
-### 4. Lägg upp dashboarden på Vercel
+## Marknadsläge
 
-Vercel → Add New → Project → importera `fut-edge`. Framework: **Other**.
+Räknas på alla spårade kort ≥5 000 (median 6 h och 24 h, andel som fallit >5 %), och
+FUTBIN Index 100 om du öppnat FUTBIN Market de senaste 3 timmarna.
 
-Under **Environment Variables**:
-
-| Namn | Värde |
+| Läge | Effekt |
 |---|---|
-| `GH_REPO` | `jontte1208/fut-edge` |
-| `GH_TOKEN` | token från steg 3 |
-| `DASHBOARD_KEY` | valfritt lösenord, t.ex. en lång slumpsträng |
+| BULLISH / STABLE | normalt |
+| VOLATILE / OKÄNT | +2 % vinstkrav, halverat antal |
+| MARKET CRASH | inga köpsignaler, antal 0 |
 
-Deploya. Öppna sedan `https://<ditt-projekt>.vercel.app/?key=DIN_NYCKEL`
-en gång per enhet. Nyckeln sparas i webbläsaren.
+## Bankrulle (ändras i dashboarden)
 
-På iPhone: Safari → Dela → **Lägg till på hemskärmen**.
+Budget 2 000 000 · 25 % reserv som aldrig investeras · max 5 % per spelare (7,5 % vid
+STRONG BUY) · max 30 % per korttyp. Max antal = det minsta av gränserna, justerat för
+marknadsläget.
 
-`vercel.json` stänger av deploy för grenen `data`, så datauppdateringarna
-förbrukar inte dina Vercel-deployer.
+## Paper trading och backtest
 
-## Chrome-tillägg (dator)
+* **Paper trading:** varje köpsignal där marknadspriset redan låg under max köp loggas
+  automatiskt och följs framåt (vinst om lägsta pris når säljpriset, förlust vid exit,
+  annars utgången efter 72 h). Snipe-köp ingår inte.
+* **Backtest:** var 6:e timme körs samma motor på historiken avklippt vid varje tidpunkt
+  (ingen framåtblick). Kräver minst 36 h historik. Ett test på slumpmässiga priser ger
+  förlust, vilket är rätt: motorn hittar inte vinst där det inte finns något mönster.
 
-Tillägget lägger en FE-knapp nere till höger på fut.gg och öppnas automatiskt
-på kortsidor. Varje kort får ett besked: **BRA KÖP**, **BEVAKA** eller **AVSTÅ**,
-plus max köp (snipe) och listpris. Under det en checklista:
+Inga resultat visas förrän det finns riktig data.
 
-| Kontroll | Läser från sidan | Stoppar köp när |
-|---|---|---|
-| Mönster | grafen som visas | taket nåtts bara en gång eller intervallet är för smalt |
-| Trend | grafen | kursen faller stadigt (fallande kniv) |
-| Spik | grafen | taket kommer från en uppgång som vänt |
-| Läge | Lowest BIN / Live Auctions | priset ligger över max köp |
-| Marginal | uträknat | under 3 % efter skatt |
-| Säljer | Recent Sales | under 2 försäljningar per timme |
-| Konkurrens | Live Auctions | många listade under ditt säljpris |
-| Korttyp | Rarity / Added On | TOTW, eller nytt promokort som kan vara i packs |
-| Egen data | FUT EDGE-historiken | historiken varnar |
+## Installation
 
-Säljmålet är grafens tak, men aldrig högre än vad kortet faktiskt säljer
-för enligt Recent Sales. På Momentum-sidan får korten en FE-etikett.
+### 1. Insamlingen (redan klar)
+Repot `jontte1208/fut-edge` kör GitHub Actions var 30:e minut och publicerar till grenen
+`data`. Inget mer att göra.
 
-Tillägget läser bara sidan du själv har öppen och gör inga egna anrop mot
-FUT.GG. Trösklarna är startvärden från videons metod, inte bevisat optimala.
+### 2. Token för att läsa din data
+1. GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token.
+2. Repository access: *Only select repositories* → `fut-edge`.
+3. Permissions → Contents: **Read-only**. Inget annat.
+4. Kopiera token.
 
-Installation:
+### 3. Chrome-tillägget
+1. Packa upp `fc27-trading-radar.zip`.
+2. Chrome → `chrome://extensions` → slå på **Utvecklarläge**.
+3. **Läs in okomprimerat tillägg** → välj mappen `extension` (den som innehåller `manifest.json`).
+4. Klicka på tilläggsikonen → dashboarden öppnas → **Inställningar** → klistra in token → Spara.
+5. Har du en äldre version (FUT EDGE) installerad: ta bort den först.
 
-1. Packa upp `fut-edge-extension.zip` (eller använd mappen `extension/`).
-2. Chrome → `chrome://extensions` → slå på **Utvecklarläge** → **Läs in okomprimerat** → välj mappen.
-3. Köpbeskedet på kortsidor fungerar direkt. För kandidatlistan: högerklicka på FE-ikonen → **Alternativ** och klistra in en GitHub-token (fine-grained, bara `fut-edge`, Contents: Read-only) och din budget. Vercel behövs inte för tillägget.
+### 4. Använd
+1. Öppna **futbin.com/27/popular** en gång om dagen (popularitet vägs in i 24 h).
+2. Öppna **futbin.com/market** när du börjar en session (FUTBIN-index i marknadsläget).
+3. Öppna dashboarden: **Radar** visar topp 10. Klicka på ett kort för max köp, sälj,
+   stresstest, exit och skäl. Klicka på talen för att kopiera.
+4. Gå till konsolen och gör köpet själv. Logga det med **Logga köp** och markera **Sålt** när det sålt.
+5. På FUTBIN- och FUT.GG-spelarsidor visar panelen (knappen nere till höger) radarns besked direkt.
 
-## Lokalt
+### 5. Mobil (valfritt)
+Samma dashboard finns i `public/`. Importera repot i Vercel och sätt `GH_REPO`, `GH_TOKEN`
+och `DASHBOARD_KEY`. Öppna sedan `https://<din-sida>.vercel.app/?key=DIN_NYCKEL`.
+FUTBIN-data och notiser finns bara i Chrome-tillägget.
 
-```bash
-python3 -m unittest discover -s tests        # tester
-python3 collector/collect.py --data-dir data # en körning
+## Utveckling
+
 ```
+npm install          # jsdom för tester av FUTBIN-läsaren
+npm test             # 52 Python-tester + tilläggets tester
+./tools/build_web.sh # kopiera dashboarden till public/ efter ändringar
+python3 collector/collect.py --data-dir data --backtest
+```
+
+Versioner taggas i Git (`v2.0.0` …). Grenen `data` skrivs om av insamlingen varje körning.
 
 ## Begränsningar
 
-- Första dygnet finns ingen egen graf. Signalerna bygger då på priset före
-  6h-fallet och visar högst KOLLA GRAF.
-- Prisfilen är FUT.GG:s lägsta-BIN-priser, inte genomförda försäljningar.
-- GitHub kan försena schemalagda körningar med 5–30 minuter vid hög last.
-- Om FUT.GG ändrar sina filer slutar insamlingen. Felet syns då i dashboarden.
-- Användningen bygger på det tillstånd du har fått från FUT.GG. Håll
-  anropstakten låg och publicera inte deras data offentligt.
-
-## Plan
-
-- **v1 (denna):** insamling, analys, dashboard.
-- **v2:** logga dina köp och sälj, statistik, varning när ett ägt kort faller.
-- **v3:** backtesting av alla rekommendationer (15 min – 48 h), jämförelse
-  mellan videons strategi och varianter, vikter som bygger på data.
+* Ingen garanterad vinst. Alla trösklar är startvärden som ska prövas mot paper trading.
+* Mätningar ungefär var 30:e minut, så 15-minutersförändring finns inte (30 min visas).
+* FUTBIN-läsaren är testad mot en kopia av sidornas struktur, inte mot live-sidan i Chrome.
+  Ändrar FUTBIN sin sida kan läsaren behöva justeras; panelen säger då att den inte hittar data.
+* Priset från FUT.GG är lägsta BIN enligt dem; jämför alltid på konsolen innan köp.
