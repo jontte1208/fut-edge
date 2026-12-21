@@ -8,7 +8,7 @@
   const pct = (n, d = 1) => (n == null ? '<span class="mut">–</span>' : `<span class="${n > 0 ? "pos" : n < 0 ? "neg" : ""}">${n > 0 ? "+" : ""}${(+n).toFixed(d)} %</span>`);
   const sigCls = s => "s-" + String(s).split(/[ /]/)[0];
   const sigTag = s => `<span class="sig ${sigCls(s)}">${esc(s)}</span>`;
-  const STRAT = { safe: "SAFE FLIP", slow: "SLOW FLIP", rebound: "REBOUND" };
+  const STRAT = { safe: "SAFE FLIP", slow: "SLOW FLIP", rebound: "REBOUND", idea: "KÖPFÖRSLAG" };
   const REGC = { BULLISH: "#4ade80", STABLE: "#93c5fd", VOLATILE: "#eab308", "MARKET CRASH": "#ef4444", "OKÄNT": "#94a3b8" };
 
   const S = {
@@ -468,6 +468,55 @@
       <div class="note">Signalen gällde när notisen skickades – kontrollera alltid priset i spelet innan du köper.</div></div>`;
   }
 
+  // ---------------------------------------------------------- köpförslag
+  function ideaSpark(r) {
+    const p = (r.c.spark || []).slice();
+    if (p.length < 4) return "";
+    const W = 150, H = 42, all = p.concat([r.buyMax, r.sell]);
+    const lo = Math.min(...all), hi = Math.max(...all), y = v => H - 3 - (v - lo) / Math.max(1, hi - lo) * (H - 6), x = i => i / (p.length - 1) * W;
+    return `<svg width="${W}" height="${H}" style="display:block"><line x1="0" x2="${W}" y1="${y(r.sell)}" y2="${y(r.sell)}" stroke="#60a5fa" stroke-dasharray="3 3"/>
+      <line x1="0" x2="${W}" y1="${y(r.buyMax)}" y2="${y(r.buyMax)}" stroke="#22c55e" stroke-dasharray="3 3"/>
+      <polyline fill="none" stroke="#e6edf3" stroke-width="1.5" points="${p.map((v, i) => x(i).toFixed(1) + "," + y(v).toFixed(1)).join(" ")}"/></svg>`;
+  }
+  function viewIdeas() {
+    const rows = R.buyIdeas(S.data.cards, S.settings, { now: now(), nameOf, fbPrices: S.futbinPrices, genTs: S.data.generated_at, pageVerdicts: S.pageVerdicts, limit: 40 });
+    const nowN = rows.filter(r => r.buyNow).length;
+    let h = banners() + `<div class="card"><h2>Köpförslag ${rows.length ? `<span class="mut">${rows.length} kort · ${nowN} går att köpa direkt</span>` : ""}</h2>
+      <div class="note">Radarn läser varje korts egen prisgraf och väljer kort som ligger i <b>nedre delen</b> av sitt spann, inte faller, inte finns i packs och säljs ofta. Grön linje = köp ≤, blå = lista på. Uppdateras var 5:e minut (priser var 3:e).</div>
+      <div class="note" style="margin-top:6px"><b>Köp nu</b> = priset ligger redan under köpgränsen – kolla i spelet och köp. Annars: snipa ≤ köpgränsen eller lägg bud ≤ maxbud. Lista alltid på "Lista på" (1 h, kväll) och sänk ett steg om det inte säljer på ett dygn.</div>
+      <div class="note" style="margin-top:6px">Säkerhet: HÖG = minst 48 h graf och hög aktivitet, MEDEL = minst 24 h, LÅG = kortare graf. Med ${S.data.history_hours} h historik är de flesta förslag LÅG än – handla mindre antal tills grafen är längre.</div></div>`;
+    if (!rows.length) return h + `<div class="card mut">Inga kort ligger i ett bra köpläge just nu. Titta igen om en stund – listan uppdateras automatiskt.</div>`;
+    h += `<div class="tw"><table><thead><tr><th class="l">Spelare</th><th class="hide-m">Graf</th><th>Pris nu</th><th>Köp ≤</th><th>Maxbud</th><th>Lista på</th><th>Netto</th><th>Säkerhet</th><th class="l hide-m">Varför</th><th></th></tr></thead><tbody>
+      ${rows.map((r, i) => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(r.c.rarity || "")}</span></td>
+        <td class="hide-m">${ideaSpark(r)}</td>
+        <td>${fmt(r.m)}<br><span class="mut">${r.src}</span></td>
+        <td><b data-copy="${r.buyMax}" style="cursor:pointer">${fmt(r.buyMax)}</b>${r.buyNow ? '<br><span class="pos">köp nu</span>' : ""}</td>
+        <td data-copy="${r.maxBid}" style="cursor:pointer">${fmt(r.maxBid)}</td>
+        <td data-copy="${r.sell}" style="cursor:pointer"><b>${fmt(r.sell)}</b></td>
+        <td class="pos">${fmt(r.net)}<br><span class="mut">${r.roi} % · bud ${fmt(r.netBid)}</span></td>
+        <td><span class="r-${r.conf === "HÖG" ? "LÅG" : r.conf === "MEDEL" ? "MEDEL" : "HÖG"}">${r.conf}</span></td>
+        <td class="l hide-m" style="white-space:normal;max-width:320px"><span class="mut">${esc(r.why.join(" · "))}</span></td>
+        <td><button class="btn sm" data-ilog="${i}">Köpt</button></td></tr>`).join("")}</tbody></table></div>
+      <div class="note">Klicka på en siffra för att kopiera. "Köpt" loggar kortet i Portföljen med målpriset, så du får en notis när det är dags att sälja eller om något går fel.</div>`;
+    S.ideaRows = rows;
+    return h;
+  }
+  function bindIdeas() {
+    document.querySelectorAll("[data-copy]").forEach(el => el.onclick = e => { e.stopPropagation(); navigator.clipboard.writeText(el.dataset.copy); el.style.color = "#22c55e"; });
+    document.querySelectorAll("[data-ilog]").forEach(el => el.onclick = async e => {
+      e.stopPropagation();
+      const r = S.ideaRows[+el.dataset.ilog];
+      const price = prompt(`Vad betalade du för ${r.name}?`, String(r.buyNow ? r.m : r.buyMax));
+      if (!price || !+price) return;
+      S.positions.push({ id: "p" + now(), eaId: r.c.id, name: r.name, rating: r.c.rating, group: r.c.group, strategy: "idea",
+        qty: 1, buyPrice: +price, targetSell: r.sell, exitPrice: roundDownSafe(+price * 0.95), buyTs: now() });
+      await save("positions", S.positions);
+      el.textContent = "Loggat ✓"; el.disabled = true;
+    });
+    document.querySelectorAll("tbody tr[data-id]").forEach(tr => tr.onclick = () => { S.sel = +tr.dataset.id; location.hash = "#radar"; });
+  }
+  const roundDownSafe = v => R.roundDown ? R.roundDown(v) : Math.floor(v / 100) * 100;
+
   // ---------------------------------------------------------- snipe-filter
   function viewFilters() {
     const s = Object.assign({}, S.settings, { bidSellMode: "markup" });
@@ -817,6 +866,7 @@
       <div class="note">Rekommenderat: 5 000–65 000 coins, minst 1 000 netto och 5 % ROI, aktivitet minst 0,5 (eller 6 sälj/h), högst 10 % under dagens pris, inga TOTW-kort.</div></div>`;
     h += `<div class="card"><h2>Notiser</h2><div class="set"><label>Notiser på<select data-s="notify"><option value="true"${s.notify ? " selected" : ""}>Ja</option><option value="false"${!s.notify ? " selected" : ""}>Nej</option></select></label>
       <label>Exit-varningar för positioner<select data-s="positionAlerts"><option value="true"${s.positionAlerts ? " selected" : ""}>Ja</option><option value="false"${!s.positionAlerts ? " selected" : ""}>Nej</option></select></label>
+      <label>Notis vid köpläge (Köpförslag)<select data-s="ideaNotify"><option value="true"${s.ideaNotify !== false ? " selected" : ""}>Ja</option><option value="false"${s.ideaNotify === false ? " selected" : ""}>Nej</option></select></label>
       <label>Påminnelser enligt dagsplanen<select data-s="planAlerts"><option value="true"${s.planAlerts ? " selected" : ""}>Ja</option><option value="false"${!s.planAlerts ? " selected" : ""}>Nej</option></select></label>
       <label>Lägsta signal för notis<select data-s="notifyMin"><option${s.notifyMin === "STRONG BUY" ? " selected" : ""}>STRONG BUY</option><option${s.notifyMin === "BUY" ? " selected" : ""}>BUY</option></select></label></div>
       <div class="note">Notiser kommer från tillägget var 5:e minut, max 3 åt gången och samma kort högst var 6:e timme.${Store.inExtension ? "" : " Fungerar inte på mobilsidan."}</div></div>`;
@@ -834,7 +884,7 @@
     if (!b) return;
     b.onclick = async () => {
       const s = Object.assign({}, S.settings);
-      document.querySelectorAll("[data-s]").forEach(el => { const k = el.dataset.s; s[k] = (k === "notify" || k === "bidSkipTotw" || k === "positionAlerts" || k === "planAlerts") ? el.value === "true" : (k === "notifyMin" || k === "bidSellMode") ? el.value : +el.value; });
+      document.querySelectorAll("[data-s]").forEach(el => { const k = el.dataset.s; s[k] = (k === "notify" || k === "bidSkipTotw" || k === "positionAlerts" || k === "planAlerts" || k === "ideaNotify") ? el.value === "true" : (k === "notifyMin" || k === "bidSellMode") ? el.value : +el.value; });
       S.settings = R.withDefaults(s); await save("settings", S.settings);
       if (Store.inExtension) await chrome.storage.sync.set({ repo: $("#g-repo").value.trim() || "jontte1208/fut-edge", ghToken: $("#g-token").value.trim() });
       $("#s-ok").textContent = "Sparat"; load(true);
@@ -847,7 +897,7 @@
   const tab = () => {
     const h = location.hash.slice(1);
     if (h.startsWith("card=")) return "radar";
-    return ["radar", "rebound", "bids", "filters", "lazy", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "radar";
+    return ["radar", "rebound", "ideas", "bids", "filters", "lazy", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "radar";
   };
   let lastTab = null;
   async function render() {
@@ -864,6 +914,7 @@
     if (t === "bids") { main.innerHTML = viewBids(); bindBids(); }
     if (t === "lazy") { main.innerHTML = viewLazy(); bindLazy(); }
     if (t === "filters") { main.innerHTML = viewFilters(); bindFilterTab(); }
+    if (t === "ideas") { main.innerHTML = viewIdeas(); bindIdeas(); }
     if (t === "popular") { main.innerHTML = viewPopular(); bindTable(); }
     if (t === "watch") { main.innerHTML = viewWatch(); bindWatch(); }
     if (t === "portfolio") { main.innerHTML = viewPortfolio(); bindPortfolio(); }

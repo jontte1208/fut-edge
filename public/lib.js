@@ -28,7 +28,7 @@
     budget: 2000000, reservePct: 25, maxPlayerPct: 5, maxPlayerPctStrong: 7.5, maxTypePct: 30,
     safeMinNet: 500, safeMinRoi: 5, slowMinNet: 1000, slowMinRoi: 1.5, reboundMinNet: 1000, reboundMinRoi: 5,
     bidMinPrice: 5000, bidMaxPrice: 65000, bidMinNet: 1000, bidMinRoi: 5, bidMinLiq: 0.5, bidMaxUnder: 10,
-    bidSkipTotw: true, bidPreset: 2, bidSellMode: "median", liveMaxMin: 30, markupMinRoi: 1.5, lazyPct: 8, lazyMinPrice: 2000, lazyFodder: false,
+    bidSkipTotw: true, bidPreset: 2, bidSellMode: "median", liveMaxMin: 30, markupMinRoi: 1.5, lazyPct: 8, lazyMinPrice: 2000, lazyFodder: false, ideaMinRoi: 4, ideaNotify: true,
     notify: true, notifyMin: "BUY", positionAlerts: true, planAlerts: true, staleMinutes: 75, popularMaxAgeH: 24, indexMaxAgeH: 3,
   };
   // Rekommenderade budinställningar (se README). Skrivs över en gång för äldre sparade inställningar.
@@ -418,6 +418,57 @@
     return rows.slice(0, limit);
   }
 
+  // ------------------------------------------------------------ köpförslag (graf + aktivitet)
+  // Läser kortets egen prisgraf: köp i nedre delen av spannet, sälj i övre. Ger konkreta
+  // priser: köp ≤, maxbud, lista på – med skäl i klartext och en säkerhetsnivå.
+  function buyIdeas(cards, s, opts = {}) {
+    const now = opts.now || Date.now();
+    const maxPrice = s.budget * s.maxPlayerPctStrong / 100;
+    const out = [];
+    for (const c of cards || []) {
+      const name = opts.nameOf ? opts.nameOf(c) : c.name;
+      if (!name || /^Kort #/.test(name)) continue;
+      const live = opts.fbPrices ? liveFor(c, opts.fbPrices, now, s.liveMaxMin, opts.genTs) : null;
+      const m = live ? live.price : c.price;
+      if (!m || m < 3000 || m > maxPrice) continue;
+      if ((c.hours || 0) < 12 || (c.flags || []).length || c.in_packs || oddPrice(c, m)) continue;
+      const ch = c.ch || {};
+      if ((ch["6h"] ?? 0) <= -5 || (ch["1h"] ?? 0) < -2 || (ch["1h"] ?? 0) >= 8) continue;   // faller eller rusar
+      if (c.trend != null && c.trend < -6) continue;
+      const pv = opts.pageVerdicts && opts.pageVerdicts[c.id] && now - opts.pageVerdicts[c.id].ts < 12 * 3600000 ? opts.pageVerdicts[c.id] : null;
+      const act = pv && pv.sph != null ? Math.min(1, pv.sph / 20) : (c.liq3 ?? c.liq ?? 0);
+      if (act < 0.4) continue;                                         // säljs för sällan
+      const ref = c.radar_price ?? c.price, k = ref ? m / ref : 1;
+      const lo = (c.p10 ?? c.low) * k, hi = (c.p90 ?? c.high) * k, med = (c.med24 ?? c.p50) * k, p80 = (c.p80 ?? hi) * k;
+      if (!lo || !hi || hi <= lo) continue;
+      const range = hi / lo - 1;
+      if (range < 0.04) continue;                                      // för platt graf – ingen marginal
+      const pos = Math.max(0, Math.min(1, (m - lo) / (hi - lo)));      // 0 = botten, 1 = toppen
+      if (pos > 0.45) continue;                                        // köp bara i nedre halvan
+      const sell = roundDown(Math.max((med + p80) / 2, m + priceStep(m) * 2));
+      if (sell > hi) continue;
+      const need = Math.max(s.bidMinNet, sell * (s.ideaMinRoi ?? 4) / 100);
+      const buyMax = maxBuyFor(sell, need);
+      if (!buyMax || buyMax < lo * 0.97) continue;                     // kräver ett pris under grafens botten
+      const maxBid = roundDown(buyMax * 0.97);
+      const buyNow = m <= buyMax;
+      const why = [];
+      why.push(`ligger i nedre ${Math.max(5, Math.round(pos * 100))} % av grafens spann (${fmtK(lo)}–${fmtK(hi)})`);
+      if ((ch["1h"] ?? 0) > 0) why.push("vänder upp senaste timmen");
+      if (c.trend != null && c.trend > 1) why.push(`stigande trend (+${c.trend} %)`);
+      if ((c.touches || 0) >= 2) why.push(`har nått ${fmtK(hi)}-nivån ${c.touches} gånger`);
+      why.push(act >= 0.7 ? "säljs ofta" : "säljs regelbundet");
+      const conf = (c.hours || 0) >= 48 && act >= 0.6 ? "HÖG" : (c.hours || 0) >= 24 ? "MEDEL" : "LÅG";
+      const net = netProfit(buyNow ? m : buyMax, sell);
+      out.push({ c, name, m, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG", buyMax, maxBid, sell, net,
+        netBid: netProfit(maxBid, sell), roi: +(net / (buyNow ? m : buyMax) * 100).toFixed(1), buyNow, pos, act, why, conf, lo, hi,
+        rank: net * act * (1.2 - pos) * (conf === "HÖG" ? 1.2 : conf === "MEDEL" ? 1 : 0.8) * (buyNow ? 1.4 : 1) });
+    }
+    out.sort((a, b) => b.rank - a.rank);
+    return out.slice(0, opts.limit || 40);
+  }
+  function fmtK(n) { return n >= 1000 ? (Math.round(n / 100) / 10).toLocaleString("sv-SE") + "k" : String(Math.round(n)); }
+
   // ------------------------------------------------------------ snipe-filter
   // Räknar fram sökfilter för transfermarknaden (kvalitet/sällsynthet + liga/nation/position/klubb
   // + min/max Köp nu) där nästan allt som dyker upp är lönsamt att köpa.
@@ -725,7 +776,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

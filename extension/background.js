@@ -137,6 +137,20 @@ async function checkSignals() {
       message: `${how} · sälj ${best.sell.toLocaleString("sv-SE")} · netto ${best.net.toLocaleString("sv-SE")} (${best.roi} %) · score ${best.score}`,
     }, log, { kind: "buy", eaId: c.id });
   }
+  // Köpförslag från grafen där priset redan ligger under köpgränsen
+  if (s.ideaNotify !== false) {
+    const ideas = Radar.buyIdeas(data.cards, s, { now, limit: 20 }).filter(r => r.buyNow);
+    let sent = 0;
+    for (const r of ideas) {
+      const key = `idea:${r.c.id}`;
+      if (sent >= 3 || now - (st.notified[key] || 0) < 3 * 3600000) continue;
+      st.notified[key] = now; sent++;
+      notify(key + ":" + now, { priority: 2,
+        title: `Köpläge: ${r.name} ${r.c.rating || ""}`,
+        message: `Köp ≤ ${r.buyMax.toLocaleString("sv-SE")} (nu ${r.m.toLocaleString("sv-SE")}) · lista ${r.sell.toLocaleString("sv-SE")} · netto ${r.net.toLocaleString("sv-SE")} · säkerhet ${r.conf}`,
+      }, log, { kind: "idea", eaId: r.c.id });
+    }
+  }
   // Bevakade kort: pris når ditt mål
   for (const w of st.watchlist) {
     if (!w.target) continue;
@@ -184,6 +198,7 @@ chrome.notifications.onClicked.addListener(id => {
   let hash = "";
   const m = id.match(/^(?:watch:)?(\d+):/);
   if (id.startsWith("pos:")) hash = "#portfolio";
+  else if (id.startsWith("idea:")) hash = "#ideas";
   else if (id.startsWith("plan:")) hash = "#bids";
   else if (m) hash = "#card=" + m[1];
   chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html" + hash) });

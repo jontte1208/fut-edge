@@ -273,4 +273,17 @@ t("eget filter: position + liga ger fönster och mål", () => {
   assert.deepStrictEqual(R.filterOptions(cards).p, ["CB", "ST"]);
 });
 
+t("köpförslag: nedre delen av grafen, inte fallande, priser i rätt ordning", () => {
+  const s = R.withDefaults({ bidPreset: 2, budget: 2000000 });
+  const base = { rarity: "Rare", rating: 87, hours: 30, flags: [], liq3: 0.8, p10: 26000, low: 25500, p90: 30800, high: 31000, med24: 28500, p50: 28500, p80: 30000, touches: 4 };
+  const ok = Object.assign({ id: 1, name: "Botten", price: 26500, ch: { "1h": 0.5, "6h": -1 } }, base);
+  const top = Object.assign({ id: 2, name: "Toppen", price: 30500, ch: { "1h": 0, "6h": 0 } }, base);
+  const fall = Object.assign({ id: 3, name: "Faller", price: 26500, ch: { "1h": -3, "6h": -6 } }, base);
+  const rows = R.buyIdeas([ok, top, fall], s, { now: Date.now() });
+  assert.deepStrictEqual(rows.map(r => r.name), ["Botten"]);
+  const r = rows[0];
+  assert.ok(r.maxBid < r.buyMax && r.buyMax < r.sell && r.sell <= 30800);
+  assert.ok(r.net >= s.bidMinNet);
+});
+
 console.log(`lib: ${n} tester OK`);
