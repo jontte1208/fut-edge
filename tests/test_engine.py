@@ -179,6 +179,13 @@ class Strategies(unittest.TestCase):
             self.assertGreaterEqual(sf["net"], DEFAULTS["safe_min_net"])
             self.assertGreaterEqual(sf["roi"], DEFAULTS["safe_min_roi"] - 0.01)
 
+    def test_safe_not_valid_far_above_max_buy(self):
+        # Gerrard-fallet: pendlar 108-122k, marknad 116k -> säljmål under marknaden
+        ts, p = series(wave(24, 108_000, 122_000) + [116_000])
+        sf = next(x for x in evaluate(series_stats(ts, p, T0), regime=STABLE)["strategies"] if x["key"] == "safe")
+        self.assertFalse(sf["valid"])
+        self.assertTrue(any("över max köp" in r for r in sf["reasons"]))
+
     def test_combine_skips_missing(self):
         self.assertEqual(combine({"popularity": None, "trend": 100, "recovery": 0, "liquidity": None,
                                   "net": None, "stability": None, "market": None}), 50)

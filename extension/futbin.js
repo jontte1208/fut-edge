@@ -122,9 +122,9 @@
         <div class="nums"><div data-c="${best.max_buy}"><small>MAX KÖP (klicka = kopiera)</small><b>${fmt(best.max_buy)}</b></div>
         <div data-c="${best.sell}"><small>SÄLJ FÖR</small><b>${fmt(best.sell)}</b></div></div>
         <div class="kv"><span>Netto / ROI</span><span>${fmt(best.net)} · ${best.roi ?? "–"} %</span></div>
-        <div class="kv"><span>Pris FUT.GG (radarn)</span><span>${fmt(c.price)} <span class="muted">${c.age_min} min sedan</span></span></div>
+        <div class="kv"><span>Pris FUT.GG (radarns mätning)</span><span>${fmt(c.price)} <span class="muted">mätt ${c.age_min} min sedan</span></span></div>
         <div class="kv"><span>Pris FUTBIN (sidan)</span><span>${fmt(fb)} ${p.updatedMin != null ? `<span class="muted">${p.updatedMin} min sedan</span>` : ""}</span></div>
-        ${diff != null && Math.abs(diff) >= 3 ? `<div class="warn">FUTBIN och FUT.GG skiljer ${diff.toFixed(1)} % – kontrollera på konsolen innan köp.</div>` : ""}
+        ${diff != null && Math.abs(diff) >= 3 ? `<div class="warn">FUTBIN och FUT.GG skiljer ${diff > 0 ? "+" : ""}${diff.toFixed(1)} %. FUTBIN:s pris är oftast färskast – ${diff > 0 ? "kortet har troligen stigit sedan mätningen" : "kortet har troligen fallit sedan mätningen"}. Kontrollera på konsolen.</div>` : ""}
         ${fb && best.max_buy && fb <= best.max_buy ? `<div style="color:#4ade80">FUTBIN:s lägsta BIN ligger på eller under max köp.</div>` : ""}
         ${(best.capsText.concat(best.reasonsText)).length ? `<ul>${best.capsText.concat(best.reasonsText).map(r => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
         <button class="btn" id="watch">Bevaka</button><button class="btn" id="dash">Dashboard</button></section>`;

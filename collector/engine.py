@@ -255,6 +255,9 @@ def strategy_safe(s: dict, cfg: dict, adj: dict) -> dict:
         reasons.append("avvikande prisdata")
     if not out["max_buy"]:
         reasons.append("ingen marginal efter skatt")
+    elif s["cur"] > out["max_buy"] * 1.05:
+        gap = (s["cur"] / out["max_buy"] - 1) * 100
+        reasons.append(f"marknaden ligger {gap:.0f} % över max köp – ingen säker flip nu")
     out.update({"key": "safe", "label": "SAFE FLIP", "valid": not reasons, "reasons": reasons,
                 "rule": f"Konservativt säljpris (median −{cfg['safe_margin_pct']:g} %), krav ≥{roi:g} % ROI och ≥{req_net} netto"})
     return out
