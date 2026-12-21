@@ -128,7 +128,7 @@ function render(){
     const pctCls = c.mom6h <= -10 ? "r" : "y";
     html += `<article class="card">
       <div class="head">
-        ${c.img ? `<img src="${c.img}" alt="" loading="lazy">` : ""}
+        ${c.img ? `<img src="${c.img}" alt="" loading="lazy" onerror="this.remove()">` : ""}
         <div class="t"><div class="name">${c.name} ${c.rating||""}</div>
           <div class="sub">${c.rarity||""} · score ${c.score}/100</div></div>
         <span class="act ${c.action}">${ACT[c.action]||c.action}</span>
