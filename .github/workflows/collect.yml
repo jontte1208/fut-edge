@@ -2,7 +2,7 @@ name: Samla priser
 
 on:
   schedule:
-    - cron: "7,37 * * * *"   # var 30:e minut (GitHub kan försena körningar)
+    - cron: "3,13,23,33,43,53 * * * *"   # var 10:e minut (publikt repo; GitHub kan försena körningar)
   workflow_dispatch:
   push:                      # starta också när koden ändras (Run-knappen saknas på mobil)
     branches: [main]
@@ -41,7 +41,7 @@ jobs:
       - name: Samla och analysera
         run: |
           # Backtest var 6:e timme (tar längre tid)
-          if [ $(( 10#$(date -u +%H) % 6 )) -eq 0 ] && [ "$(date -u +%M)" -lt 30 ]; then BT=--backtest; else BT=; fi
+          if [ $(( 10#$(date -u +%H) % 6 )) -eq 0 ] && [ "$(date -u +%M)" -lt 10 ]; then BT=--backtest; else BT=; fi
           python3 collector/collect.py --data-dir data $BT
 
       - name: Publicera till gren "data"

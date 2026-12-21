@@ -216,7 +216,7 @@
         <div class="mgrid"><div><small>Pris</small>${fmt(c.price)}</div><div><small>Max köp</small><b>${fmt(st.max_buy)}</b></div>
         <div><small>Sälj</small>${fmt(st.sell)}</div><div><small>Netto</small><span class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</span></div></div>
         <div class="mut">${STRAT[st.key]} · score ${st.score} · ${c.rel_label} · ${st.buy_now ? "köp nu" : "snipa"} · 1h ${c.ch?.["1h"] ?? "–"} %</div></div>`; }).join("")}</div>
-      <div class="note" style="margin-top:6px">*Mätningar sker ungefär var 30:e minut, därför visas 30 min i stället för 15 min. Score är ett viktat betyg 0–100, ingen sannolikhet. Pålitlighet (HÖG/MEDEL/LÅG) visas under score.</div>`;
+      <div class="note" style="margin-top:6px">*Mätningar sker ungefär var 10:e minut; kortaste förändringen som visas är 30 min. Score är ett viktat betyg 0–100, ingen sannolikhet. Pålitlighet (HÖG/MEDEL/LÅG) visas under score.</div>`;
   }
 
   // Besked från 3-dagarsgrafen på FUT.GG (läst när du öppnade kortets sida)
@@ -470,7 +470,7 @@
 
   // ---------------------------------------------------------- bevakning
   function viewWatch() {
-    let h = `<div class="card"><h2>Bevakning</h2><div class="note">Klicka ★ i tabellen eller "Bevaka" på ett kort. Du får notis när lägsta pris når ditt mål (tillägget, var 30:e minut).</div></div>`;
+    let h = `<div class="card"><h2>Bevakning</h2><div class="note">Klicka ★ i tabellen eller "Bevaka" på ett kort. Du får notis när lägsta pris når ditt mål (tillägget, var 15:e minut).</div></div>`;
     if (!S.watchlist.length) return h + `<div class="card mut">Inga bevakade kort ännu.</div>`;
     const reg = regime();
     h += `<div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Pris nu</th><th>Ditt mål</th><th>Max köp</th><th>Sälj</th><th>Signal</th><th></th></tr></thead><tbody>
@@ -601,7 +601,7 @@
       <label>Exit-varningar för positioner<select data-s="positionAlerts"><option value="true"${s.positionAlerts ? " selected" : ""}>Ja</option><option value="false"${!s.positionAlerts ? " selected" : ""}>Nej</option></select></label>
       <label>Påminnelser enligt dagsplanen<select data-s="planAlerts"><option value="true"${s.planAlerts ? " selected" : ""}>Ja</option><option value="false"${!s.planAlerts ? " selected" : ""}>Nej</option></select></label>
       <label>Lägsta signal för notis<select data-s="notifyMin"><option${s.notifyMin === "STRONG BUY" ? " selected" : ""}>STRONG BUY</option><option${s.notifyMin === "BUY" ? " selected" : ""}>BUY</option></select></label></div>
-      <div class="note">Notiser kommer från tillägget var 30:e minut, max 3 åt gången och samma kort högst var 6:e timme.${Store.inExtension ? "" : " Fungerar inte på mobilsidan."}</div></div>`;
+      <div class="note">Notiser kommer från tillägget var 15:e minut, max 3 åt gången och samma kort högst var 6:e timme.${Store.inExtension ? "" : " Fungerar inte på mobilsidan."}</div></div>`;
     if (Store.inExtension) {
       const g = await chrome.storage.sync.get({ ghToken: "", repo: "jontte1208/fut-edge" });
       h += `<div class="card"><h2>Koppling till din data</h2><div class="set"><label>GitHub-repo<input id="g-repo" value="${esc(g.repo)}"></label>
@@ -660,7 +660,7 @@
     const a = ageMin();
     if (S.err) return;
     flash(S.data.last_snapshot !== before ? "Ny mätning hämtad." :
-      `Ingen ny mätning än (senaste för ${a} min sedan). Insamlingen körs ungefär var 30:e min – eller tryck "Mät nu".`);
+      `Ingen ny mätning än (senaste för ${a} min sedan). Insamlingen körs ungefär var 10:e min – eller tryck "Mät nu".`);
   };
   if (!Store.inExtension) $("#measure").remove();
   else $("#measure").onclick = async () => {
