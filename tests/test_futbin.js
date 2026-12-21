@@ -51,6 +51,13 @@ t("Popular: rang, pris, namn, betyg, exakt kort-id, version, röster", () => {
   assert.strictEqual(items[2].price, 2300);
 });
 
+t("Popular: namn ur adressen när kortet saknar namnattribut", () => {
+  assert.strictEqual(P.nameFromSlug("/27/player/25236/diego-maradona"), "Diego Maradona");
+  const html = `<main><main><a href="/27/player/777/virgil-van-dijk"><div>145K</div>${img("p50579480")}<div>90</div></a></main></main>`;
+  const dom = new JSDOM(html, { url: "https://www.futbin.com/27/popular" });
+  assert.strictEqual(P.readPopular(dom.window.document, "https://www.futbin.com")[0].name, "Virgil Van Dijk");
+});
+
 t("Spelarsida: pris, lägsta BIN, trend, intervall, ålder, plattform, version, kort-id", () => {
   const html = `<title>Maradona Icon EA FC 27 - 87 - Rating and Price | FUTBIN</title>
   <main><h1>MARADONA - Icon EA FC 27 Prices and Rating</h1>

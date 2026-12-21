@@ -58,7 +58,10 @@
 
   const popName = id => {
     const it = S.pop && S.pop.items.find(x => String(x.eaId) === String(id));
-    return it ? it.name : null;
+    if (!it) return null;
+    if (it.name) return it.name;
+    const m = String(it.url || "").match(/\/player\/\d+\/([^/?#]+)/);
+    return m ? m[1].split("-").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ") : null;
   };
   const nameOf = c => c.name || popName(c.id) || `Kort #${c.id}`;
   const fbUrl = c => (S.futbinMap[c.id] && S.futbinMap[c.id].url) || `https://www.futbin.com/players?search=${encodeURIComponent(c.name || popName(c.id) || "")}`;

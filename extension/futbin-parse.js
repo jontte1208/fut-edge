@@ -47,7 +47,8 @@
     const lines = textLines(a);
     const price = lines.length && /^\d[\d.,]*\s*[KkMm]?$/.test(lines[0]) ? R.parseCoins(lines[0]) : null;
     const titled = a.querySelector("[title]");
-    const name = titled ? titled.getAttribute("title") : null;
+    const alt = [...a.querySelectorAll("img[alt]")].map(i => i.getAttribute("alt")).find(t => t && !/^(coin|item score|nation|league|club)$/i.test(t));
+    const name = (titled && titled.getAttribute("title")) || alt || nameFromSlug(a.getAttribute("href"));
     let rating = null;
     if (titled) {
       const r = textLines(titled).find(s => /^\d{2}$/.test(s));
@@ -58,6 +59,12 @@
     const pct = (txt(a).match(/(-?\d+(?:\.\d+)?)%/) || [])[1];
     return { futbinId: futbinIdOf(a.getAttribute("href")), url: new URL(a.getAttribute("href"), origin).href,
       name, rating, price, eaId, version: versionFromImgs(srcs), pct: pct != null ? Number(pct) : null };
+  }
+
+  // "/27/player/25236/diego-maradona" -> "Diego Maradona"
+  function nameFromSlug(href) {
+    const m = String(href || "").match(/\/player\/\d+\/([^/?#]+)/);
+    return m ? decodeURIComponent(m[1]).split("-").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ") : null;
   }
 
   const playerLinks = scope => [...scope.querySelectorAll('a[href*="/player/"]')].filter(a => futbinIdOf(a.getAttribute("href")));
@@ -148,7 +155,7 @@
   }
 
 
-  const api = { textLines, pageType, readTile, readPopular, readMarket, readPlayer, versionFromImgs };
+  const api = { textLines, nameFromSlug, pageType, readTile, readPopular, readMarket, readPlayer, versionFromImgs };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FutbinParse = api;
 })(typeof self !== "undefined" ? self : this);
