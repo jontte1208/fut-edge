@@ -91,16 +91,27 @@ förbrukar inte dina Vercel-deployer.
 
 ## Chrome-tillägg (dator)
 
-Tillägget lägger en FE-knapp nere till höger på fut.gg. Panelen visar:
+Tillägget lägger en FE-knapp nere till höger på fut.gg och öppnas automatiskt
+på kortsidor. Varje kort får ett besked: **BRA KÖP**, **BEVAKA** eller **AVSTÅ**,
+plus max köp (snipe) och listpris. Under det en checklista:
 
-- **Detta kort** (på en spelarsida): köp- och säljpriser räknade från de
-  försäljningar sidan visar under Recent Sales, hur snabbt kortet säljer
-  och hur många som är listade under ditt säljpris.
-- **Kandidater**: dagens 6h-fall från din egen FUT EDGE-data, med länk
-  direkt till varje korts graf.
+| Kontroll | Läser från sidan | Stoppar köp när |
+|---|---|---|
+| Mönster | grafen som visas | taket nåtts bara en gång eller intervallet är för smalt |
+| Trend | grafen | kursen faller stadigt (fallande kniv) |
+| Spik | grafen | taket kommer från en uppgång som vänt |
+| Läge | Lowest BIN / Live Auctions | priset ligger över max köp |
+| Marginal | uträknat | under 3 % efter skatt |
+| Säljer | Recent Sales | under 2 försäljningar per timme |
+| Konkurrens | Live Auctions | många listade under ditt säljpris |
+| Korttyp | Rarity / Added On | TOTW, eller nytt promokort som kan vara i packs |
+| Egen data | FUT EDGE-historiken | historiken varnar |
+
+Säljmålet är grafens tak, men aldrig högre än vad kortet faktiskt säljer
+för enligt Recent Sales. På Momentum-sidan får korten en FE-etikett.
 
 Tillägget läser bara sidan du själv har öppen och gör inga egna anrop mot
-FUT.GG.
+FUT.GG. Trösklarna är startvärden från videons metod, inte bevisat optimala.
 
 Installation:
 
