@@ -238,4 +238,13 @@ t("lazy-lista: påslag, aktivitet och varning", () => {
   assert.ok(rows[1].warn.length);
 });
 
+t("orimligt pris (Fellaini 26 750 mot median 170 000) visas inte som köp", () => {
+  const s = R.withDefaults({ bidPreset: 2, bidSellMode: "markup", budget: 5000000 });
+  const c = { id: 9, name: "Fellaini", rating: 88, price: 26750, radar_price: 168000, med24: 170000, p50: 170000, p80: 175000, p90: 178000,
+    hours: 20, flags: [], ch: { "1h": 0, "6h": 0 }, liq: 0.8 };
+  assert.strictEqual(R.oddPrice(c, 26750), "far");
+  assert.strictEqual(R.bidList([c], s, "STABLE", {}, null, Date.now()).rows.length, 0);
+  assert.strictEqual(R.oddPrice(c, 150000), "low");
+});
+
 console.log(`lib: ${n} tester OK`);

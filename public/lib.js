@@ -241,6 +241,17 @@
     return price >= 100000 ? Math.max(5000, Math.round(price * 0.025)) : 0;
   }
 
+  // Rimlighetskoll: ett pris långt från kortets normala nivå är oftast ett datafel
+  // (en enstaka felprisad listning) – inte ett fynd. Kontrollera alltid i spelet.
+  function oddPrice(c, mkt) {
+    const base = c && (c.med24 ?? c.p50);
+    if (!base || !mkt) return null;
+    const d = mkt / base - 1;
+    if (d < -0.3 || d > 0.3) return "far";          // mer än 30 % från dygnets median
+    if (d < -0.12) return "low";                    // misstänkt lågt
+    return null;
+  }
+
   // Färskt FUTBIN-pris (sidan du öppnade) går före radarns mätning om det är högst liveMaxMin gammalt.
   // När radarns pris för kortet mättes (livepris från FUT.GG om dashboarden hämtat ett).
   function priceTs(c, genTs) {
@@ -264,7 +275,8 @@
   function snipeCalc(mkt, c, s) {
     if (!mkt) return null;
     // Om priset du ser skiljer från radarns mätning skalas historiken om, så median/p80/p90 hamnar i samma nivå.
-    const k = c && c.price && Math.abs(mkt / c.price - 1) > 0.02 ? mkt / c.price : 1;
+    const ref = c ? (c.radar_price ?? c.price) : null;               // radarns mätning (före livepris)
+    const k = ref && Math.abs(mkt / ref - 1) > 0.02 ? mkt / ref : 1;
     const h = c ? { med: (c.med24 ?? c.p50) != null ? (c.med24 ?? c.p50) * k : null, p80: c.p80 != null ? c.p80 * k : null, p90: c.p90 != null ? c.p90 * k : null } : {};
     const base = h.med;
     let sell, req;
@@ -313,6 +325,8 @@
       const live = liveFor(c, fbPrices, now, s.liveMaxMin, genTs);
       const mkt = live ? live.price : c.price;
       if (live && (mkt < s.bidMinPrice || mkt > maxPrice)) continue;
+      const odd = oddPrice(c, mkt);
+      if (odd === "far") continue;                                        // datafel, inte ett fynd
       const k = snipeCalc(mkt, c, s);
       if (!k) continue;
       if (k.under > s.bidMaxUnder) continue;                              // orealistiskt långt under
@@ -320,7 +334,7 @@
       rows.push(Object.assign({ c, name, mkt, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG",
         srcAge: live ? live.age : (priceTs(c, genTs) ? Math.max(0, Math.round((now - priceTs(c, genTs)) / 60000)) : c.age_min),
         diff: live && c.price ? +((live.price / c.price - 1) * 100).toFixed(1) : null,
-        buyNow: mkt <= k.maxSnipe, sph, liq: c.liq,
+        buyNow: mkt <= k.maxSnipe && !odd, check: odd === "low", sph, liq: c.liq,
         totw: c.in_packs != null ? c.in_packs : /team of the week/i.test(c.rarity || "") }, k,
         { rank: k.net * activity * (mkt <= k.maxSnipe ? 1.5 : 1) }));
     }
@@ -358,10 +372,12 @@
         if ((ch["1h"] ?? 0) >= 10 || (ch["6h"] ?? 0) >= 15) why.push("rusar just nu – risk att köpa toppen");
         if ((c.flags || []).length) why.push("prisavvikelse i datan");
         if ((c.hours || 0) < 12) why.push("under 12 h historik");
+        const odd = oddPrice(c, mkt);
+        if (odd) why.push(odd === "far" ? "priset avviker kraftigt från normalt – troligen datafel, kolla i spelet" : "ovanligt lågt pris – kolla i spelet");
       }
       if (mkt > s.budget * s.maxPlayerPctStrong / 100) why.push("dyrare än din gräns per kort");
       if (!k) why.push(`ger inte ${s.bidMinNet} netto`);
-      const hard = why.some(w => /packs|faller|rusar|avvikelse|gräns|netto/.test(w));
+      const hard = why.some(w => /packs|faller|rusar|avvikelse|avviker|gräns|netto/.test(w));
       return { it, c, mkt, src, k, why, ok: !!k && !hard, trend6h: c && c.ch ? c.ch["6h"] : null };
     });
     return { rows, old, limit, total: pop.items.length };
@@ -380,6 +396,7 @@
       const mkt = live ? live.price : c.price;
       if (!mkt || mkt < s.lazyMinPrice || mkt > maxPrice) continue;
       if (s.lazyFodder && !(c.rating >= 84 && c.rating <= 88 && mkt <= 15000)) continue;
+      if (oddPrice(c, mkt) === "far") continue;
       const pv = pageVerdicts && pageVerdicts[c.id] && now - pageVerdicts[c.id].ts < 12 * 3600000 ? pageVerdicts[c.id] : null;
       const sph = pv && pv.sph != null ? pv.sph : null;
       const act = sph != null ? Math.min(1, sph / 20) : (c.liq3 ?? c.liq);
@@ -554,7 +571,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

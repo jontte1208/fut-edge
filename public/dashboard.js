@@ -48,6 +48,9 @@
       const p = S.live.prices[c.id];
       if (!p) continue;
       if (c.radar_price == null) c.radar_price = c.price;
+      // Ett livepris långt från kortets normala nivå används inte (oftast en felprisad listning).
+      if (R.oddPrice(c, p) === "far") { c.live_odd = p; c.price = c.radar_price; delete c.price_ts; continue; }
+      delete c.live_odd;
       c.price = p; c.price_ts = S.live.ts;
     }
   }
@@ -298,6 +301,7 @@
           <div data-copy="${st.sell}"><small>SÄLJ · kopiera</small><b>${fmt(st.sell)}</b></div>
           <div><small>NETTO EFTER SKATT</small><b class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</b></div></div>
         <div class="kv"><span>Marknadspris (FUT.GG${c.price_ts ? " live" : ""})</span><span>${fmt(c.price)} <span class="mut">${c.price_ts ? Math.round((now() - c.price_ts) / 60000) : c.age_min} min${c.radar_price != null && c.radar_price !== c.price ? ` · vid mätningen ${fmt(c.radar_price)}` : ""}</span></span></div>
+        ${c.live_odd ? `<div class="warn">FUT.GG visar just nu ${fmt(c.live_odd)}, långt från kortets normala nivå (median ${fmt(c.med24)}). Troligen en felprisad listning eller datafel – används inte. Kolla priset i spelet.</div>` : ""}
         ${(() => { const lv = R.liveFor(c, S.futbinPrices, now(), S.settings.liveMaxMin, S.data.generated_at); const mk = lv ? lv.price : c.price; const k = R.snipeCalc(mk, c, Object.assign({}, S.settings, { bidSellMode: "markup" }));
           return k ? `<div class="kv"><span>Snipe på ${fmt(mk)} (${lv ? "FUTBIN" : "FUT.GG"})</span><span>snipa ≤ <b>${fmt(k.maxSnipe)}</b> · bud ≤ ${fmt(k.maxBid)} · lista ${fmt(k.sell)} · netto ${fmt(k.net)}</span></div>` : ""; })()}
         ${fb ? `<div class="kv"><span>FUTBIN (senast du öppnade sidan)</span><span>${fmt(fb.price)} <span class="mut">${Math.round((now() - fb.ts) / 60000)} min sedan</span></span></div>` : ""}
@@ -420,7 +424,7 @@
     h += `<div style="margin-bottom:8px"><label class="mut" style="margin-right:12px"><input type="checkbox" id="bid-marko"${S.settings.bidSellMode === "markup" ? " checked" : ""}> Markos prissättning (marknad + påslag, minst ${fmt(S.settings.bidMinNet)} netto)</label><label class="mut" style="margin-right:12px"><input type="checkbox" id="bid-pop"${S.f.bidPop ? " checked" : ""}> Bara FUTBIN-populära (Markos metod)</label><button class="btn" id="bid-copy">Kopiera listan som text</button> <span class="note">${list.length} kort · max pris ${fmt(Math.min(S.settings.bidMaxPrice, S.settings.budget * S.settings.maxPlayerPct / 100))}</span></div>
       <div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Pris nu</th><th>Max Köp nu</th><th>Maxbud</th><th>Sälj</th><th>Netto snipe</th><th>Netto bud</th><th class="hide-m">Under pris</th><th>Aktivitet</th><th class="hide-m">1h / 6h</th></tr></thead><tbody>
       ${list.map(r => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(r.c.rarity || "")}${r.c.club ? " · " + esc(r.c.club) : ""}${r.totw ? ' · <span style="color:#eab308">i packs just nu</span>' : ""}</span></td>
-        <td>${fmt(r.mkt)}<br><span class="${r.src === "FUTBIN" ? "pos" : "mut"}">${r.src} ${r.srcAge != null ? r.srcAge + " min" : ""}</span>${r.diff != null && Math.abs(r.diff) >= 2 ? `<br><span class="mut">FUT.GG ${fmt(r.c.price)}</span>` : ""}</td><td><b data-copy="${r.maxSnipe}" style="cursor:pointer">${fmt(r.maxSnipe)}</b>${r.buyNow ? '<br><span class="pos">köp nu</span>' : ""}</td>
+        <td>${fmt(r.mkt)}<br><span class="${r.src === "FUTBIN" ? "pos" : "mut"}">${r.src} ${r.srcAge != null ? r.srcAge + " min" : ""}</span>${r.diff != null && Math.abs(r.diff) >= 2 ? `<br><span class="mut">FUT.GG ${fmt(r.c.price)}</span>` : ""}</td><td><b data-copy="${r.maxSnipe}" style="cursor:pointer">${fmt(r.maxSnipe)}</b>${r.buyNow ? '<br><span class="pos">köp nu</span>' : r.check ? '<br><span style="color:#eab308">ovanligt lågt – kolla i spelet</span>' : ""}</td>
         <td data-copy="${r.maxBid}" style="cursor:pointer">${fmt(r.maxBid)}</td><td>${fmt(r.sell)}</td><td class="pos">${fmt(r.net)}<br><span class="mut">${r.roi} %</span></td><td class="pos">${fmt(r.netBid)}</td>
         <td class="hide-m">${r.under > 0 ? "−" + r.under + " %" : "under max"}</td>
         <td>${popRank(r.c.id) ? `<span class="pos">#${popRank(r.c.id)}</span> ` : ""}${r.sph != null ? `<b>${r.sph}</b> sälj/h` : `<span class="mut" title="uppskattning">${Math.round((r.liq || 0) * 100)} %*</span>`}</td>
