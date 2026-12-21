@@ -231,9 +231,21 @@ class Collector(unittest.TestCase):
         self.assertEqual(h["prices"]["1"], [5_000, 5_100])
         self.assertEqual(h["prices"]["3"], [None, 9_000])
         self.assertNotIn("2", h["prices"])  # under minsta pris
-        prune(h, 3600 + 96 * 3600 - 1)
+        prune(h, 3600 + 192 * 3600 - 1)
         self.assertEqual(h["ts"], [3600])
         self.assertEqual(h["prices"]["1"], [5_100])
+
+    def test_prune_thins_old_points(self):
+        h = {"v": 1, "ts": [], "blob_hash": [], "prices": {}}
+        now = 100 * 3600
+        for i in range(0, 100 * 2):  # var 30:e minut i 100 h
+            add_snapshot(h, i * 1800, str(i), {1: 5_000 + i})
+        prune(h, now)
+        old = [t for t in h["ts"] if t < now - 48 * 3600]
+        new = [t for t in h["ts"] if t >= now - 48 * 3600]
+        self.assertEqual(len(old), len({t // 3600 for t in old}))  # max en per timme
+        self.assertEqual(len(new), 96)                               # full upplösning
+        self.assertEqual(len(h["prices"]["1"]), len(h["ts"]))
 
 
 if __name__ == "__main__":

@@ -24,6 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from analysis import analyse_card, group_of, market_window  # noqa: E402
+from engine import DEFAULTS, evaluate, market_regime, max_quantity, series_stats  # noqa: E402
+from paper import update_paper  # noqa: E402
 from statistics import median  # noqa: E402
 
 UA = os.environ.get("FUT_EDGE_UA", "FUT-EDGE personal tool (low-rate, 30 min)")
@@ -35,9 +37,12 @@ ROTATE_PAGES = 2             # extra sidor per körning för att lära sig korte
 GROUP_MIN_CARDS = 8
 EVENTS_FILE = Path(__file__).parent / "events.json"
 MIN_TRACK_PRICE = 2_000      # spara bara historik för kort från 2 000 coins
-KEEP_HOURS = 96              # 4 dygn historik
+KEEP_HOURS = 192             # 8 dygn historik (för 7d-förändring)
+FULL_RES_HOURS = 48          # äldre än så glesas ut till en mätning per timme
 MAX_CANDIDATES = 40
 SPARK_POINTS = 48
+CARDS_SPARK = 30             # punkter per kort i cards.json
+TOP_N = 10
 
 
 def fetch_json(url: str, retries: int = 2):
@@ -97,14 +102,26 @@ def add_snapshot(h: dict, ts: int, blob_hash: str, prices: dict[int, int]) -> No
 
 
 def prune(h: dict, now: int) -> None:
+    """Ta bort mätningar äldre än KEEP_HOURS och gles ut de äldre än 48 h."""
     cutoff = now - KEEP_HOURS * 3600
-    keep_from = next((i for i, t in enumerate(h["ts"]) if t >= cutoff), len(h["ts"]))
-    if keep_from == 0:
+    dense_from = now - FULL_RES_HOURS * 3600
+    keep: list[int] = []
+    last_hour = None
+    for i, t in enumerate(h["ts"]):
+        if t < cutoff:
+            continue
+        if t < dense_from:
+            hour = t // 3600
+            if hour == last_hour:
+                continue
+            last_hour = hour
+        keep.append(i)
+    if len(keep) == len(h["ts"]):
         return
-    h["ts"] = h["ts"][keep_from:]
-    h["blob_hash"] = h["blob_hash"][keep_from:]
+    h["ts"] = [h["ts"][i] for i in keep]
+    h["blob_hash"] = [h["blob_hash"][i] for i in keep]
     for key in list(h["prices"]):
-        arr = h["prices"][key][keep_from:]
+        arr = [h["prices"][key][i] for i in keep]
         if any(arr):
             h["prices"][key] = arr
         else:
@@ -153,6 +170,84 @@ def group_moves(h: dict, meta: dict, now: int) -> dict:
 def card_points(h: dict, cid: int):
     arr = h["prices"].get(str(cid), [])
     return list(zip(h["ts"], arr))
+
+
+SIG_RANK = {"STRONG BUY": 4, "BUY": 3, "WATCH": 2, "HOLD/WAIT": 1, "AVOID": 0}
+
+
+FULL_KEYS = ("key", "valid", "reasons", "market", "max_buy", "rec_buy", "snipe", "sell", "quick_sell",
+             "slow_sell", "buy_now", "break_even", "net", "roi", "net_expected", "net_potential", "stress",
+             "exit", "exit_loss", "score", "signal", "caps", "components", "markup", "note")
+SHORT_KEYS = ("key", "valid", "reasons", "max_buy", "sell", "score", "signal")
+
+
+def _compact_strategy(st: dict, full: bool, texts: dict) -> dict:
+    """Kortar ner en strategi. Skäl/spärrar ersätts med index i en texttabell."""
+    keys = FULL_KEYS if full else SHORT_KEYS
+    out = {k: st[k] for k in keys if k in st and st[k] not in (None, [], "")}
+    for k in ("reasons", "caps"):
+        if k in out:
+            out[k] = [texts.setdefault(t, len(texts)) for t in out[k]]
+    if "note" in out:
+        out["note"] = texts.setdefault(out["note"], len(texts))
+    return out
+
+
+def _clean(d: dict) -> dict:
+    return {k: v for k, v in d.items() if v is not None and v != []}
+
+
+def _spark(ts: list[int], arr: list, n: int) -> list:
+    pts = [p for p in arr if p]
+    if len(pts) <= n:
+        return pts
+    step = len(pts) / n
+    return [pts[int(i * step)] for i in range(n - 1)] + [pts[-1]]
+
+
+def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_dir: Path) -> dict:
+    cards_meta = meta.get("cards", {})
+    stats = {k: series_stats(h["ts"], v, now) for k, v in h["prices"].items()}
+    stats = {k: s for k, s in stats.items() if s}
+    regime = market_regime(list(stats.values()))
+    evaluated, rows, texts = {}, [], {}
+    for cid, s in stats.items():
+        mc = cards_meta.get(cid, {})
+        grp = group_of(mc.get("r", "")) if mc else None
+        g6 = (groups.get(grp) or {}).get("6h") if grp else None
+        ev = evaluate(s, regime=regime, group_6h=g6, buy_ok=window["buy_ok"], known=bool(mc.get("n")))
+        evaluated[cid] = ev
+        best = next(x for x in ev["strategies"] if x["key"] == ev["best"])
+        rows.append({
+            "id": int(cid), "name": mc.get("n"), "rating": mc.get("o"), "rarity": mc.get("r"), "group": grp,
+            "url": ("https://www.fut.gg" + mc["u"]) if mc.get("u") else None, "img": mc.get("i"),
+            "price": s["cur"], "age_min": s["age_min"], "hours": s["hours"], "ch": s["ch"],
+            "low": s["low"], "high": s["high"], "p10": s["p10"], "p50": s["p50"], "p80": s["p80"],
+            "p90": s["p90"], "vol": s["vol"], "range_pct": s["range_pct"], "liq": s["liq"],
+            "trend": s["trend"], "touches": s["touches"], "flags": s["flags"],
+            "score": ev["score"], "signal": ev["signal"], "best": ev["best"],
+            "reliability": ev["reliability"], "rel_label": ev["rel_label"],
+            "max_qty": max_quantity(best.get("rec_buy") or 0, {}, ev["signal"], regime["state"]),
+            "strategies": [_compact_strategy(x, x["key"] == ev["best"], texts) for x in ev["strategies"]],
+            "spark": _spark(h["ts"], h["prices"][cid], CARDS_SPARK) if (mc.get("n") or s["cur"] >= 10_000) else None,
+        })
+        rows[-1] = _clean(rows[-1])
+    rows.sort(key=lambda r: (SIG_RANK[r["signal"]], r["reliability"] >= 45, r["score"]), reverse=True)
+    top = [r["id"] for r in rows if r["signal"] in ("STRONG BUY", "BUY")][:TOP_N]
+
+    paper_path = data_dir / "paper.json"
+    paper = json.loads(paper_path.read_text()) if paper_path.exists() else {"trades": []}
+    names = {k: v.get("n") for k, v in cards_meta.items()}
+    paper = update_paper(paper, h, evaluated, names, now)
+    paper_path.write_text(json.dumps(paper, ensure_ascii=False, separators=(",", ":")))
+
+    cards = {"generated_at": now, "last_snapshot": h["ts"][-1] if h["ts"] else None,
+             "history_hours": round((now - h["ts"][0]) / 3600, 1) if h["ts"] else 0,
+             "platform": "konsol (PS + Xbox)", "regime": regime, "window": window, "groups": groups,
+             "defaults": DEFAULTS, "top": top, "paper": paper["summary"],
+             "texts": [t for t, _ in sorted(texts.items(), key=lambda x: x[1])], "cards": rows}
+    (data_dir / "cards.json").write_text(json.dumps(cards, ensure_ascii=False, separators=(",", ":")))
+    return {"regime": regime, "top": top, "paper": paper["summary"]}
 
 
 def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path | None = None) -> dict:
@@ -220,8 +315,11 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
         errors.append(f"momentum: {e}")
     for m in seen:
         if m.get("eaId"):
-            meta["cards"][str(m["eaId"])] = {"r": m.get("rarityName", ""), "t": now,
-                                            "m6": -float(m.get("momentumPercentage") or 0)}
+            meta["cards"][str(m["eaId"])] = {
+                "r": m.get("rarityName", ""), "t": now,
+                "m6": -float(m.get("momentumPercentage") or 0),
+                "n": m.get("commonName") or m.get("cardName"), "o": m.get("overall"),
+                "u": m.get("url"), "i": m.get("cardImageUrl")}
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, separators=(",", ":")))
 
     events = json.loads(EVENTS_FILE.read_text()) if EVENTS_FILE.exists() else []
@@ -259,6 +357,9 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
     candidates.sort(key=lambda c: (c["basis"] != "graf",
                                    -c["score"] if c["basis"] == "graf" else c["mom6h"]))
 
+    # 4. Strategimotorn på alla spårade kort
+    radar = build_radar(h, meta, now, window, groups, data_dir)
+
     hours = (now - h["ts"][0]) / 3600 if h["ts"] else 0
     latest = {
         "generated_at": now,
@@ -267,7 +368,9 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
         "tracked_cards": len(h["prices"]),
         "platform": "konsol (PS + Xbox)",
         "errors": errors,
-        "market": {"window": window, "groups": groups},
+        "market": {"window": window, "groups": groups, "regime": radar["regime"]},
+        "top": radar["top"],
+        "paper": radar["paper"],
         "candidates": candidates[:MAX_CANDIDATES],
     }
     (data_dir / "latest.json").write_text(json.dumps(latest, ensure_ascii=False, separators=(",", ":")))
