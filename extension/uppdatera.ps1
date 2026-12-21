@@ -1,18 +1,23 @@
-﻿# FC27 Trading Radar - hämtar senaste versionen från ditt GitHub-repo till den här mappen.
-# Chrome laddar om tillägget av sig självt inom en minut. Din token och dina inställningar påverkas inte.
+﻿# FC27 Trading Radar - hämtar senaste versionen från GitHub-repot till den här mappen.
+# Chrome laddar om tillägget av sig självt inom en minut. Token (om du har en) och inställningar påverkas inte.
 $ErrorActionPreference = "Stop"
 $log = Join-Path $PSScriptRoot "uppdatera.log"
 Start-Transcript -Path $log -Force | Out-Null
 try {
 $dir = $PSScriptRoot
-$m = Select-String -Path (Join-Path $dir "token.local.js") -Pattern 'github_pat_[A-Za-z0-9_]+'
-if (-not $m) { throw "Hittar ingen token i token.local.js" }
-$token = $m.Matches[0].Value
+$tokFile = Join-Path $dir "token.local.js"
+$token = $null
+if (Test-Path $tokFile) {
+  $m = Select-String -Path $tokFile -Pattern 'github_pat_[A-Za-z0-9_]+'
+  if ($m) { $token = $m.Matches[0].Value }
+}
 $tmp = Join-Path $env:TEMP "fc27-radar-update"
 if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
 New-Item -ItemType Directory $tmp | Out-Null
 $zip = Join-Path $tmp "repo.zip"
-$headers = @{ Authorization = "Bearer $token"; "User-Agent" = "fc27-radar-updater"; Accept = "application/vnd.github+json" }
+$headers = @{ "User-Agent" = "fc27-radar-updater" }
+if ($token) { $headers.Authorization = "Bearer $token" }
+# Repot är publikt: fungerar även utan token.
 Invoke-WebRequest -Uri "https://api.github.com/repos/jontte1208/fut-edge/zipball/main" -Headers $headers -OutFile $zip -UseBasicParsing
 Expand-Archive -Path $zip -DestinationPath $tmp -Force
 $src = Join-Path (Get-ChildItem $tmp -Directory | Select-Object -First 1).FullName "extension"

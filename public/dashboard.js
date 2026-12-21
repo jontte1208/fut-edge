@@ -605,8 +605,8 @@
     if (Store.inExtension) {
       const g = await chrome.storage.sync.get({ ghToken: "", repo: "jontte1208/fut-edge" });
       h += `<div class="card"><h2>Koppling till din data</h2><div class="set"><label>GitHub-repo<input id="g-repo" value="${esc(g.repo)}"></label>
-        <label>GitHub-token (bara läsrätt)<input id="g-token" type="password" placeholder="tom = inbyggd token används" value="${esc(g.ghToken)}"></label></div>
-        <div class="note">Fine-grained token med Contents: Read-only på bara ditt fut-edge-repo. Sparas i din Chrome och finns kvar vid varje uppdatering (skriv över filerna + ladda om). Den försvinner bara om du tar bort tillägget.</div></div>`;
+        <label>GitHub-token (valfri)<input id="g-token" type="password" placeholder="tom = inbyggd token, annars ingen" value="${esc(g.ghToken)}"></label></div>
+        <div class="note">Repot är publikt, så radarn fungerar utan token. En token behövs bara för knappen "Mät nu" (fine-grained, Actions: Read and write på repot). Sparas bara i din Chrome.</div></div>`;
     }
     h += `<button class="btn pri" id="s-save">Spara</button> <button class="btn" id="s-reset">Återställ standard</button> <span id="s-ok" class="pos"></span>`;
     return h;

@@ -1,7 +1,7 @@
 // FC27 Trading Radar – bakgrund.
-// Hämtar din egen data (cards.json, paper.json, latest.json) från ditt privata
-// GitHub-repo, cachar den och skickar notiser om nya köpsignaler.
-// Gör inga anrop mot EA, FUT.GG eller FUTBIN.
+// Hämtar radarns data (cards.json, paper.json, latest.json) från GitHub-repot, cachar den
+// och skickar notiser om nya köpsignaler. Repot är publikt: ingen token behövs för att läsa.
+// En token behövs bara för "Mät nu". Inga anrop mot EA; FUT.GG:s publika prisfiler läses för livepriser.
 importScripts("lib.js");
 try { importScripts("token.local.js"); } catch (e) { /* ingen inbyggd token */ }
 
@@ -33,13 +33,18 @@ async function getFile(file, force) {
   const hit = memo[file];
   if (!force && hit && Date.now() - hit.t < CACHE_MS) return hit.data;
   const { repo, ghToken } = await cfg();
-  if (!ghToken) throw new Error("Lägg in din GitHub-token under Inställningar i dashboarden.");
-  const r = await fetch(`https://api.github.com/repos/${repo}/contents/${file}?ref=data`, {
-    headers: { Authorization: `Bearer ${ghToken}`, Accept: "application/vnd.github.raw+json" },
-    cache: "no-store",
-  });
-  if (r.status === 404 && file !== "latest.json") throw new Error(`GitHub hittar inte ${file}: antingen har insamlingen inte skapat filen ännu, eller så saknar token åtkomst till repot.`);
-  if (!r.ok) throw new Error(`GitHub svarade ${r.status}. Kontrollera token och repo.`);
+  let r;
+  if (ghToken) {
+    r = await fetch(`https://api.github.com/repos/${repo}/contents/${file}?ref=data`, {
+      headers: { Authorization: `Bearer ${ghToken}`, Accept: "application/vnd.github.raw+json" },
+      cache: "no-store",
+    });
+    // Ogiltig eller utgången token: läs publikt i stället.
+    if (r.status === 401 || r.status === 403) r = null;
+  }
+  if (!r) r = await fetch(`https://raw.githubusercontent.com/${repo}/data/${file}`, { cache: "no-store" });
+  if (r.status === 404 && file !== "latest.json") throw new Error(`GitHub hittar inte ${file}: insamlingen har inte skapat filen ännu, eller så är repot inte publikt.`);
+  if (!r.ok) throw new Error(`GitHub svarade ${r.status}. Kontrollera repot under Inställningar.`);
   const data = await r.json();
   memo[file] = { t: Date.now(), data };
   return data;
@@ -50,6 +55,7 @@ let lastDispatch = 0;
 async function measureNow() {
   if (Date.now() - lastDispatch < 10 * 60000) return { error: "Mätning startades nyss – vänta några minuter." };
   const { repo, ghToken } = await cfg();
+  if (!ghToken) return { error: "\"Mät nu\" kräver en egen GitHub-token. Mätningen sker ändå automatiskt var 10:e minut." };
   const r = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/collect.yml/dispatches`, {
     method: "POST",
     headers: { Authorization: `Bearer ${ghToken}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
