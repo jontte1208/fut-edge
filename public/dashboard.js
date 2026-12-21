@@ -15,7 +15,7 @@
     data: null, paper: null, err: null, settings: R.withDefaults({}), positions: [], watchlist: [],
     pop: null, market: null, futbinMap: {}, futbinPrices: {}, pageVerdicts: {},
     view: "top", sort: { key: "rank", dir: 1 }, sel: null, logFor: null,
-    f: { q: "", strat: "best", minSig: "HOLD/WAIT", min: "", max: "", buyNow: false, popular: false, named: true, group: "" },
+    f: { q: "", strat: "best", minSig: "HOLD/WAIT", min: "", max: "", buyNow: false, popular: false, named: true, group: "", afford: true },
   };
 
   // ---------------------------------------------------------- data
@@ -83,7 +83,8 @@
       && (!f.q || r.name.toLowerCase().includes(f.q.toLowerCase()))
       && (!f.min || r.c.price >= +f.min) && (!f.max || r.c.price <= +f.max)
       && (!f.buyNow || r.st.buy_now) && (!f.popular || r.popRank != null)
-      && (!f.group || r.c.group === f.group));
+      && (!f.group || r.c.group === f.group)
+      && (!f.afford || r.c.price <= S.settings.budget * S.settings.maxPlayerPctStrong / 100));
     out.sort((a, b) => (R.SIG_RANK[b.st.signal] - R.SIG_RANK[a.st.signal]) || ((b.c.reliability >= 45) - (a.c.reliability >= 45)) || (b.st.score - a.st.score));
     out.forEach((r, i) => (r.rank = i + 1));
     const k = S.sort.key, d = S.sort.dir;
@@ -148,13 +149,14 @@
       <select id="f-group"><option value="">Alla korttyper</option>${groups.map(g => `<option${f.group === g ? " selected" : ""}>${esc(g)}</option>`).join("")}</select>
       <label><input type="checkbox" id="f-buyNow"${f.buyNow ? " checked" : ""}>Köp nu</label>
       <label><input type="checkbox" id="f-popular"${f.popular ? " checked" : ""}>Bara populära</label>
-      <label><input type="checkbox" id="f-named"${f.named ? " checked" : ""}>Bara kända namn</label></div></details>`;
+      <label><input type="checkbox" id="f-named"${f.named ? " checked" : ""}>Bara kända namn</label>
+      <label title="Döljer kort dyrare än max per spelare (STRONG BUY-gränsen)"><input type="checkbox" id="f-afford"${f.afford ? " checked" : ""}>Bara inom budget (≤ ${fmt(S.settings.budget * S.settings.maxPlayerPctStrong / 100)})</label></div></details>`;
   }
   function bindFilters() {
     const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
     for (const k of ["q", "min", "max"]) on("#f-" + k, "change", e => { S.f[k] = e.target.value; save("filters", S.f); render(); });
     for (const k of ["strat", "minSig", "group"]) on("#f-" + k, "change", e => { S.f[k] = e.target.value; save("filters", S.f); render(); });
-    for (const k of ["buyNow", "popular", "named"]) on("#f-" + k, "change", e => { S.f[k] = e.target.checked; save("filters", S.f); render(); });
+    for (const k of ["buyNow", "popular", "named", "afford"]) on("#f-" + k, "change", e => { S.f[k] = e.target.checked; save("filters", S.f); render(); });
     on("#f-view", "change", e => { S.view = e.target.value; render(); });
   }
 
@@ -170,9 +172,9 @@
         <td><span class="star${watched.has(String(c.id)) ? " on" : ""}" data-star="${c.id}">★</span></td>
         <td>${r.rank}</td>
         <td class="l"><b>${esc(r.name)}</b> ${c.rating || ""}<br><span class="mut">${esc(c.rarity || "")} · ${STRAT[st.key]}</span>${pvTag(c.id)}</td>
-        <td>${fmt(c.price)}</td><td>${st.valid ? `<b>${fmt(st.max_buy)}</b>` : `<span class="mut" title="Strategins villkor uppfylls inte – bara ett räkneexempel">${fmt(st.max_buy)}</span>`}</td>
+        <td>${fmt(c.price)}</td><td>${!st.max_buy ? '<span class="mut">–</span>' : st.valid ? `<b>${fmt(st.max_buy)}</b>` : `<span class="mut" title="Strategins villkor uppfylls inte – bara ett räkneexempel">${fmt(st.max_buy)}</span>`}</td>
         <td class="hide-m">${!st.valid ? '<span class="mut">ej giltig</span>' : st.buy_now ? fmt(st.rec_buy) : `<span class="mut">snipa</span>`}</td>
-        <td>${st.valid ? fmt(st.sell) : `<span class="mut">${fmt(st.sell)}</span>`}</td><td class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</td><td>${st.roi != null ? st.roi.toFixed(1) + " %" : "–"}</td>
+        <td>${!st.max_buy ? '<span class="mut">–</span>' : st.valid ? fmt(st.sell) : `<span class="mut">${fmt(st.sell)}</span>`}</td><td class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</td><td>${st.roi != null ? st.roi.toFixed(1) + " %" : "–"}</td>
         <td class="hide-m">${pct(c.ch?.["30m"])}</td><td class="hide-m">${pct(c.ch?.["1h"])}</td><td class="hide-m">${pct(c.ch?.["24h"])}</td>
         <td class="hide-m">${r.popRank ? "#" + r.popRank : c.meta ? `<span class="mut" title="FUT.GG meta-betyg">${c.meta.toFixed(1)}</span>` : '<span class="mut">–</span>'}</td>
         <td class="hide-m r-${r.risk.level}">${r.risk.level}</td><td><b>${st.score}</b><br><span class="mut">${c.rel_label}</span></td>
@@ -517,7 +519,7 @@
     if (Store.inExtension) {
       const g = await chrome.storage.sync.get({ ghToken: "", repo: "jontte1208/fut-edge" });
       h += `<div class="card"><h2>Koppling till din data</h2><div class="set"><label>GitHub-repo<input id="g-repo" value="${esc(g.repo)}"></label>
-        <label>GitHub-token (bara läsrätt)<input id="g-token" type="password" value="${esc(g.ghToken)}"></label></div>
+        <label>GitHub-token (bara läsrätt)<input id="g-token" type="password" placeholder="tom = inbyggd token används" value="${esc(g.ghToken)}"></label></div>
         <div class="note">Fine-grained token med Contents: Read-only på bara ditt fut-edge-repo. Sparas i din Chrome och finns kvar vid varje uppdatering (skriv över filerna + ladda om). Den försvinner bara om du tar bort tillägget.</div></div>`;
     }
     h += `<button class="btn pri" id="s-save">Spara</button> <button class="btn" id="s-reset">Återställ standard</button> <span id="s-ok" class="pos"></span>`;
