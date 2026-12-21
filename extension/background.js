@@ -7,16 +7,19 @@ chrome.action.onClicked.addListener(async (tab) => {
   }
 });
 
-// Hämtar din egen FUT EDGE-data (Vercel) åt panelen.
+// Hämtar din egen FUT EDGE-data direkt från ditt privata GitHub-repo (gren "data").
+// Token sparas bara i din Chrome och behöver bara läsrätt.
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg.type !== "getData") return;
-  chrome.storage.sync.get({ apiUrl: "", key: "" }).then(async ({ apiUrl, key }) => {
-    if (!apiUrl) return reply({ error: "Ange din Vercel-adress under Alternativ." });
+  chrome.storage.sync.get({ repo: "jontte1208/fut-edge", ghToken: "" }).then(async ({ repo, ghToken }) => {
+    if (!ghToken) return reply({ error: "Lägg in din GitHub-token under Alternativ för kandidatlistan. Köpbeskedet på kortsidor fungerar ändå." });
     try {
-      const url = apiUrl.replace(/\/+$/, "") + "/api/data" + (key ? `?key=${encodeURIComponent(key)}` : "");
-      const r = await fetch(url, { cache: "no-store" });
-      const j = await r.json();
-      reply(r.ok ? { data: j } : { error: j.error || `HTTP ${r.status}` });
+      const r = await fetch(`https://api.github.com/repos/${repo}/contents/latest.json?ref=data`, {
+        headers: { Authorization: `Bearer ${ghToken}`, Accept: "application/vnd.github.raw+json" },
+        cache: "no-store",
+      });
+      if (!r.ok) return reply({ error: `GitHub svarade ${r.status}. Kontrollera token och repo.` });
+      reply({ data: await r.json() });
     } catch (e) {
       reply({ error: String(e) });
     }

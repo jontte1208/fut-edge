@@ -120,7 +120,7 @@ Installation:
 
 1. Packa upp `fut-edge-extension.zip` (eller använd mappen `extension/`).
 2. Chrome → `chrome://extensions` → slå på **Utvecklarläge** → **Läs in okomprimerat** → välj mappen.
-3. Högerklicka på FE-ikonen → **Alternativ**: fyll i Vercel-adressen, din `DASHBOARD_KEY` och budget.
+3. Köpbeskedet på kortsidor fungerar direkt. För kandidatlistan: högerklicka på FE-ikonen → **Alternativ** och klistra in en GitHub-token (fine-grained, bara `fut-edge`, Contents: Read-only) och din budget. Vercel behövs inte för tillägget.
 
 ## Lokalt
 
