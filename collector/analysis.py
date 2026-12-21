@@ -156,7 +156,7 @@ def analyse_card(points: list[tuple[int, int | None]], now: int,
             # momentum_pct är räknat på FUT.GG:s eget pris, så använd det som bas
             ref = momentum_ref or current
             before = ref / (1 + momentum_pct / 100)
-            ceiling = ref + (before - ref) * FALLBACK_RECOVERY
+            ceiling = max(current, ref + (before - ref) * FALLBACK_RECOVERY)
         else:
             ceiling = current
         floor = min(current, ceiling * (1 - BUY_DISCOUNT))
