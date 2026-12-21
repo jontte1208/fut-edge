@@ -5,6 +5,18 @@
 importScripts("lib.js");
 try { importScripts("token.local.js"); } catch (e) { /* ingen inbyggd token */ }
 
+// ------------------------------------------------------------ automatisk omladdning
+// När uppdatera.bat har skrivit nya filer i mappen laddar tillägget om sig självt.
+async function checkLocalUpdate() {
+  try {
+    const r = await fetch(chrome.runtime.getURL("manifest.json"), { cache: "no-store" });
+    const disk = (await r.json()).version;
+    if (disk && disk !== chrome.runtime.getManifest().version) chrome.runtime.reload();
+  } catch (e) { /* ignorera */ }
+}
+chrome.alarms.create("localUpdate", { periodInMinutes: 1 });
+checkLocalUpdate();
+
 const FILES = ["cards.json", "paper.json", "latest.json", "backtest.json"];
 const CACHE_MS = 4 * 60 * 1000;
 const memo = {};
@@ -54,6 +66,7 @@ chrome.runtime.onInstalled.addListener(() => chrome.alarms.create("radar", { per
 chrome.runtime.onStartup.addListener(() => chrome.alarms.create("radar", { periodInMinutes: 30, delayInMinutes: 1 }));
 
 chrome.alarms.onAlarm.addListener(async a => {
+  if (a.name === "localUpdate") return checkLocalUpdate();
   if (a.name !== "radar") return;
   try { await checkSignals(); } catch (e) { /* tyst: ingen token eller nätverk */ }
 });
