@@ -1,0 +1,216 @@
+"""FUT EDGE - analysmotor.
+
+Ren logik utan nätverk, så allt går att testa. Bygger på metoden från
+EnaffCoins video: hitta kort som fallit, läs det återkommande taket i
+3-dagarsgrafen, köp 10 % under taket och sälj vid taket.
+
+Alla trösklar här är startvärden, inte bevisat optimala. De ska justeras
+med backtesting när det finns egen historik.
+"""
+from __future__ import annotations
+
+import math
+from statistics import median
+
+EA_TAX = 0.05
+BUY_DISCOUNT = 0.10          # videons regel: köp 10 % under säljmålet
+WINDOW_HOURS = 72            # videons 3-dagarsgraf
+MIN_HOURS_FOR_PATTERN = 24   # under detta: för lite egen historik
+FALLING_TREND_PCT = -8.0     # median sista 24 h vs första 24 h
+NARROW_RANGE = 1.06          # tak/golv under detta = för smalt intervall
+
+
+# ---------------------------------------------------------------- prissteg
+def price_step(price: float) -> int:
+    """Prissteg på transfermarknaden (FC-standard)."""
+    if price < 1_000:
+        return 50
+    if price < 10_000:
+        return 100
+    if price < 50_000:
+        return 250
+    if price < 100_000:
+        return 500
+    return 1_000
+
+
+def round_down(price: float) -> int:
+    """Närmaste giltiga pris som är <= price."""
+    if price <= 0:
+        return 0
+    step = price_step(price)
+    return int(price // step * step)
+
+
+def round_up(price: float) -> int:
+    """Närmaste giltiga pris som är >= price."""
+    if price <= 0:
+        return 0
+    down = round_down(price)
+    if down >= price:
+        return down
+    return down + price_step(down)
+
+
+def tax(sale: int) -> int:
+    """EA:s avgift på 5 %, avrundad uppåt (försiktigt räknat)."""
+    return math.ceil(sale * EA_TAX)
+
+
+def net_after_tax(sale: int) -> int:
+    return sale - tax(sale)
+
+
+def break_even(buy: int) -> int:
+    """Lägsta giltiga säljpris som täcker köp + skatt."""
+    p = round_up(buy / (1 - EA_TAX))
+    while net_after_tax(p) < buy:
+        p += price_step(p)
+    return p
+
+
+# ---------------------------------------------------------------- statistik
+def percentile(values: list[float], q: float) -> float:
+    """Linjär percentil, q i [0, 100]."""
+    if not values:
+        raise ValueError("tom lista")
+    s = sorted(values)
+    if len(s) == 1:
+        return float(s[0])
+    pos = (len(s) - 1) * q / 100
+    lo = math.floor(pos)
+    hi = math.ceil(pos)
+    return s[lo] + (s[hi] - s[lo]) * (pos - lo)
+
+
+def count_touches(prices: list[float], level: float, reset: float) -> int:
+    """Hur många separata gånger priset nått `level`.
+
+    Ett nytt besök räknas först när priset gått ner till `reset` emellan,
+    så en lång topp räknas som en topp.
+    """
+    touches = 0
+    armed = True
+    for p in prices:
+        if armed and p >= level:
+            touches += 1
+            armed = False
+        elif not armed and p <= reset:
+            armed = True
+    return touches
+
+
+# ---------------------------------------------------------------- analys
+def analyse_card(points: list[tuple[int, int | None]], now: int,
+                 current: int, momentum_pct: float | None = None,
+                 rarity: str = "", momentum_ref: int | None = None) -> dict:
+    """Analysera ett kort.
+
+    points: (unix_ts, pris) från egen historik, äldst först. None = saknas.
+    current: aktuellt pris.
+    momentum_pct: FUT.GG:s 6h-förändring i procent (negativ = fall).
+    """
+    window_start = now - WINDOW_HOURS * 3600
+    series = [(t, p) for t, p in points if p and t >= window_start]
+    hours = (now - series[0][0]) / 3600 if series else 0.0
+    prices = [p for _, p in series]
+    flags: list[str] = []
+
+    if "team of the week" in rarity.lower():
+        flags.append("TOTW")
+
+    if hours >= MIN_HOURS_FOR_PATTERN and len(prices) >= 12:
+        basis = "graf"
+        floor = percentile(prices, 20)
+        ceiling = percentile(prices, 80)
+        mid = median(prices)
+        lazy_level = percentile(prices, 95)
+        touches = count_touches(prices, ceiling * 0.99, mid)
+        trend = None
+        if hours >= 48:
+            first = [p for t, p in series if t < window_start + 24 * 3600] or prices[:len(prices) // 3]
+            last = [p for t, p in series if t >= now - 24 * 3600]
+            if first and last:
+                trend = (median(last) / median(first) - 1) * 100
+        if trend is not None and trend <= FALLING_TREND_PCT:
+            flags.append("FALLANDE_TREND")
+        if ceiling / floor < NARROW_RANGE:
+            flags.append("SMALT_INTERVALL")
+        if touches < 2:
+            flags.append("SVAGT_MONSTER")
+    else:
+        # För lite egen historik: använd priset före 6h-fallet som tak.
+        basis = "6h_fore_fall"
+        flags.append("OVERIFIERAD")
+        if momentum_pct is not None and momentum_pct < 0:
+            # momentum_pct är räknat på FUT.GG:s eget pris, så använd det som bas
+            ceiling = (momentum_ref or current) / (1 + momentum_pct / 100)
+        else:
+            ceiling = current
+        floor = min(current, ceiling * (1 - BUY_DISCOUNT))
+        mid = (floor + ceiling) / 2
+        lazy_level = ceiling * 1.08
+        touches = None
+        trend = None
+
+    sell = round_down(ceiling)
+    buy_max = round_down(sell * (1 - BUY_DISCOUNT))
+    snipe = min(buy_max, round_down(floor))
+    quick = max(round_down((mid + ceiling) / 2), round_down(buy_max * 1.0) + price_step(buy_max))
+    quick = min(quick, sell)
+    lazy = max(round_down(lazy_level), sell)
+    net = net_after_tax(sell) - buy_max
+    roi = net / buy_max * 100 if buy_max else 0.0
+
+    if current <= buy_max:
+        action = "KOP"
+    elif current <= buy_max * 1.05:
+        action = "BEVAKA"
+    else:
+        action = "VANTA"
+    if basis != "graf" and action == "KOP":
+        action = "KOLLA_GRAF"   # utan egen historik: aldrig blind köpsignal
+    if "FALLANDE_TREND" in flags:
+        action = "UNDVIK"
+
+    return {
+        "basis": basis,
+        "history_hours": round(hours, 1),
+        "floor": round_down(floor),
+        "ceiling": round_down(ceiling),
+        "touches": touches,
+        "trend_pct": None if trend is None else round(trend, 1),
+        "sell": sell,
+        "quick_sell": quick,
+        "lazy": lazy,
+        "buy_max": buy_max,
+        "snipe": snipe,
+        "break_even": break_even(buy_max) if buy_max else 0,
+        "net": net,
+        "roi": round(roi, 2),
+        "action": action,
+        "flags": flags,
+        "score": preliminary_score(roi, touches, trend, flags, current, buy_max),
+    }
+
+
+def preliminary_score(roi: float, touches, trend, flags, current: int, buy_max: int) -> int:
+    """Preliminär rangordning 0-100. Godtyckliga vikter tills backtesting finns."""
+    s = 50.0
+    s += max(-20, min(25, (roi - 5) * 3))              # avkastning mot 5 %-målet
+    if touches is not None:
+        s += min(15, (touches - 1) * 5)                 # återkommande toppar
+    if trend is not None:
+        s += max(-25, min(10, trend))                   # trend senaste dygnet
+    if buy_max:
+        gap = (current - buy_max) / buy_max * 100       # hur nära köppriset
+        s -= max(0, min(20, gap * 2))
+    if "TOTW" in flags:
+        s -= 15
+    if "OVERIFIERAD" in flags:
+        s -= 15
+    if "SVAGT_MONSTER" in flags or "SMALT_INTERVALL" in flags:
+        s -= 10
+    if "FALLANDE_TREND" in flags:
+        s -= 30
+    return int(max(0, min(100, round(s))))

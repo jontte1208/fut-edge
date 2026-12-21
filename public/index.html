@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>FUT EDGE</title>
+<style>
+  :root{--bg:#0b0f14;--panel:#121821;--line:#1f2833;--text:#e6edf3;--mute:#8b98a5;
+    --green:#22c55e;--yellow:#eab308;--red:#ef4444;--blue:#38bdf8;--gray:#64748b;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+  header{position:sticky;top:0;z-index:5;background:rgba(11,15,20,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:12px 16px}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  h1{font-size:18px;margin:0;letter-spacing:.5px}
+  h1 b{color:var(--green)}
+  .pill{font-size:12px;padding:3px 8px;border-radius:999px;background:var(--panel);border:1px solid var(--line);color:var(--mute);white-space:nowrap}
+  .pill.ok{color:var(--green);border-color:#14532d}.pill.warn{color:var(--yellow);border-color:#713f12}.pill.bad{color:var(--red);border-color:#7f1d1d}
+  .status{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}
+  .filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+  .filters label{font-size:12px;color:var(--mute);display:flex;flex-direction:column;gap:3px}
+  input[type=number]{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px;font-size:15px;width:100%}
+  .toggles{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}
+  .tg{font-size:13px;padding:6px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--line);color:var(--mute);cursor:pointer;user-select:none}
+  .tg.on{color:var(--text);border-color:var(--blue)}
+  main{padding:12px 16px 40px;max-width:1100px;margin:0 auto;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+  .banner{grid-column:1/-1;background:#111a24;border:1px solid #1e3a5f;color:#cfe3ff;border-radius:12px;padding:10px 12px;font-size:13px}
+  .banner.err{border-color:#7f1d1d;background:#1a0f12;color:#fecaca}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px}
+  .head{display:flex;gap:10px;align-items:center}
+  .head img{width:54px;height:auto;flex:none}
+  .head .t{flex:1;min-width:0}
+  .name{font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sub{font-size:12px;color:var(--mute)}
+  .act{font-weight:800;font-size:12px;padding:4px 8px;border-radius:8px;white-space:nowrap}
+  .KOP{background:#052e16;color:var(--green)}.BEVAKA{background:#2a2205;color:var(--yellow)}
+  .KOLLA_GRAF{background:#082f49;color:var(--blue)}.VANTA{background:#1e293b;color:var(--gray)}.UNDVIK{background:#2c0b0e;color:var(--red)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;font-size:14px}
+  .grid div{display:flex;justify-content:space-between;border-bottom:1px dashed var(--line);padding:2px 0}
+  .grid span:first-child{color:var(--mute)}
+  .num{font-variant-numeric:tabular-nums;font-weight:600}
+  .big{font-size:15px}
+  .g{color:var(--green)}.r{color:var(--red)}.y{color:var(--yellow)}
+  .flags{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--mute)}
+  .flags b{color:var(--yellow);font-weight:600}
+  .foot{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--mute)}
+  a{color:var(--blue);text-decoration:none}
+  svg.spark{width:100%;height:42px}
+  .empty{grid-column:1/-1;text-align:center;color:var(--mute);padding:40px 0}
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>FUT <b>EDGE</b></h1>
+    <span id="age" class="pill">laddar…</span>
+  </div>
+  <div class="status" id="status"></div>
+  <div class="filters">
+    <label>Budget (coins)<input id="budget" type="number" inputmode="numeric" placeholder="t.ex. 500000"></label>
+    <label>Minsta netto (coins)<input id="minnet" type="number" inputmode="numeric" placeholder="0"></label>
+    <div class="toggles">
+      <span class="tg on" id="t_totw">Dölj TOTW</span>
+      <span class="tg" id="t_buy">Bara köpläge</span>
+      <span class="tg on" id="t_avoid">Dölj UNDVIK</span>
+    </div>
+  </div>
+</header>
+<main id="list"><div class="empty">Laddar…</div></main>
+
+<script>
+const $ = s => document.querySelector(s);
+const fmt = n => n == null ? "–" : Math.round(n).toLocaleString("sv-SE");
+const LS = {get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch{return d}},
+            set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+const ACT = {KOP:"KÖP", BEVAKA:"BEVAKA", KOLLA_GRAF:"KOLLA GRAF", VANTA:"VÄNTA", UNDVIK:"UNDVIK"};
+const FLAG = {
+  OVERIFIERAD:"Under 24 h egen historik: säljmålet är priset före 6h-fallet. Kolla 3-dagarsgrafen innan köp.",
+  TOTW:"TOTW: videon undviker dessa kort.",
+  FALLANDE_TREND:"Priset sjunker dag för dag: risk för fallande kniv.",
+  SMALT_INTERVALL:"Golv och tak ligger nära varandra: liten marginal.",
+  SVAGT_MONSTER:"Taket har nåtts färre än 2 gånger på 72 h."
+};
+let state = {data:null, budget:LS.get("budget",""), minnet:LS.get("minnet",""),
+             hideTotw:LS.get("hideTotw",true), onlyBuy:LS.get("onlyBuy",false), hideAvoid:LS.get("hideAvoid",true)};
+
+// nyckel: ?key=... sparas lokalt
+const qk = new URLSearchParams(location.search).get("key");
+if (qk) { LS.set("key", qk); history.replaceState(null, "", location.pathname); }
+
+function spark(vals){
+  if(!vals || vals.length < 2) return "";
+  const w=300,h=42,min=Math.min(...vals),max=Math.max(...vals),span=(max-min)||1;
+  const pts=vals.map((v,i)=>`${(i/(vals.length-1)*w).toFixed(1)},${(h-3-(v-min)/span*(h-6)).toFixed(1)}`).join(" ");
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline fill="none" stroke="#38bdf8" stroke-width="2" points="${pts}"/></svg>`;
+}
+
+function render(){
+  const d = state.data; if(!d) return;
+  const now = Date.now()/1000;
+  const age = d.last_snapshot ? (now - d.last_snapshot)/60 : null;
+  const ageEl = $("#age");
+  ageEl.textContent = age==null ? "ingen data" : `uppdaterad ${Math.round(age)} min sedan`;
+  ageEl.className = "pill " + (age==null||age>90 ? "bad" : age>45 ? "warn" : "ok");
+  const hh = d.history_hours||0;
+  $("#status").innerHTML =
+    `<span class="pill ${hh>=72?'ok':hh>=24?'warn':'bad'}">egen historik ${fmt(hh)} h av 72</span>`+
+    `<span class="pill">${fmt(d.tracked_cards)} kort spåras</span>`+
+    `<span class="pill">${d.platform||""}</span>`;
+
+  const maxPrice = state.budget ? Number(state.budget)/5 : Infinity;   // videons 1/5-regel
+  const minNet = Number(state.minnet)||0;
+  let list = (d.candidates||[]).filter(c =>
+    c.price <= maxPrice && c.net >= minNet &&
+    !(state.hideTotw && c.flags.includes("TOTW")) &&
+    !(state.hideAvoid && c.action==="UNDVIK") &&
+    !(state.onlyBuy && !["KOP","KOLLA_GRAF"].includes(c.action)));
+
+  let html = "";
+  if (d.preview) html += `<div class="banner">Förhandsvisning: statisk ögonblicksbild från ${new Date(d.generated_at*1000).toLocaleString("sv-SE")}. Den riktiga sidan uppdateras automatiskt.</div>`;
+  if (hh < 24) html += `<div class="banner">Egen prishistorik byggs upp. Tills 24 h finns räknas säljmålet från priset före 6h-fallet och inget kort får en blind köpsignal. Full grafanalys efter 72 h.</div>`;
+  if (d.errors && d.errors.length) html += `<div class="banner err">${d.errors.map(e=>e.replace(/</g,"&lt;")).join("<br>")}</div>`;
+  if (!list.length) html += `<div class="empty">Inga kort matchar just nu. Att inte köpa något är också ett svar.</div>`;
+  for (const c of list) {
+    const pctCls = c.mom6h <= -10 ? "r" : "y";
+    html += `<article class="card">
+      <div class="head">
+        ${c.img ? `<img src="${c.img}" alt="" loading="lazy">` : ""}
+        <div class="t"><div class="name">${c.name} ${c.rating||""}</div>
+          <div class="sub">${c.rarity||""} · score ${c.score}/100</div></div>
+        <span class="act ${c.action}">${ACT[c.action]||c.action}</span>
+      </div>
+      <div class="grid">
+        <div><span>Pris nu</span><span class="num big">${fmt(c.price)}</span></div>
+        <div><span>6h</span><span class="num ${pctCls}">${c.mom6h.toFixed(1).replace(".",",")} %</span></div>
+        <div><span>Max köp</span><span class="num g big">${fmt(c.buy_max)}</span></div>
+        <div><span>Snipe</span><span class="num">${fmt(c.snipe)}</span></div>
+        <div><span>Sälj</span><span class="num big">${fmt(c.sell)}</span></div>
+        <div><span>Snabbsälj</span><span class="num">${fmt(c.quick_sell)}</span></div>
+        <div><span>Lazy list</span><span class="num">${fmt(c.lazy)}</span></div>
+        <div><span>Break-even</span><span class="num">${fmt(c.break_even)}</span></div>
+        <div><span>Netto</span><span class="num g">+${fmt(c.net)}</span></div>
+        <div><span>ROI</span><span class="num">${c.roi.toFixed(1).replace(".",",")} %</span></div>
+        <div><span>Golv–tak</span><span class="num">${fmt(c.floor)}–${fmt(c.ceiling)}</span></div>
+        <div><span>Toppar 72h</span><span class="num">${c.touches ?? "–"}</span></div>
+      </div>
+      ${spark(c.spark)}
+      ${c.flags.length ? `<div class="flags">${c.flags.map(f=>`<span><b>!</b> ${FLAG[f]||f}</span>`).join("")}</div>` : ""}
+      <div class="foot"><span>Grund: ${c.basis==="graf" ? `egen graf (${fmt(c.history_hours)} h)` : "6h före fallet"}</span>
+        <a href="${c.url}" target="_blank" rel="noopener">FUT.GG ↗</a></div>
+    </article>`;
+  }
+  $("#list").innerHTML = html;
+}
+
+async function load(){
+  if (window.FUT_EDGE_SNAPSHOT) { state.data = window.FUT_EDGE_SNAPSHOT; render(); return; }
+  try {
+    const key = LS.get("key","");
+    const r = await fetch("/api/data" + (key ? `?key=${encodeURIComponent(key)}` : ""), {cache:"no-store"});
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    state.data = j; render();
+  } catch(e) {
+    $("#list").innerHTML = `<div class="banner err">Kunde inte hämta data: ${String(e.message||e).replace(/</g,"&lt;")}. Öppna sidan med ?key=DIN_NYCKEL om du satt en nyckel.</div>`;
+  }
+}
+
+function bind(){
+  $("#budget").value = state.budget; $("#minnet").value = state.minnet;
+  $("#budget").oninput = e => { state.budget = e.target.value; LS.set("budget", state.budget); render(); };
+  $("#minnet").oninput = e => { state.minnet = e.target.value; LS.set("minnet", state.minnet); render(); };
+  const tg = (id, k) => { const el=$(id); el.classList.toggle("on", state[k]);
+    el.onclick = () => { state[k] = !state[k]; LS.set(k, state[k]); el.classList.toggle("on", state[k]); render(); }; };
+  tg("#t_totw","hideTotw"); tg("#t_buy","onlyBuy"); tg("#t_avoid","hideAvoid");
+}
+bind(); load();
+setInterval(load, 5*60*1000);
+setInterval(render, 60*1000);
+</script>
+</body>
+</html>

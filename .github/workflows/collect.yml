@@ -1,0 +1,45 @@
+name: Samla priser
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"   # var 30:e minut (GitHub kan försena körningar)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Hämta befintlig data (gren "data")
+        run: |
+          mkdir -p data
+          if git fetch --depth=1 origin data 2>/dev/null; then
+            git archive FETCH_HEAD | tar -x -C data
+          fi
+
+      - name: Kör tester
+        run: python3 -m unittest discover -s tests
+
+      - name: Samla och analysera
+        run: python3 collector/collect.py --data-dir data
+
+      - name: Publicera till gren "data"
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd data
+          rm -rf .git
+          git init -q -b data
+          git add -A
+          git -c user.name="fut-edge-bot" -c user.email="actions@users.noreply.github.com" \
+            commit -qm "data $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
