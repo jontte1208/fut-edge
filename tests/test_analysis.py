@@ -231,6 +231,14 @@ class Collector(unittest.TestCase):
         self.assertEqual(merge_dyn(blob, {"p": [110, 0, 290], "s": [0, 0, 0]}, prices), {10: 110, 17: 290})
         self.assertEqual(merge_dyn(blob, {"p": [1], "s": [0]}, prices), prices)  # fel längd: ignoreras
 
+    def test_in_packs(self):
+        from collect import in_packs
+        squads = {"14": {"n": "TOTW 14", "d": "2026-12-16"}, "12": {"n": "TOTW 12", "d": "2026-12-02"}}
+        now = 1_797_840_000  # 2026-12-21
+        self.assertTrue(in_packs({"q": 14}, squads, now))
+        self.assertFalse(in_packs({"q": 12}, squads, now))
+        self.assertIsNone(in_packs({"q": None}, squads, now))
+
     def test_snapshots_and_prune(self):
         h = {"v": 1, "ts": [], "blob_hash": [], "prices": {}}
         add_snapshot(h, 0, "a", {1: 5_000, 2: 500})

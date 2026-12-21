@@ -20,6 +20,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -34,6 +35,10 @@ MOMENTUM_URL = ("https://www.fut.gg/api/fut/players/v2/momentum/6/"
                 "?game=27&platform=ps5&excluded_quality_id=2,3,5,6,8,9&page={page}")
 MOMENTUM_PAGES = int(os.environ.get("FUT_EDGE_MOMENTUM_PAGES", "2"))
 ROTATE_PAGES = 2             # extra sidor per körning för att lära sig kortens grupp
+ALL_MOMENTUM_URL = ("https://www.fut.gg/api/fut/players/v2/momentum/6/"
+                    "?game=27&platform=ps5&page={page}")
+ROTATE_ALL_PAGES = 6         # alla kort inkl. guld: namn, klubb, liga (full runda ca var 12:e timme)
+IN_PACKS_DAYS = 7            # kort från en squad som släpptes för färre dagar sedan finns i packs
 GROUP_MIN_CARDS = 8
 EVENTS_FILE = Path(__file__).parent / "events.json"
 MIN_TRACK_PRICE = 2_000      # spara bara historik för kort från 2 000 coins
@@ -100,6 +105,22 @@ def load_gg(data_dir: Path, manifest: dict | None, errors: list) -> dict[str, fl
         except Exception as e:
             errors.append(f"meta-betyg: {e}")
     return cache.get("sc", {})
+
+
+def load_squads(data_dir: Path, manifest: dict | None, errors: list) -> dict:
+    """Squads (TOTW 14, Winter Wildcards 1 …) med släppdatum ur FUT.GG:s publika kärndata."""
+    path = data_dir / "squads.json"
+    cache = json.loads(path.read_text()) if path.exists() else {"hash": None, "squads": {}}
+    h = manifest.get("fc-core-data") if manifest else None
+    if h and h != cache.get("hash"):
+        try:
+            core = fetch_json(f"{CDN}/fc-core-data.v{manifest.get('_version', 1)}.{h}.json")
+            cache = {"hash": h, "squads": {str(s["id"]): {"n": s.get("name"), "d": s.get("releaseDate")}
+                                             for s in core.get("raritySquads", []) if s.get("releaseDate")}}
+            path.write_text(json.dumps(cache, ensure_ascii=False, separators=(",", ":")))
+        except Exception as e:
+            errors.append(f"kärndata: {e}")
+    return cache.get("squads", {})
 
 
 def load_history(path: Path) -> dict:
@@ -235,9 +256,22 @@ def _spark(ts: list[int], arr: list, n: int) -> list:
     return [pts[int(i * step)] for i in range(n - 1)] + [pts[-1]]
 
 
+def in_packs(mc: dict, squads: dict, now: int) -> bool | None:
+    """True om kortets squad (t.ex. TOTW 14) släpptes för färre än IN_PACKS_DAYS dagar sedan."""
+    q = mc.get("q")
+    if not q or str(q) not in squads:
+        return None
+    try:
+        rel = datetime.strptime(squads[str(q)]["d"], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
+    except Exception:
+        return None
+    return now - rel < IN_PACKS_DAYS * 86400
+
+
 def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_dir: Path,
-                gg: dict | None = None) -> dict:
+                gg: dict | None = None, squads: dict | None = None) -> dict:
     gg = gg or {}
+    squads = squads or {}
     cards_meta = meta.get("cards", {})
     stats = {k: series_stats(h["ts"], v, now) for k, v in h["prices"].items()}
     stats = {k: s for k, s in stats.items() if s}
@@ -245,7 +279,7 @@ def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_
     evaluated, rows, texts = {}, [], {}
     for cid, s in stats.items():
         mc = cards_meta.get(cid, {})
-        grp = group_of(mc.get("r", "")) if mc else None
+        grp = (group_of(mc.get("r", "")) if mc.get("s", True) else "Guld") if mc else None
         g6 = (groups.get(grp) or {}).get("6h") if grp else None
         ev = evaluate(s, regime=regime, group_6h=g6, buy_ok=window["buy_ok"], known=bool(mc.get("n")),
                       meta_rating=gg.get(cid))
@@ -253,7 +287,8 @@ def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_
         best = next(x for x in ev["strategies"] if x["key"] == ev["best"])
         rows.append({
             "id": int(cid), "name": mc.get("n"), "rating": mc.get("o"), "rarity": mc.get("r"), "group": grp,
-            "meta": gg.get(cid),
+            "meta": gg.get(cid), "club": mc.get("c"), "league": mc.get("l"),
+            "in_packs": in_packs(mc, squads, now) if mc else None,
             "url": ("https://www.fut.gg" + mc["u"]) if mc.get("u") else None, "img": mc.get("i"),
             "price": s["cur"], "age_min": s["age_min"], "hours": s["hours"], "ch": s["ch"],
             "low": s["low"], "high": s["high"], "p10": s["p10"], "p50": s["p50"], "p80": s["p80"],
@@ -324,6 +359,7 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
 
     # FUT.GG:s meta-betyg per kort (används som meta-signal i score)
     gg = load_gg(data_dir, manifest, errors)
+    squads = load_squads(data_dir, manifest, errors)
 
     prune(h, now)
     save_history(hist_path, h)
@@ -358,13 +394,30 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
             meta["cursor"] = cursor
     except Exception as e:
         errors.append(f"momentum: {e}")
+    # Alla kort (även guld), några sidor per körning: namn, klubb och liga
+    try:
+        if not offline_momentum:
+            cur = meta.get("cursor_all", 1)
+            for _ in range(ROTATE_ALL_PAGES):
+                d = fetch_json(ALL_MOMENTUM_URL.format(page=cur))
+                seen.extend(d.get("data", []))
+                total_all = max(1, -(-int(d.get("total") or 0) // 30))
+                cur = cur + 1 if cur < total_all else 1
+                time.sleep(2)
+            meta["cursor_all"] = cur
+    except Exception as e:
+        errors.append(f"momentum alla: {e}")
     for m in seen:
         if m.get("eaId"):
+            club = m.get("club") if isinstance(m.get("club"), dict) else {}
+            league = m.get("league") if isinstance(m.get("league"), dict) else {}
             meta["cards"][str(m["eaId"])] = {
                 "r": m.get("rarityName", ""), "t": now,
                 "m6": -float(m.get("momentumPercentage") or 0),
                 "n": m.get("commonName") or m.get("cardName"), "o": m.get("overall"),
-                "u": m.get("url"), "i": m.get("cardImageUrl")}
+                "u": m.get("url"), "i": m.get("cardImageUrl"),
+                "c": club.get("name"), "l": league.get("name"), "s": bool(m.get("isSpecial")),
+                "q": m.get("raritySquadId")}
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, separators=(",", ":")))
 
     events = json.loads(EVENTS_FILE.read_text()) if EVENTS_FILE.exists() else []
@@ -403,7 +456,7 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
                                    -c["score"] if c["basis"] == "graf" else c["mom6h"]))
 
     # 4. Strategimotorn på alla spårade kort
-    radar = build_radar(h, meta, now, window, groups, data_dir, gg)
+    radar = build_radar(h, meta, now, window, groups, data_dir, gg, squads)
 
     hours = (now - h["ts"][0]) / 3600 if h["ts"] else 0
     latest = {

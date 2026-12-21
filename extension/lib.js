@@ -245,7 +245,9 @@
       if (!c.name && !(nameOf && name && !/^Kort #/.test(name))) continue;
       if (c.price < s.bidMinPrice || c.price > maxPrice) continue;
       if ((c.hours || 0) < 12 || (c.flags || []).length) continue;
-      if (s.bidSkipTotw && /team of the week/i.test(c.rarity || "")) continue;  // kan finnas i packs
+      // Kort som finns i packs just nu (veckans TOTW, nya promos): utbudet ökar
+      const packs = c.in_packs != null ? c.in_packs : /team of the week/i.test(c.rarity || "");
+      if (s.bidSkipTotw && packs) continue;
       const ch = c.ch || {};
       if ((ch["6h"] ?? 0) <= -5 || (ch["1h"] ?? 0) < -2) continue;     // pågående fall
       if ((ch["1h"] ?? 0) >= 10 || (ch["6h"] ?? 0) >= 15) continue;      // rusar just nu – vänta tills det lugnat sig
@@ -267,7 +269,7 @@
       const activity = sph != null ? Math.min(1, sph / 20) : Math.min(1, c.liq ?? 0);
       rows.push({ c, name, sell, maxSnipe, maxBid, net, roi: +(net / maxSnipe * 100).toFixed(1),
         under: +under.toFixed(1), buyNow: c.price <= maxSnipe, sph, liq: c.liq,
-        totw: /team of the week/i.test(c.rarity || ""), rank: net * activity * (c.price <= maxSnipe ? 1.5 : 1) });
+        totw: c.in_packs != null ? c.in_packs : /team of the week/i.test(c.rarity || ""), rank: net * activity * (c.price <= maxSnipe ? 1.5 : 1) });
     }
     rows.sort((a, b) => b.rank - a.rank);
     return { rows: rows.slice(0, limit) };

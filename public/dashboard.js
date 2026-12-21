@@ -83,7 +83,7 @@
     const reg = regime(), f = S.f, minR = R.SIG_RANK[f.minSig] ?? 0;
     let out = S.data.cards.filter(c => !f.named || c.name || popName(c.id)).map(c => rowFor(c, reg, strat));
     out = out.filter(r => R.SIG_RANK[r.st.signal] >= minR
-      && (!f.q || r.name.toLowerCase().includes(f.q.toLowerCase()))
+      && (!f.q || [r.name, r.c.club, r.c.league, r.c.rarity].join(" ").toLowerCase().includes(f.q.toLowerCase()))
       && (!f.min || r.c.price >= +f.min) && (!f.max || r.c.price <= +f.max)
       && (!f.buyNow || r.st.buy_now) && (!f.popular || r.popRank != null)
       && (!f.group || r.c.group === f.group)
@@ -145,7 +145,7 @@
     const groups = S.data ? [...new Set(S.data.cards.map(c => c.group).filter(Boolean))].sort() : [];
     return `<details class="fbox"${window.innerWidth > 640 ? " open" : ""}><summary class="mut">Filter</summary><div class="filters">
       ${showView ? `<select id="f-view"><option value="top"${S.view === "top" ? " selected" : ""}>Topp 10</option><option value="all"${S.view === "all" ? " selected" : ""}>Alla</option></select>` : ""}
-      <input id="f-q" placeholder="Sök spelare" value="${esc(f.q)}">
+      <input id="f-q" placeholder="Sök spelare, klubb eller liga" value="${esc(f.q)}">
       ${hideStrat ? "" : `<select id="f-strat">`}${hideStrat ? "" : ["best", "safe", "slow", "rebound"].map(k => `<option value="${k}"${f.strat === k ? " selected" : ""}>${k === "best" ? "Bästa strategi" : STRAT[k]}</option>`).join("") + "</select>"}
       <select id="f-minSig">${["STRONG BUY", "BUY", "WATCH", "HOLD/WAIT", "AVOID"].map(k => `<option${f.minSig === k ? " selected" : ""}>${k}</option>`).join("")}</select>
       <input id="f-min" type="number" placeholder="Pris från" value="${esc(f.min)}"><input id="f-max" type="number" placeholder="Pris till" value="${esc(f.max)}">
@@ -174,7 +174,7 @@
       ${list.map(r => { const c = r.c, st = r.st; return `<tr data-id="${c.id}" class="${S.sel === c.id ? "sel" : ""}">
         <td><span class="star${watched.has(String(c.id)) ? " on" : ""}" data-star="${c.id}">★</span></td>
         <td>${r.rank}</td>
-        <td class="l"><b>${esc(r.name)}</b> ${c.rating || ""}<br><span class="mut">${esc(c.rarity || "")} · ${STRAT[st.key]}</span>${pvTag(c.id)}</td>
+        <td class="l"><b>${esc(r.name)}</b> ${c.rating || ""}<br><span class="mut">${esc(c.rarity || "")}${c.club ? " · " + esc(c.club) : ""} · ${STRAT[st.key]}</span>${c.in_packs ? ' <span style="color:#eab308">· i packs</span>' : ""}${pvTag(c.id)}</td>
         <td>${fmt(c.price)}</td><td>${!st.max_buy ? '<span class="mut">–</span>' : st.valid ? `<b>${fmt(st.max_buy)}</b>` : `<span class="mut" title="Strategins villkor uppfylls inte – bara ett räkneexempel">${fmt(st.max_buy)}</span>`}</td>
         <td class="hide-m">${!st.valid ? '<span class="mut">ej giltig</span>' : st.buy_now ? fmt(st.rec_buy) : `<span class="mut">snipa</span>`}</td>
         <td>${!st.max_buy ? '<span class="mut">–</span>' : st.valid ? fmt(st.sell) : `<span class="mut">${fmt(st.sell)}</span>`}</td><td class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</td><td>${st.roi != null ? st.roi.toFixed(1) + " %" : "–"}</td>
@@ -332,7 +332,7 @@
     if (!list.length) return h + `<div class="card mut">Inga kort uppfyller kraven just nu. Prova att höja "Budlista: max pris" eller sänka vinstkravet under Inställningar.</div>`;
     h += `<div style="margin-bottom:8px"><button class="btn" id="bid-copy">Kopiera listan som text</button> <span class="note">${list.length} kort · max pris ${fmt(Math.min(S.settings.bidMaxPrice, S.settings.budget * S.settings.maxPlayerPct / 100))}</span></div>
       <div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Pris nu</th><th>Max Köp nu</th><th>Maxbud</th><th>Sälj</th><th>Netto</th><th>ROI</th><th class="hide-m">Under pris</th><th>Aktivitet</th><th class="hide-m">1h / 6h</th></tr></thead><tbody>
-      ${list.map(r => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(r.c.rarity || "")}${r.totw ? ' · <span style="color:#eab308">TOTW – kan finnas i packs</span>' : ""}</span></td>
+      ${list.map(r => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(r.c.rarity || "")}${r.c.club ? " · " + esc(r.c.club) : ""}${r.totw ? ' · <span style="color:#eab308">i packs just nu</span>' : ""}</span></td>
         <td>${fmt(r.c.price)}</td><td><b data-copy="${r.maxSnipe}" style="cursor:pointer">${fmt(r.maxSnipe)}</b>${r.buyNow ? '<br><span class="pos">köp nu</span>' : ""}</td>
         <td data-copy="${r.maxBid}" style="cursor:pointer">${fmt(r.maxBid)}</td><td>${fmt(r.sell)}</td><td class="pos">${fmt(r.net)}</td><td>${r.roi} %</td>
         <td class="hide-m">${r.under > 0 ? "−" + r.under + " %" : "under max"}</td>
@@ -513,7 +513,7 @@
     const s = S.settings;
     let h = `<div class="card"><h2>Inställningar</h2><div class="note">Säljpriser och strategivillkor räknas i insamlaren (GitHub). Här ändrar du bankrulle och vinstkrav – max köp, netto och signal räknas om direkt.</div></div>`;
     for (const [t, fields] of SETTINGS_FORM) h += `<div class="card"><h2>${t}</h2><div class="set">${fields.map(([k, l]) => `<label>${l}<input data-s="${k}" type="number" step="any" value="${s[k]}"></label>`).join("")}</div></div>`;
-    h += `<div class="card"><h2>Budlista – övrigt</h2><div class="set"><label>Hoppa över Team of the week<select data-s="bidSkipTotw"><option value="true"${s.bidSkipTotw ? " selected" : ""}>Ja (rekommenderat)</option><option value="false"${!s.bidSkipTotw ? " selected" : ""}>Nej</option></select></label></div>
+    h += `<div class="card"><h2>Budlista – övrigt</h2><div class="set"><label>Hoppa över kort som finns i packs (veckans TOTW, nya promos)<select data-s="bidSkipTotw"><option value="true"${s.bidSkipTotw ? " selected" : ""}>Ja (rekommenderat)</option><option value="false"${!s.bidSkipTotw ? " selected" : ""}>Nej</option></select></label></div>
       <button class="btn" id="s-bidpreset" style="margin-top:8px">Använd rekommenderade budinställningar</button>
       <div class="note">Rekommenderat: 5 000–65 000 coins, minst 1 000 netto och 5 % ROI, aktivitet minst 0,5 (eller 6 sälj/h), högst 10 % under dagens pris, inga TOTW-kort.</div></div>`;
     h += `<div class="card"><h2>Notiser</h2><div class="set"><label>Notiser på<select data-s="notify"><option value="true"${s.notify ? " selected" : ""}>Ja</option><option value="false"${!s.notify ? " selected" : ""}>Nej</option></select></label>
