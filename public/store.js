@@ -1,6 +1,6 @@
 // Lagring och datahämtning som fungerar både i Chrome-tillägget och på
-// mobilsidan (Vercel). I tillägget: chrome.storage + bakgrundsskriptet.
-// På webben: localStorage + /api/data.
+// mobilsidan (GitHub Pages). I tillägget: chrome.storage + bakgrundsskriptet.
+// På webben: localStorage + datan direkt från det publika repot.
 (function (root) {
   "use strict";
   const inExt = typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
@@ -30,6 +30,13 @@
       if (!r || r.error) throw new Error((r && r.error) || "ingen data");
       return r.data;
     }
+    // Repot är publikt: läs datan direkt från GitHub (fungerar på GitHub Pages och i mobilen).
+    const RAW = "https://raw.githubusercontent.com/jontte1208/fut-edge/data/";
+    try {
+      const r = await fetch(RAW + encodeURIComponent(file) + "?t=" + Math.floor(Date.now() / 60000), { cache: "no-store" });
+      if (r.ok) return await r.json();
+      if (r.status === 404 && file !== "cards.json") return null;
+    } catch (e) { /* försök Vercel-proxyn nedan */ }
     let key = "";
     try {
       const q = new URLSearchParams(location.search).get("key");

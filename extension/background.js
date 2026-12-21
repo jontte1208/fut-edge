@@ -55,7 +55,7 @@ let lastDispatch = 0;
 async function measureNow() {
   if (Date.now() - lastDispatch < 10 * 60000) return { error: "Mätning startades nyss – vänta några minuter." };
   const { repo, ghToken } = await cfg();
-  if (!ghToken) return { error: "\"Mät nu\" kräver en egen GitHub-token. Mätningen sker ändå automatiskt var 10:e minut." };
+  if (!ghToken) return { error: "\"Mät nu\" kräver en egen GitHub-token. Mätningen sker ändå automatiskt var 5:e minut." };
   const r = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/collect.yml/dispatches`, {
     method: "POST",
     headers: { Authorization: `Bearer ${ghToken}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
@@ -116,6 +116,9 @@ async function checkSignals() {
   if (!s.notify) return;
   const data = await getFile("cards.json", true);
   const now = Date.now();
+  // GitHub kan försena schemalagda körningar (särskilt nattetid). Är datan äldre än 15 min
+  // och din token får starta mätningen: starta den själv (högst var 10:e minut).
+  if ((now / 1000 - data.last_snapshot) / 60 > 15) { try { await measureNow(); } catch (e) { /* ingen token */ } }
   if ((now / 1000 - data.last_snapshot) / 60 > s.staleMinutes) return; // gammal data: inga notiser
   const regime = data.regime.state;
   const minRank = Radar.SIG_RANK[s.notifyMin] ?? 3;
