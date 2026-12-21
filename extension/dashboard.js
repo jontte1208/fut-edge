@@ -384,6 +384,21 @@
       <div id="calc-out" style="margin-top:8px">${out}</div></div>`;
   }
 
+  // Topp 10 trending (FUTBIN Popular) med snipe-siffror och status.
+  function topHtml() {
+    if (!S.pop) return `<div class="card"><h2>Topp 10 trending</h2><div class="mut">Öppna <a href="https://www.futbin.com/27/popular" target="_blank">futbin.com/27/popular</a> så läses topplistan in.</div></div>`;
+    const { rows, old } = R.topTrending(S.pop, S.data.cards, S.settings, now(), S.futbinPrices, S.data.generated_at, 10);
+    return `<div class="card"><h2>Topp 10 trending <span class="mut">FUTBIN Popular, läst ${Math.round((now() - S.pop.ts) / 60000)} min sedan</span></h2>
+      ${old ? `<div class="banner warn">Listan är äldre än ${S.settings.popularMaxAgeH} h – öppna FUTBIN Popular igen.</div>` : ""}
+      <div class="note">Markos råd: följ de mest populära korten. Siffrorna är marknad + påslag med minst ${fmt(S.settings.bidMinNet)} netto, aldrig över där kortet legat. Gult = radarn avråder just nu, med skälet.</div>
+      <div class="tw"><table><thead><tr><th>#</th><th class="l">Spelare</th><th>Pris nu</th><th>Snipa ≤</th><th>Maxbud</th><th>Lista på</th><th>Netto snipe / bud</th><th class="l">Status</th></tr></thead><tbody>
+      ${rows.map(r => `<tr ${r.c ? `data-id="${r.c.id}"` : ""}><td>${r.it.rank}</td><td class="l"><a href="${esc(r.it.url)}" target="_blank">${esc(r.it.name)}</a> ${r.it.rating || ""}<br><span class="mut">${esc(r.it.version || (r.c && r.c.rarity) || "")}</span></td>
+        <td>${fmt(r.mkt)}<br><span class="mut">${r.src}</span></td>
+        <td>${r.k ? `<b data-copy="${r.k.maxSnipe}" style="cursor:pointer">${fmt(r.k.maxSnipe)}</b>` : "–"}</td><td>${r.k ? `<span data-copy="${r.k.maxBid}" style="cursor:pointer">${fmt(r.k.maxBid)}</span>` : "–"}</td><td>${r.k ? fmt(r.k.sell) : "–"}</td>
+        <td class="pos">${r.k ? `${fmt(r.k.net)} / ${fmt(r.k.netBid)}` : "–"}</td>
+        <td class="l" style="white-space:normal">${r.ok ? `<span class="pos">OK</span>${r.why.length ? ` <span class="mut">${esc(r.why.join(" · "))}</span>` : ""}` : `<span style="color:#eab308">${esc(r.why.join(" · ") || "–")}</span>`}</td></tr>`).join("")}</tbody></table></div></div>`;
+  }
+
   // ---------------------------------------------------------- snipe- och budlista
   function viewBids() {
     const reg = regime();
@@ -396,7 +411,7 @@
       Priset tas från FUTBIN om du öppnat kortet där senaste ${S.settings.liveMaxMin} min (grönt), annars från radarns mätning. Säljpriset går aldrig över där kortet legat senaste dygnet. <b>Max Köp nu</b> = högsta pris för snipe. <b>Maxbud</b> = högsta bud på auktioner. Sök och bjud själv i appen.</div>
       <div class="note" style="margin-top:6px"><b>Bästa tider:</b> torsdag 09–11 (efter Rivals-belöningar), en timme efter packsläpp fredag/lördag kväll, och bud som slutar sent på natten. Undvik budkrig – gå aldrig över maxbudet.</div>
       <div class="note" style="margin-top:6px">Aktivitet: "sälj/h" kommer från Recent Sales när du öppnat kortet på FUT.GG. Annars visas en uppskattning (hur ofta lägsta pris ändras).</div></div>`;
-    h += calcHtml();
+    h += calcHtml() + topHtml();
     if (paused) return h + `<div class="banner err">${paused}</div>`;
     if (!list.length) return h + `<div style="margin-bottom:8px"><label class="mut"><input type="checkbox" id="bid-pop"${S.f.bidPop ? " checked" : ""}> Bara FUTBIN-populära (Markos metod)</label></div><div class="card mut">Inga kort uppfyller kraven just nu.${S.f.bidPop ? " Inga populära kort klarar kraven – stäng av \"Bara FUTBIN-populära\" eller öppna FUTBIN Popular igen." : " Prova att höja \"Budlista: max pris\" eller sänka vinstkravet under Inställningar."}</div>`;
     h += `<div style="margin-bottom:8px"><label class="mut" style="margin-right:12px"><input type="checkbox" id="bid-marko"${S.settings.bidSellMode === "markup" ? " checked" : ""}> Markos prissättning (marknad + påslag, minst ${fmt(S.settings.bidMinNet)} netto)</label><label class="mut" style="margin-right:12px"><input type="checkbox" id="bid-pop"${S.f.bidPop ? " checked" : ""}> Bara FUTBIN-populära (Markos metod)</label><button class="btn" id="bid-copy">Kopiera listan som text</button> <span class="note">${list.length} kort · max pris ${fmt(Math.min(S.settings.bidMaxPrice, S.settings.budget * S.settings.maxPlayerPct / 100))}</span></div>

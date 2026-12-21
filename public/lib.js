@@ -327,6 +327,39 @@
     return { rows: rows.slice(0, limit) };
   }
 
+  // Markos råd: följ de mest trendande korten (FUTBIN Popular topp 10). Visar snipe-siffror för
+  // vart och ett, även när radarn avråder – med skälet, så du ser varför ett kort inte är läge nu.
+  function topTrending(pop, cards, s, now, fbPrices, genTs, n = 10) {
+    if (!pop || !pop.items) return { rows: [], old: true };
+    const old = (now - pop.ts) / 3600000 > s.popularMaxAgeH;
+    const byId = new Map((cards || []).map(c => [String(c.id), c]));
+    const rows = pop.items.slice(0, n).map(it => {
+      const c = it.eaId ? byId.get(String(it.eaId)) : null;
+      const live = c ? liveFor(c, fbPrices, now, s.liveMaxMin, genTs) : null;
+      const tileFresh = it.price && (now - pop.ts) / 60000 <= s.liveMaxMin;
+      let mkt, src;
+      if (live) { mkt = live.price; src = "FUTBIN"; }
+      else if (c && (!tileFresh || (priceTs(c, genTs) || 0) > pop.ts)) { mkt = c.price; src = c.price_ts ? "FUT.GG live" : "FUT.GG"; }
+      else { mkt = it.price; src = "FUTBIN Popular"; }
+      const k = snipeCalc(mkt, c, Object.assign({}, s, { bidSellMode: "markup" }));
+      const why = [];
+      if (!c) why.push("ingen prishistorik – bara påslag, ingen kontroll mot säljhistorik");
+      else {
+        const ch = c.ch || {};
+        if (c.in_packs) why.push("finns i packs just nu – utbudet ökar");
+        if ((ch["6h"] ?? 0) <= -5 || (ch["1h"] ?? 0) < -2) why.push(`faller (1h ${ch["1h"] ?? "–"} %, 6h ${ch["6h"] ?? "–"} %)`);
+        if ((ch["1h"] ?? 0) >= 10 || (ch["6h"] ?? 0) >= 15) why.push("rusar just nu – risk att köpa toppen");
+        if ((c.flags || []).length) why.push("prisavvikelse i datan");
+        if ((c.hours || 0) < 12) why.push("under 12 h historik");
+      }
+      if (mkt > s.budget * s.maxPlayerPctStrong / 100) why.push("dyrare än din gräns per kort");
+      if (!k) why.push(`ger inte ${s.bidMinNet} netto`);
+      const hard = why.some(w => /packs|faller|rusar|avvikelse|gräns|netto/.test(w));
+      return { it, c, mkt, src, k, why, ok: !!k && !hard, trend6h: c && c.ch ? c.ch["6h"] : null };
+    });
+    return { rows, old };
+  }
+
   // ------------------------------------------------------------ dagsplan
   // Svensk tid: veckodag (0=sön) och timme.
   function swedishTime(ms) {
@@ -416,7 +449,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
