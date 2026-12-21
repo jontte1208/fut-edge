@@ -481,7 +481,7 @@
       const g = await chrome.storage.sync.get({ ghToken: "", repo: "jontte1208/fut-edge" });
       h += `<div class="card"><h2>Koppling till din data</h2><div class="set"><label>GitHub-repo<input id="g-repo" value="${esc(g.repo)}"></label>
         <label>GitHub-token (bara läsrätt)<input id="g-token" type="password" value="${esc(g.ghToken)}"></label></div>
-        <div class="note">Fine-grained token med Contents: Read-only på bara ditt fut-edge-repo. Sparas bara i din Chrome.</div></div>`;
+        <div class="note">Fine-grained token med Contents: Read-only på bara ditt fut-edge-repo. Sparas i din Chrome (synkas med ditt Google-konto) och finns kvar när du uppdaterar tillägget. Den försvinner bara om du tar bort tillägget.</div></div>`;
     }
     h += `<button class="btn pri" id="s-save">Spara</button> <button class="btn" id="s-reset">Återställ standard</button> <span id="s-ok" class="pos"></span>`;
     return h;
