@@ -45,7 +45,9 @@ ROTATE_ALL_PAGES = 3         # alla kort inkl. guld: namn, klubb, liga (full run
 IN_PACKS_DAYS = 7            # kort från en squad som släpptes för färre dagar sedan finns i packs
 GROUP_MIN_CARDS = 8
 EVENTS_FILE = Path(__file__).parent / "events.json"
-MIN_TRACK_PRICE = 2_000      # spara bara historik för kort från 2 000 coins
+MIN_TRACK_PRICE = 2_000      # spara bara historik för kort från 2 000 coins …
+FODDER_MIN_PRICE = 500       # … men SBC-fodder (rating 83+) följs från 500 coins
+FODDER_MIN_RATING = 83
 KEEP_HOURS = 192             # 8 dygn historik (för 7d-förändring)
 FULL_RES_HOURS = 48          # äldre än så glesas ut till en mätning per timme
 MAX_CANDIDATES = 40
@@ -139,7 +141,7 @@ def save_history(path: Path, h: dict) -> None:
         json.dump(h, f, separators=(",", ":"))
 
 
-def add_snapshot(h: dict, ts: int, blob_hash: str, prices: dict[int, int]) -> None:
+def add_snapshot(h: dict, ts: int, blob_hash: str, prices: dict[int, int], fodder: set | None = None) -> None:
     n = len(h["ts"])
     h["ts"].append(ts)
     h["blob_hash"].append(blob_hash)
@@ -147,7 +149,7 @@ def add_snapshot(h: dict, ts: int, blob_hash: str, prices: dict[int, int]) -> No
     for cid, p in prices.items():
         key = str(cid)
         if key not in store:
-            if p < MIN_TRACK_PRICE:
+            if p < MIN_TRACK_PRICE and not (fodder and key in fodder and p >= FODDER_MIN_PRICE):
                 continue
             store[key] = [None] * n
         store[key].append(p)
@@ -331,6 +333,12 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
     h = load_history(hist_path)
     now = int(time.time())
     errors: list[str] = []
+    # Kända kort med rating 83+ (från tidigare körningar) följs även under 2 000 coins (fodder).
+    try:
+        _m = json.loads((data_dir / "meta.json").read_text())["cards"]
+        fodder = {k for k, v in _m.items() if (v.get("o") or 0) >= FODDER_MIN_RATING}
+    except Exception:
+        fodder = set()
 
     # 1-2. Prisfiler: huvudfilen + FUT.GG:s "dyn"-fil (uppdateras oftare, samma ordning)
     prices: dict[int, int] = {}
@@ -359,7 +367,7 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
                         prices = merge_dyn(blob, dyn, prices)
                     except Exception as e:
                         errors.append(f"dyn-pris: {e}")
-                add_snapshot(h, now, blob_hash, prices)
+                add_snapshot(h, now, blob_hash, prices, fodder)
     except Exception as e:  # nätverk/format: fortsätt med det vi har
         errors.append(f"prisfil: {e}")
 

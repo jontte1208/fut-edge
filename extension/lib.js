@@ -481,6 +481,31 @@
   }
   function fmtK(n) { return n >= 1000 ? (Math.round(n / 100) / 10).toLocaleString("sv-SE") + "k" : String(Math.round(n)); }
 
+  // ------------------------------------------------------------ fodder (snabba flippar per rating)
+  // Golvpriset per rating (de billigaste guldkorten) svänger under dygnet: packsläpp kl 19 trycker
+  // ner det, nya SBC:er trycker upp det. Köp nära golvets botten, sälj nära toppen – timmar, inte veckor.
+  function fodderBoard(cards, s, opts = {}) {
+    const med = a => { const b = a.filter(v => v != null).sort((x, y) => x - y); return b.length ? b[Math.floor((b.length - 1) / 2)] : null; };
+    const out = [];
+    for (let r = 83; r <= 90; r++) {
+      const pool = (cards || []).filter(c => c.rating === r && /^(Rare|Common)$/.test(c.rarity || "") && c.price && (c.hours || 0) >= 6
+        && !oddPrice(c, c.price) && !(c.flags || []).length).sort((a, b) => a.price - b.price);
+      if (pool.length < 3) { out.push({ rating: r, cards: pool.slice(0, 5), none: true }); continue; }
+      const top = pool.slice(0, 3);
+      const now = med(top.map(c => c.price)), lo = med(top.map(c => c.p10 ?? c.low)), hi = med(top.map(c => c.p80 ?? c.p90)), mid = med(top.map(c => c.med24 ?? c.p50));
+      const buy = roundDown(Math.min(now, lo * 1.02)), sell = roundDown(hi);
+      const net = netProfit(buy, sell);
+      const pos = hi > lo ? (now - lo) / (hi - lo) : 0.5;
+      const ch6 = med(top.map(c => (c.ch || {})["6h"]));
+      let signal = "VÄNTA", why = "golvet ligger mitt i sitt spann";
+      if (net <= 0 || hi <= lo * 1.04) { signal = "PLATT"; why = "för liten sving för vinst efter skatt"; }
+      else if (pos <= 0.25) { signal = "KÖP"; why = `golvet nära dygnets botten (${fmtK(lo)}–${fmtK(hi)})`; }
+      else if (pos >= 0.8) { signal = "SÄLJ"; why = `golvet nära dygnets topp (${fmtK(lo)}–${fmtK(hi)}) – sälj det du har`; }
+      out.push({ rating: r, now, lo, hi, mid, buy, sell, net, pos, ch6, signal, why, cards: pool.slice(0, 5), n: pool.length });
+    }
+    return out;
+  }
+
   // ------------------------------------------------------------ snipe-filter
   // Räknar fram sökfilter för transfermarknaden (kvalitet/sällsynthet + liga/nation/position/klubb
   // + min/max Köp nu) där nästan allt som dyker upp är lönsamt att köpa.
@@ -788,7 +813,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

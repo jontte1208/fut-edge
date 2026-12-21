@@ -527,6 +527,23 @@
   }
   const roundDownSafe = v => R.roundDown ? R.roundDown(v) : Math.floor(v / 100) * 100;
 
+  // ---------------------------------------------------------- fodder
+  function viewFodder() {
+    const rows = R.fodderBoard(S.data.cards, S.settings);
+    const SC = { "KÖP": "#22c55e", "SÄLJ": "#60a5fa", "VÄNTA": "#9ca3af", "PLATT": "#6b7280" };
+    let h = banners() + `<div class="card"><h2>Fodder – snabba flippar per rating</h2>
+      <div class="note">Golvpriset för varje rating (de billigaste guldkorten) svänger under dygnet: <b>packsläpp kl 19</b> och torsdagens Rivals-belöningar trycker ner det, <b>nya SBC:er</b> och helgens efterfrågan trycker upp det. Köp flera av de billigaste korten när ratingen står på <b>KÖP</b>, sälj när den står på <b>SÄLJ</b> – oftast inom ett dygn.</div>
+      <div class="note" style="margin-top:6px">Köp gärna på bud (många samtidigt) och sälj 1 h-listningar på kvällen. Netto är efter 5 % skatt per kort. Radarn följer nu guldkort med rating 83+ från 500 coins – kort under 2 000 får sin graf under de närmaste timmarna.</div></div>`;
+    h += `<div class="tw"><table><thead><tr><th>Rating</th><th>Signal</th><th>Golv nu</th><th>Köp ≤</th><th>Sälj på</th><th>Netto/kort</th><th>× 10 kort</th><th class="hide-m">6h</th><th class="l">Billigast just nu</th></tr></thead><tbody>
+      ${rows.map(r => r.none ? `<tr><td><b>${r.rating}</b></td><td colspan="8" class="l mut">för lite data ännu (${r.cards.length} kort med graf)</td></tr>` :
+        `<tr><td><b>${r.rating}</b></td><td><b style="color:${SC[r.signal]}">${r.signal}</b><br><span class="mut" style="white-space:normal">${esc(r.why)}</span></td>
+        <td>${fmt(r.now)}</td><td><b data-copy="${r.buy}" style="cursor:pointer">${fmt(r.buy)}</b></td><td data-copy="${r.sell}" style="cursor:pointer"><b>${fmt(r.sell)}</b></td>
+        <td class="${r.net > 0 ? "pos" : "neg"}">${fmt(r.net)}</td><td class="${r.net > 0 ? "pos" : "neg"}">${fmt(r.net * 10)}</td><td class="hide-m">${pct(r.ch6)}</td>
+        <td class="l" style="white-space:normal">${r.cards.map(c => `<span data-id="${c.id}" style="cursor:pointer">${esc(nameOf(c))} <span class="mut">${fmt(c.price)}</span></span>`).join(" · ")}</td></tr>`).join("")}
+      </tbody></table></div>`;
+    return h;
+  }
+
   // ---------------------------------------------------------- snipe-filter
   function viewFilters() {
     const s = Object.assign({}, S.settings, { bidSellMode: "markup" });
@@ -907,7 +924,7 @@
   const tab = () => {
     const h = location.hash.slice(1);
     if (h.startsWith("card=")) return "radar";
-    return ["radar", "rebound", "ideas", "bids", "filters", "lazy", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "radar";
+    return ["radar", "rebound", "ideas", "bids", "filters", "fodder", "lazy", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "radar";
   };
   let lastTab = null;
   async function render() {
@@ -925,6 +942,7 @@
     if (t === "lazy") { main.innerHTML = viewLazy(); bindLazy(); }
     if (t === "filters") { main.innerHTML = viewFilters(); bindFilterTab(); }
     if (t === "ideas") { main.innerHTML = viewIdeas(); bindIdeas(); }
+    if (t === "fodder") { main.innerHTML = viewFodder(); bindLazy(); }
     if (t === "popular") { main.innerHTML = viewPopular(); bindTable(); }
     if (t === "watch") { main.innerHTML = viewWatch(); bindWatch(); }
     if (t === "portfolio") { main.innerHTML = viewPortfolio(); bindPortfolio(); }

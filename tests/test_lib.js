@@ -286,4 +286,12 @@ t("köpförslag: nedre delen av grafen, inte fallande, priser i rätt ordning", 
   assert.ok(r.net >= s.bidMinNet);
 });
 
+t("fodder: köpsignal när golvet ligger nära botten", () => {
+  const mk = (id, price) => ({ id, name: "F" + id, rating: 86, rarity: "Rare", price, p10: 3000, low: 2950, p80: 3700, p90: 3800, med24: 3400, p50: 3400, hours: 20, flags: [], ch: { "6h": -2 } });
+  const b = R.fodderBoard([mk(1, 3000), mk(2, 3050), mk(3, 3100), mk(4, 3300)], R.withDefaults({}));
+  const r = b.find(x => x.rating === 86);
+  assert.strictEqual(r.signal, "KÖP");
+  assert.ok(r.net > 0 && r.sell > r.buy);
+});
+
 console.log(`lib: ${n} tester OK`);
