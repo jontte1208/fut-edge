@@ -34,10 +34,10 @@ CDN = "https://r2.fut.gg/27"
 MOMENTUM_URL = ("https://www.fut.gg/api/fut/players/v2/momentum/6/"
                 "?game=27&platform=ps5&excluded_quality_id=2,3,5,6,8,9&page={page}")
 MOMENTUM_PAGES = int(os.environ.get("FUT_EDGE_MOMENTUM_PAGES", "2"))
-ROTATE_PAGES = 2             # extra sidor per körning för att lära sig kortens grupp
+ROTATE_PAGES = 1             # extra sidor per körning för att lära sig kortens grupp
 ALL_MOMENTUM_URL = ("https://www.fut.gg/api/fut/players/v2/momentum/6/"
                     "?game=27&platform=ps5&page={page}")
-ROTATE_ALL_PAGES = 6         # alla kort inkl. guld: namn, klubb, liga (full runda ca var 12:e timme)
+ROTATE_ALL_PAGES = 3         # alla kort inkl. guld: namn, klubb, liga (full runda ca var 12:e timme)
 IN_PACKS_DAYS = 7            # kort från en squad som släpptes för färre dagar sedan finns i packs
 GROUP_MIN_CARDS = 8
 EVENTS_FILE = Path(__file__).parent / "events.json"

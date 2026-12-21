@@ -91,8 +91,10 @@ chrome.action.onClicked.addListener(() => {
 });
 
 // ------------------------------------------------------------ notiser
-chrome.runtime.onInstalled.addListener(() => chrome.alarms.create("radar", { periodInMinutes: 15, delayInMinutes: 1 }));
-chrome.runtime.onStartup.addListener(() => chrome.alarms.create("radar", { periodInMinutes: 15, delayInMinutes: 1 }));
+chrome.runtime.onInstalled.addListener(() => chrome.alarms.create("radar", { periodInMinutes: 5, delayInMinutes: 1 }));
+chrome.runtime.onStartup.addListener(() => chrome.alarms.create("radar", { periodInMinutes: 5, delayInMinutes: 1 }));
+// Äldre installationer hade 15 min: byt intervall utan att nollställa ett larm som redan stämmer.
+chrome.alarms.get("radar", a => { if (!a || a.periodInMinutes !== 5) chrome.alarms.create("radar", { periodInMinutes: 5, delayInMinutes: 1 }); });
 
 chrome.alarms.onAlarm.addListener(async a => {
   if (a.name === "localUpdate") return checkLocalUpdate();
