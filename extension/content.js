@@ -88,6 +88,31 @@
     }
     return out;
   }
+  // Live Auctions som [{ endsMin, startBid, bin }]
+  function readAuctions() {
+    const box = section("Live Auctions"); if (!box) return [];
+    return rowsOf(box).map(c => {
+      const m = (c[0] || "").match(/in\s+(\d+)\s*(second|sec|minute|min|hour|hr)/i);
+      if (!m) return null;
+      const n = Number(m[1]), u = m[2].toLowerCase();
+      const endsMin = u.startsWith("sec") ? 0 : u.startsWith("h") ? n * 60 : n;
+      const nums = c.slice(1).map(FE.parsePrice).filter(Boolean);
+      return nums.length >= 2 ? { endsMin, startBid: nums[0], bin: nums[nums.length - 1] } : null;
+    }).filter(Boolean);
+  }
+  function bidTips(buyMax) {
+    if (!buyMax) return "";
+    const a = readAuctions();
+    if (!a.length) return "";
+    const binUnder = a.filter(x => x.bin <= buyMax).sort((x, y) => x.bin - y.bin);
+    const bids = a.filter(x => x.startBid <= buyMax).sort((x, y) => x.endsMin - y.endsMin);
+    let h = `<div style="background:#121821;border-radius:10px;padding:8px 10px;margin-top:8px"><b>Budtips</b>`;
+    if (binUnder.length) h += `<div style="color:#22c55e">${binUnder.length} listad(e) med Köp nu ≤ ${fmt(buyMax)} – billigast ${fmt(binUnder[0].bin)}.</div>`;
+    if (bids.length) h += `<div>${bids.length} auktion(er) har startbud under max köp. Bjud högst <b>${fmt(buyMax)}</b>. Närmast slutar om ${bids[0].endsMin} min (startbud ${fmt(bids[0].startBid)}).</div>
+      <div class="muted">FUT.GG visar startbud, inte nuvarande bud – andra kan redan ha bjudit högre.</div>`;
+    if (!binUnder.length && !bids.length) h += `<div class="muted">Inga auktioner under max köp just nu. Sök själv på marknaden med max Köp nu ${fmt(buyMax)}.</div>`;
+    return h + `</div>`;
+  }
   function readListings() {
     const box = section("Live Auctions"); if (!box) return [];
     return rowsOf(box).map(c => FE.parsePrice(c[c.length - 1])).filter(Boolean);
@@ -204,6 +229,7 @@
         </div>
         <div class="muted" style="margin-top:8px">Grund: ${esc(r.basis)}. Sök på marknaden med maxpris ${fmt(r.sell)} för att se vad som ligger under (videon 5:57).</div>`;
     }
+    if (r.verdict === "KOP" || r.verdict === "BEVAKA") html += bidTips(r.buyMax);
     html += `<button class="btn" id="d3">Visa 3 Days-grafen</button>`;
     el.innerHTML = html;
     const b = root.querySelector("#d3"); if (b) b.onclick = clickThreeDays;
