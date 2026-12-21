@@ -13,7 +13,7 @@
 
   const S = {
     data: null, paper: null, err: null, settings: R.withDefaults({}), positions: [], watchlist: [],
-    pop: null, market: null, futbinMap: {}, futbinPrices: {},
+    pop: null, market: null, futbinMap: {}, futbinPrices: {}, pageVerdicts: {},
     view: "top", sort: { key: "rank", dir: 1 }, sel: null, logFor: null,
     f: { q: "", strat: "best", minSig: "HOLD/WAIT", min: "", max: "", buyNow: false, popular: false, named: true, group: "" },
   };
@@ -27,6 +27,7 @@
     S.market = await Store.get("futbinMarket", null);
     S.futbinMap = await Store.get("futbinMap", {});
     S.futbinPrices = await Store.get("futbinPrices", {});
+    S.pageVerdicts = await Store.get("pageVerdicts", {});
     S.f = Object.assign(S.f, await Store.get("filters", {}));
   }
   async function load(force) {
@@ -168,7 +169,7 @@
       ${list.map(r => { const c = r.c, st = r.st; return `<tr data-id="${c.id}" class="${S.sel === c.id ? "sel" : ""}">
         <td><span class="star${watched.has(String(c.id)) ? " on" : ""}" data-star="${c.id}">★</span></td>
         <td>${r.rank}</td>
-        <td class="l"><b>${esc(r.name)}</b> ${c.rating || ""}<br><span class="mut">${esc(c.rarity || "")} · ${STRAT[st.key]}</span></td>
+        <td class="l"><b>${esc(r.name)}</b> ${c.rating || ""}<br><span class="mut">${esc(c.rarity || "")} · ${STRAT[st.key]}</span>${pvTag(c.id)}</td>
         <td>${fmt(c.price)}</td><td>${st.valid ? `<b>${fmt(st.max_buy)}</b>` : `<span class="mut" title="Strategins villkor uppfylls inte – bara ett räkneexempel">${fmt(st.max_buy)}</span>`}</td>
         <td class="hide-m">${!st.valid ? '<span class="mut">ej giltig</span>' : st.buy_now ? fmt(st.rec_buy) : `<span class="mut">snipa</span>`}</td>
         <td>${st.valid ? fmt(st.sell) : `<span class="mut">${fmt(st.sell)}</span>`}</td><td class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</td><td>${st.roi != null ? st.roi.toFixed(1) + " %" : "–"}</td>
@@ -183,6 +184,19 @@
         <div><small>Sälj</small>${fmt(st.sell)}</div><div><small>Netto</small><span class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</span></div></div>
         <div class="mut">${STRAT[st.key]} · score ${st.score} · ${c.rel_label} · ${st.buy_now ? "köp nu" : "snipa"} · 1h ${c.ch?.["1h"] ?? "–"} %</div></div>`; }).join("")}</div>
       <div class="note" style="margin-top:6px">*Mätningar sker ungefär var 30:e minut, därför visas 30 min i stället för 15 min. Score är ett viktat betyg 0–100, ingen sannolikhet. Pålitlighet (HÖG/MEDEL/LÅG) visas under score.</div>`;
+  }
+
+  // Besked från 3-dagarsgrafen på FUT.GG (läst när du öppnade kortets sida)
+  const PV = { KOP: ["BRA KÖP", "pos"], BEVAKA: ["BEVAKA", ""], AVSTA: ["AVSTÅ", "neg"], OKAND: ["OKÄNT", "mut"] };
+  function pv(id) {
+    const v = S.pageVerdicts[id];
+    return v && now() - v.ts < 6 * 3600000 ? v : null;
+  }
+  function pvTag(id) {
+    const v = pv(id);
+    if (!v) return "";
+    const [t, cls] = PV[v.verdict] || [v.verdict, "mut"];
+    return `<br><span class="${cls}" title="${esc(v.reason || "")}">Graf FUT.GG: ${t} ≤ ${fmt(v.buyMax)} → ${fmt(v.sell)} (${Math.round((now() - v.ts) / 60000)} min)</span>`;
   }
 
   function bindTable() {
@@ -251,6 +265,7 @@
           <div><small>NETTO EFTER SKATT</small><b class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</b></div></div>
         <div class="kv"><span>Marknadspris (FUT.GG, konsol)</span><span>${fmt(c.price)} <span class="mut">${c.age_min} min</span></span></div>
         ${fb ? `<div class="kv"><span>FUTBIN (senast du öppnade sidan)</span><span>${fmt(fb.price)} <span class="mut">${Math.round((now() - fb.ts) / 60000)} min sedan</span></span></div>` : ""}
+        ${pv(c.id) ? `<div class="kv"><span>3-dagarsgraf FUT.GG (${esc(pv(c.id).basis)})</span><span>${pvTag(c.id).replace("<br>", "")}</span></div>` : `<div class="kv"><span>3-dagarsgraf</span><span class="mut">öppna kortet på FUT.GG så läses grafen</span></div>`}
         <div class="kv"><span>Köp nu?</span><span>${st.buy_now ? `<span class="pos">Ja, ≤ ${fmt(st.max_buy)}</span>` : `Nej – snipa ≤ ${fmt(st.max_buy)} (snipemål ${fmt(st.snipe)})`}</span></div>
         <div class="kv"><span>Snabbsälj / normal / slow</span><span>${fmt(st.quick_sell)} / ${fmt(st.sell)} / ${fmt(st.slow_sell)}</span></div>
         <div class="kv"><span>Break-even</span><span>${fmt(st.break_even)}</span></div>

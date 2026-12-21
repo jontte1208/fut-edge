@@ -186,8 +186,10 @@
       own: own(id),
       market: data && data.market,
     });
+    saveGraphVerdict(id, r);
     const [vt, vc, vb] = V[r.verdict] || V.OKAND;
-    let html = radarHtml(id) + `<div class="verdict" style="background:${vb};border:1px solid ${vc}55">
+    const shortHist = cards && cards.history_hours < 24 && /graf/.test(r.basis || "");
+    let html = radarHtml(id) + (shortHist ? `<div class="muted" style="margin-bottom:6px">Radarns egen historik är bara ${Math.round(cards.history_hours)} h – grafbeskedet nedan bygger på FUT.GG:s graf och väger tyngst just nu.</div>` : "") + `<div class="verdict" style="background:${vb};border:1px solid ${vc}55">
       <div class="v" style="color:${vc}">${vt}</div><div class="r">${esc(r.reason)}</div></div>`;
     if (r.sell) {
       html += `<div class="nums">
@@ -206,6 +208,21 @@
     el.innerHTML = html;
     const b = root.querySelector("#d3"); if (b) b.onclick = clickThreeDays;
     const d = root.querySelector("#dash"); if (d) d.onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#card=" + d.dataset.id });
+  }
+
+  // Sparar beskedet från sidans graf så att dashboarden kan visa det.
+  let lastSaved = "";
+  function saveGraphVerdict(id, r) {
+    if (!r || !r.sell || !/graf|försälj/.test(r.basis || "")) return;
+    const key = [id, r.verdict, r.buyMax, r.sell].join(":");
+    if (key === lastSaved) return;
+    lastSaved = key;
+    chrome.storage.local.get({ pageVerdicts: {} }).then(({ pageVerdicts }) => {
+      pageVerdicts[id] = { ts: Date.now(), verdict: r.verdict, buyMax: r.buyMax, sell: r.sell, net: r.net, roi: r.roi,
+        basis: r.basis, reason: r.reason, current: r.current ?? null };
+      for (const k of Object.keys(pageVerdicts)) if (Date.now() - pageVerdicts[k].ts > 2 * 86400000) delete pageVerdicts[k];
+      chrome.storage.local.set({ pageVerdicts });
+    });
   }
 
   // ---------------------------------------------------------- radarns topplista
