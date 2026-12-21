@@ -311,7 +311,7 @@
       if (!k) continue;
       if (k.under > s.bidMaxUnder) continue;                              // orealistiskt långt under
       const activity = sph != null ? Math.min(1, sph / 20) : Math.min(1, c.liq ?? 0);
-      rows.push(Object.assign({ c, name, mkt, src: live ? "FUTBIN" : "FUT.GG", srcAge: live ? live.age : c.age_min,
+      rows.push(Object.assign({ c, name, mkt, src: live ? "FUTBIN" : "FUT.GG", srcAge: live ? live.age : (genTs ? Math.max(0, Math.round((now - genTs * 1000) / 60000 + (c.age_min || 0))) : c.age_min),
         diff: live && c.price ? +((live.price / c.price - 1) * 100).toFixed(1) : null,
         buyNow: mkt <= k.maxSnipe, sph, liq: c.liq,
         totw: c.in_packs != null ? c.in_packs : /team of the week/i.test(c.rarity || "") }, k,
