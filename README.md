@@ -33,6 +33,9 @@ skyddat och används inte. I stället bygger appen en egen prishistorik.
 | Fallande kniv | Median sista 24 h minst 8 % under första 24 h ger UNDVIK | Egen regel |
 | TOTW | Flaggas och döljs som standard | Videon 0:48 |
 | Budget | Max kortpris = budget / 5 | Videon 0:32 |
+| Gruppen faller | Ikoner/Heroes/TOTW/promos: median −5 % på 24 h eller −4 % på 6 h ger VÄNTA | Egen regel |
+| Följer marknaden | Kortet har inte fallit minst 4 %-enheter mer än sin grupp: högst BEVAKA | Egen regel |
+| Tajming | Ingen KÖP fredag 16–19 (svensk tid) eller 24 h före händelser i `collector/events.json` | Veckocykeln |
 
 Signaler: KÖP (pris vid eller under max köp), BEVAKA (inom 5 %),
 KOLLA GRAF (köpläge men under 24 h egen historik), VÄNTA, UNDVIK.

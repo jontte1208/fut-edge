@@ -102,10 +102,52 @@ def count_touches(prices: list[float], level: float, reset: float) -> int:
     return touches
 
 
+# ---------------------------------------------------------------- marknad
+GROUP_FALLING_24H = -5.0     # gruppens median 24 h
+GROUP_FALLING_6H = -4.0      # gruppens median 6 h
+FOLLOWS_MARKET_PP = 4.0      # kortet måste falla minst så många %-enheter mer än gruppen
+
+
+def group_of(rarity: str) -> str:
+    r = (rarity or "").lower()
+    if "icon" in r:
+        return "Ikoner"
+    if "hero" in r:
+        return "Heroes"
+    if "team of the week" in r:
+        return "TOTW"
+    return "Promokort"
+
+
+def market_window(now: int, events: list[dict] | None = None) -> dict:
+    """Veckocykeln (UTC). buy_ok=False betyder: ge ingen KÖP-signal just nu."""
+    import datetime as dt
+    t = dt.datetime.fromtimestamp(now, dt.timezone.utc)
+    for e in events or []:
+        start = dt.datetime.fromisoformat(e["at"].replace("Z", "+00:00"))
+        if dt.timedelta(0) <= start - t <= dt.timedelta(hours=24):
+            try:
+                from zoneinfo import ZoneInfo
+                local = start.astimezone(ZoneInfo("Europe/Stockholm"))
+            except Exception:
+                local = start.astimezone(dt.timezone(dt.timedelta(hours=1)))
+            day = ["mån", "tis", "ons", "tor", "fre", "lör", "sön"][local.weekday()]
+            return {"label": f"Vänta: {e['label']} släpps {day} {local:%H:%M}", "buy_ok": False}
+    wd, h = t.weekday(), t.hour + t.minute / 60   # mån=0
+    if wd == 4 and 15 <= h < 18:
+        return {"label": "Nytt innehåll kl 19 – vänta med köp", "buy_ok": False}
+    if wd == 3 and 7 <= h < 12:
+        return {"label": "Köpfönster: Rivals-belöningar ute", "buy_ok": True}
+    if (wd == 3 and h >= 18) or wd == 4 or (wd == 5 and h < 12):
+        return {"label": "Säljfönster: Champions-helg", "buy_ok": True}
+    return {"label": "Normalt läge", "buy_ok": True}
+
+
 # ---------------------------------------------------------------- analys
 def analyse_card(points: list[tuple[int, int | None]], now: int,
                  current: int, momentum_pct: float | None = None,
-                 rarity: str = "", momentum_ref: int | None = None) -> dict:
+                 rarity: str = "", momentum_ref: int | None = None,
+                 group_move: dict | None = None, buy_ok: bool = True) -> dict:
     """Analysera ett kort.
 
     points: (unix_ts, pris) från egen historik, äldst först. None = saknas.
@@ -120,6 +162,14 @@ def analyse_card(points: list[tuple[int, int | None]], now: int,
 
     if "team of the week" in rarity.lower():
         flags.append("TOTW")
+    if group_move:
+        g6, g24 = group_move.get("6h"), group_move.get("24h")
+        if (g24 is not None and g24 <= GROUP_FALLING_24H) or (g6 is not None and g6 <= GROUP_FALLING_6H):
+            flags.append("GRUPP_FALLER")
+        elif g6 is not None and momentum_pct is not None and g6 <= -2 and momentum_pct - g6 > -FOLLOWS_MARKET_PP:
+            flags.append("FOLJER_MARKNADEN")
+    if not buy_ok:
+        flags.append("TIMING")
 
     if hours >= MIN_HOURS_FOR_PATTERN and len(prices) >= 12:
         basis = "graf"
@@ -186,6 +236,10 @@ def analyse_card(points: list[tuple[int, int | None]], now: int,
         action = "BEVAKA"       # taket måste ha nåtts minst två gånger, med marginal
     if "EFTER_UPPGANG" in flags and action in ("KOP", "BEVAKA"):
         action = "VANTA"        # vänta på att ett nytt intervall bildas
+    if action == "KOP" and ("FOLJER_MARKNADEN" in flags or "TIMING" in flags):
+        action = "BEVAKA"       # fallet är marknadens, eller fel tidpunkt
+    if "GRUPP_FALLER" in flags and action in ("KOP", "BEVAKA", "KOLLA_GRAF"):
+        action = "VANTA"        # hela gruppen är på väg ned: inget fyndläge
     if "FALLANDE_TREND" in flags:
         action = "UNDVIK"
 
@@ -229,6 +283,10 @@ def preliminary_score(roi: float, touches, trend, flags, current: int, buy_max: 
         s -= 10
     if "EFTER_UPPGANG" in flags:
         s -= 25
+    if "GRUPP_FALLER" in flags:
+        s -= 25
+    if "FOLJER_MARKNADEN" in flags:
+        s -= 10
     if "FALLANDE_TREND" in flags:
         s -= 30
     return int(max(0, min(100, round(s))))

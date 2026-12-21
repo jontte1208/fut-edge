@@ -19,6 +19,7 @@
   h1 b{color:var(--green)}
   .pill{font-size:12px;padding:3px 8px;border-radius:999px;background:var(--panel);border:1px solid var(--line);color:var(--mute);white-space:nowrap}
   .pill.ok{color:var(--green);border-color:#14532d}.pill.warn{color:var(--yellow);border-color:#713f12}.pill.bad{color:var(--red);border-color:#7f1d1d}
+  .mkt{margin-top:6px;font-size:13px}
   .status{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}
   .filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
   .filters label{font-size:12px;color:var(--mute);display:flex;flex-direction:column;gap:3px}
@@ -59,6 +60,7 @@
     <h1>FUT <b>EDGE</b></h1>
     <span id="age" class="pill">laddar…</span>
   </div>
+  <div class="mkt" id="market"></div>
   <div class="status" id="status"></div>
   <div class="filters">
     <label>Budget (coins)<input id="budget" type="number" inputmode="numeric" placeholder="t.ex. 500000"></label>
@@ -84,7 +86,10 @@ const FLAG = {
   TOTW:"TOTW: videon undviker dessa kort.",
   FALLANDE_TREND:"Priset sjunker dag för dag: risk för fallande kniv.",
   SMALT_INTERVALL:"Golv och tak ligger nära varandra: liten marginal.",
-  SVAGT_MONSTER:"Taket har nåtts färre än 2 gånger på 72 h."
+  SVAGT_MONSTER:"Taket har nåtts färre än 2 gånger på 72 h.",
+  GRUPP_FALLER:"Hela gruppen faller just nu. Kortet är inte billigt, marknaden är på väg ned.",
+  FOLJER_MARKNADEN:"Kortet har bara fallit i takt med sin grupp, inte mer.",
+  TIMING:"Fel tidpunkt: nytt innehåll eller en promo släpps snart."
 };
 let state = {data:null, budget:LS.get("budget",""), minnet:LS.get("minnet",""),
              hideTotw:LS.get("hideTotw",true), onlyBuy:LS.get("onlyBuy",false), hideAvoid:LS.get("hideAvoid",true)};
@@ -108,6 +113,11 @@ function render(){
   ageEl.textContent = age==null ? "ingen data" : `uppdaterad ${Math.round(age)} min sedan`;
   ageEl.className = "pill " + (age==null||age>90 ? "bad" : age>45 ? "warn" : "ok");
   const hh = d.history_hours||0;
+  const mk = d.market || {}, win = mk.window || {};
+  const falling = Object.entries(mk.groups||{}).filter(([g,v]) => (v["24h"] ?? 0) <= -5 || (v["6h"] ?? 0) <= -4)
+    .map(([g,v]) => `${g} ${String(v["24h"] ?? v["6h"]).replace(".",",")} %`);
+  $("#market").innerHTML = win.label ? `<b class="${win.buy_ok ? 'g' : 'y'}">${win.label}</b>` +
+    (falling.length ? ` · <span class="r">Faller: ${falling.join(", ")}</span>` : "") : "";
   $("#status").innerHTML =
     `<span class="pill ${hh>=72?'ok':hh>=24?'warn':'bad'}">egen historik ${fmt(hh)} h av 72</span>`+
     `<span class="pill">${fmt(d.tracked_cards)} kort spåras</span>`+

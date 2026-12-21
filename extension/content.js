@@ -163,6 +163,7 @@
       rarity: readInfo("Rarity"),
       addedDaysAgo: Number.isFinite(addedMs) ? (Date.now() - addedMs) / 864e5 : null,
       own: own(id),
+      market: data && data.market,
     });
     const [vt, vc, vb] = V[r.verdict] || V.OKAND;
     let html = `<div class="verdict" style="background:${vb};border:1px solid ${vc}55">

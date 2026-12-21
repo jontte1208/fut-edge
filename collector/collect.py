@@ -23,13 +23,17 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from analysis import analyse_card  # noqa: E402
+from analysis import analyse_card, group_of, market_window  # noqa: E402
+from statistics import median  # noqa: E402
 
 UA = os.environ.get("FUT_EDGE_UA", "FUT-EDGE personal tool (low-rate, 30 min)")
 CDN = "https://r2.fut.gg/27"
 MOMENTUM_URL = ("https://www.fut.gg/api/fut/players/v2/momentum/6/"
                 "?game=27&platform=ps5&excluded_quality_id=2,3,5,6,8,9&page={page}")
 MOMENTUM_PAGES = int(os.environ.get("FUT_EDGE_MOMENTUM_PAGES", "2"))
+ROTATE_PAGES = 2             # extra sidor per körning för att lära sig kortens grupp
+GROUP_MIN_CARDS = 8
+EVENTS_FILE = Path(__file__).parent / "events.json"
 MIN_TRACK_PRICE = 2_000      # spara bara historik för kort från 2 000 coins
 KEEP_HOURS = 96              # 4 dygn historik
 MAX_CANDIDATES = 40
@@ -107,6 +111,45 @@ def prune(h: dict, now: int) -> None:
             del h["prices"][key]
 
 
+def price_change(h: dict, hours: float) -> dict[str, float]:
+    """Procentuell förändring per kort mellan senaste snapshot och ~`hours` sedan."""
+    ts = h["ts"]
+    if len(ts) < 2:
+        return {}
+    target = ts[-1] - hours * 3600
+    i = min(range(len(ts)), key=lambda k: abs(ts[k] - target))
+    if abs(ts[i] - target) > 1.5 * 3600 or i == len(ts) - 1:
+        return {}
+    out = {}
+    for key, arr in h["prices"].items():
+        a, b = arr[i], arr[-1]
+        if a and b:
+            out[key] = (b / a - 1) * 100
+    return out
+
+
+def group_moves(h: dict, meta: dict, now: int) -> dict:
+    """Median-rörelse per grupp, bara från egen historik (alla spårade kort).
+
+    FUT.GG:s 6h-värden används inte här: de kort vi ser därifrån är de som
+    rört sig mest, så medianen skulle bli snedvriden.
+    """
+    cards = meta.get("cards", {})
+    result: dict[str, dict] = {}
+    for label, hours in (("6h", 6), ("24h", 24)):
+        ch = price_change(h, hours)
+        buckets: dict[str, list[float]] = {}
+        for key, pct in ch.items():
+            c = cards.get(key)
+            if c:
+                buckets.setdefault(group_of(c["r"]), []).append(pct)
+        for g, vals in buckets.items():
+            if len(vals) >= GROUP_MIN_CARDS:
+                result.setdefault(g, {})[label] = round(median(vals), 1)
+                result[g]["n"] = max(result[g].get("n", 0), len(vals))
+    return result
+
+
 def card_points(h: dict, cid: int):
     arr = h["prices"].get(str(cid), [])
     return list(zip(h["ts"], arr))
@@ -145,18 +188,45 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
     prune(h, now)
     save_history(hist_path, h)
 
-    # 3. Momentum
+    # 3. Momentum: sida 1-2 (största fallen) + två roterande sidor för kortens grupp
+    meta_path = data_dir / "meta.json"
+    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {"cursor": MOMENTUM_PAGES + 1, "cards": {}}
     momentum: list[dict] = []
+    seen: list[dict] = []
     try:
         if offline_momentum:
             momentum = json.loads(offline_momentum.read_text())["data"]
+            seen = list(momentum)
         else:
+            total_pages = None
             for page in range(1, MOMENTUM_PAGES + 1):
                 d = fetch_json(MOMENTUM_URL.format(page=page))
                 momentum.extend(d.get("data", []))
+                total_pages = max(1, -(-int(d.get("total") or 0) // 30))
                 time.sleep(2)
+            seen = list(momentum)
+            cursor = meta.get("cursor", MOMENTUM_PAGES + 1)
+            for _ in range(ROTATE_PAGES):
+                if not total_pages or total_pages <= MOMENTUM_PAGES:
+                    break
+                if cursor > total_pages:
+                    cursor = MOMENTUM_PAGES + 1
+                d = fetch_json(MOMENTUM_URL.format(page=cursor))
+                seen.extend(d.get("data", []))
+                cursor += 1
+                time.sleep(2)
+            meta["cursor"] = cursor
     except Exception as e:
         errors.append(f"momentum: {e}")
+    for m in seen:
+        if m.get("eaId"):
+            meta["cards"][str(m["eaId"])] = {"r": m.get("rarityName", ""), "t": now,
+                                            "m6": -float(m.get("momentumPercentage") or 0)}
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False, separators=(",", ":")))
+
+    events = json.loads(EVENTS_FILE.read_text()) if EVENTS_FILE.exists() else []
+    window = market_window(now, events)
+    groups = group_moves(h, meta, now)
 
     candidates = []
     for m in momentum:
@@ -167,8 +237,10 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
         if not cid or not current or pct > -5:
             continue
         pts = card_points(h, cid)
+        grp = group_of(m.get("rarityName", ""))
         a = analyse_card(pts, now, int(current), pct, m.get("rarityName", ""),
-                         momentum_ref=m.get("currentDbPrice"))
+                         momentum_ref=m.get("currentDbPrice"),
+                         group_move=groups.get(grp), buy_ok=window["buy_ok"])
         spark = [p for _, p in pts if p][-SPARK_POINTS:]
         candidates.append({
             "id": cid,
@@ -179,6 +251,7 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
             "img": m.get("cardImageUrl"),
             "price": int(current),
             "mom6h": round(pct, 2),
+            "group": grp,
             "spark": spark,
             **a,
         })
@@ -194,6 +267,7 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
         "tracked_cards": len(h["prices"]),
         "platform": "konsol (PS + Xbox)",
         "errors": errors,
+        "market": {"window": window, "groups": groups},
         "candidates": candidates[:MAX_CANDIDATES],
     }
     (data_dir / "latest.json").write_text(json.dumps(latest, ensure_ascii=False, separators=(",", ":")))

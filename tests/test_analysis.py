@@ -142,6 +142,83 @@ class Analyse(unittest.TestCase):
         self.assertLessEqual(a["snipe"], a["buy_max"])
 
 
+class Market(unittest.TestCase):
+    def osc(self):
+        return series([15_500 if (i // 8) % 2 else 14_000 for i in range(144)])
+
+    def test_group_of(self):
+        from analysis import group_of
+        self.assertEqual(group_of("Base Icon"), "Ikoner")
+        self.assertEqual(group_of("Winter Wildcards ICON"), "Ikoner")
+        self.assertEqual(group_of("Base Hero"), "Heroes")
+        self.assertEqual(group_of("Team of the week"), "TOTW")
+        self.assertEqual(group_of("Ultimate Scream"), "Promokort")
+
+    def test_group_falling_blocks_buy(self):
+        pts = self.osc()
+        a = analyse_card(pts, pts[-1][0], current=13_500, momentum_pct=-12,
+                         rarity="Base Icon", group_move={"6h": -3.0, "24h": -7.5})
+        self.assertIn("GRUPP_FALLER", a["flags"])
+        self.assertEqual(a["action"], "VANTA")
+
+    def test_card_only_follows_market(self):
+        pts = self.osc()
+        a = analyse_card(pts, pts[-1][0], current=13_500, momentum_pct=-10,
+                         group_move={"6h": -8.0 + 4.5, "24h": -1})   # grupp -3,5 %, kort -10 %
+        self.assertNotIn("FOLJER_MARKNADEN", a["flags"])            # 6,5 %-enheter värre än gruppen
+        b = analyse_card(pts, pts[-1][0], current=13_500, momentum_pct=-5,
+                         group_move={"6h": -3.0, "24h": -1})
+        self.assertIn("FOLJER_MARKNADEN", b["flags"])
+        self.assertEqual(b["action"], "BEVAKA")
+
+    def test_independent_drop_still_buy(self):
+        pts = self.osc()
+        a = analyse_card(pts, pts[-1][0], current=13_500, momentum_pct=-12,
+                         group_move={"6h": 0.5, "24h": 1.0})
+        self.assertEqual(a["action"], "KOP")
+
+    def test_timing_blocks_buy(self):
+        pts = self.osc()
+        a = analyse_card(pts, pts[-1][0], current=13_500, buy_ok=False)
+        self.assertIn("TIMING", a["flags"])
+        self.assertEqual(a["action"], "BEVAKA")
+
+    def test_market_window(self):
+        import datetime as dt
+        from analysis import market_window
+        ts = lambda s: int(dt.datetime.fromisoformat(s).replace(tzinfo=dt.timezone.utc).timestamp())
+        self.assertFalse(market_window(ts("2026-12-18T16:00:00"))["buy_ok"])    # fredag före innehåll
+        self.assertIn("Köpfönster", market_window(ts("2026-12-17T08:00:00"))["label"])  # torsdag morgon
+        self.assertIn("Säljfönster", market_window(ts("2026-12-19T09:00:00"))["label"])  # lördag förmiddag
+        self.assertTrue(market_window(ts("2026-12-22T10:00:00"))["buy_ok"])     # tisdag
+        ev = [{"at": "2026-12-25T18:00:00Z", "label": "Winter Wildcards lag 2"}]
+        w = market_window(ts("2026-12-25T06:00:00"), ev)
+        self.assertFalse(w["buy_ok"])
+        self.assertIn("fre 19:00", w["label"])
+        self.assertTrue(market_window(ts("2026-12-23T06:00:00"), ev)["buy_ok"])  # mer än 24 h kvar
+
+
+class GroupMoves(unittest.TestCase):
+    def test_uses_own_history_only(self):
+        from collect import group_moves
+        n = 13   # 6 h med 30-minutersintervall
+        h = {"ts": [i * 1800 for i in range(n)], "blob_hash": [""] * n, "prices": {}}
+        meta = {"cards": {}}
+        for k in range(10):   # 10 ikoner som fallit 10 %, 10 heroes oförändrade
+            h["prices"][f"i{k}"] = [10_000] * (n - 1) + [9_000]
+            h["prices"][f"h{k}"] = [10_000] * n
+            meta["cards"][f"i{k}"] = {"r": "Base Icon", "m6": -10}
+            meta["cards"][f"h{k}"] = {"r": "Base Hero", "m6": -30}   # m6 ska ignoreras
+        g = group_moves(h, meta, h["ts"][-1])
+        self.assertEqual(g["Ikoner"]["6h"], -10.0)
+        self.assertEqual(g["Heroes"]["6h"], 0.0)
+
+    def test_no_history_no_groups(self):
+        from collect import group_moves
+        h = {"ts": [0], "blob_hash": [""], "prices": {"a": [1]}}
+        self.assertEqual(group_moves(h, {"cards": {"a": {"r": "Base Icon", "m6": -20}}}, 0), {})
+
+
 class Collector(unittest.TestCase):
     def test_decode(self):
         blob = {"id0": 10, "d": [5, 2], "p": [100, 200, 300], "s": [0, 1, 0]}

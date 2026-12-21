@@ -120,8 +120,16 @@
     };
   }
 
+  function groupOf(rarity) {
+    const r = String(rarity || "").toLowerCase();
+    if (r.includes("icon")) return "Ikoner";
+    if (r.includes("hero")) return "Heroes";
+    if (r.includes("team of the week")) return "TOTW";
+    return "Promokort";
+  }
+
   // ---------------------------------------------------------- beslut
-  // in: { current, graph, sales, listings[], rarity, addedDaysAgo, own }
+  // in: { current, graph, sales, listings[], rarity, addedDaysAgo, own, market }
   function verdict(inp) {
     const g = inp.graph, s = inp.sales, checks = [];
     const add = (status, label, text) => checks.push({ status, label, text });
@@ -186,7 +194,18 @@
     if (/team of the week/i.test(inp.rarity || "")) add("fail", "Korttyp", "TOTW: videon undviker dessa.");
     else if (inp.addedDaysAgo != null && inp.addedDaysAgo < 4) add("warn", "Korttyp", `Släppt för ${Math.round(inp.addedDaysAgo)} dagar sedan. Kan vara i packs.`);
 
-    // 7. egen data
+    // 7. marknaden: faller hela gruppen, eller släpps nytt innehåll snart?
+    let timingWait = false;
+    if (inp.market) {
+      const grp = groupOf(inp.rarity), gm = (inp.market.groups || {})[grp], win = inp.market.window || {};
+      const g24 = gm && gm["24h"], g6 = gm && gm["6h"];
+      if ((g24 != null && g24 <= -5) || (g6 != null && g6 <= -4))
+        add("fail", "Marknad", `${grp} faller (${String(g24 ?? g6).replace(".", ",")} %). Inget fyndläge.`);
+      else if (win.buy_ok === false) { add("warn", "Marknad", win.label); timingWait = true; }
+      else if (win.label) add("pass", "Marknad", win.label);
+    }
+
+    // 8. egen data
     if (inp.own) {
       if (inp.own.action === "UNDVIK" || (inp.own.flags || []).includes("EFTER_UPPGANG"))
         add("fail", "Egen data", "FUT EDGE-historiken varnar för kortet.");
@@ -194,12 +213,12 @@
     }
 
     const fails = checks.filter(c => c.status === "fail");
-    const hard = fails.find(c => ["Trend", "Spik", "Korttyp", "Egen data", "Marginal"].includes(c.label));
+    const hard = fails.find(c => ["Trend", "Spik", "Korttyp", "Egen data", "Marginal", "Marknad"].includes(c.label));
     const lage = checks.find(c => c.label === "Läge");
     let v, reason;
     if (hard) { v = "AVSTA"; reason = hard.text; }
     else if (fails.length > 1) { v = "AVSTA"; reason = fails.map(c => c.label.toLowerCase()).join(" och ") + " talar emot."; }
-    else if (lage && lage.status === "pass" && !fails.length) { v = "KOP"; reason = `Köp under ${fmt(buyMax)}, lista på ${fmt(sell)}.`; }
+    else if (lage && lage.status === "pass" && !fails.length && !timingWait) { v = "KOP"; reason = `Köp under ${fmt(buyMax)}, lista på ${fmt(sell)}.`; }
     else if (!fails.length || (fails.length === 1 && fails[0].label === "Läge")) {
       v = "BEVAKA"; reason = `Bra kort, men vänta på pris under ${fmt(buyMax)}.`;
     } else { v = "AVSTA"; reason = fails[0].text; }
@@ -231,6 +250,6 @@
   }
 
   const api = { priceStep, roundDown, roundUp, tax, netAfterTax, breakEven, percentile, countTouches,
-    analyseSeries, parsePathPoints, pointsToPrices, analyseSales, verdict, parseAgo, parsePrice, fmt };
+    analyseSeries, parsePathPoints, pointsToPrices, analyseSales, verdict, groupOf, parseAgo, parsePrice, fmt };
   if (typeof module !== "undefined") module.exports = api; else root.FutEdge = api;
 })(typeof self !== "undefined" ? self : this);

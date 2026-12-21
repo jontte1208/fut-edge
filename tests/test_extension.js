@@ -75,7 +75,19 @@ r = FE.verdict({ current: 13500, graph: FE.analyseSeries(osc(14000, 15500)), sal
   listings: [13500], own: { action: "UNDVIK", flags: ["FALLANDE_TREND"] } });
 assert.strictEqual(r.verdict, "AVSTA");
 
-// 9. Inget att gå på
+// 9. Hela gruppen faller -> AVSTÅ
+const good = { current: 13500, graph: FE.analyseSeries(osc(14000, 15500)), sales: FE.analyseSales(viegaSales), listings: [13500] };
+r = FE.verdict({ ...good, rarity: "Base Icon", market: { window: { label: "Normalt läge", buy_ok: true }, groups: { Ikoner: { "24h": -7.2 } } } });
+assert.strictEqual(r.verdict, "AVSTA", r.reason);
+// ...men en annan grupp som faller påverkar inte kortet
+r = FE.verdict({ ...good, rarity: "Base Hero", market: { window: { label: "Normalt läge", buy_ok: true }, groups: { Ikoner: { "24h": -7.2 } } } });
+assert.strictEqual(r.verdict, "KOP", r.reason);
+
+// 10. Fel tidpunkt -> BEVAKA i stället för KÖP
+r = FE.verdict({ ...good, market: { window: { label: "Nytt innehåll kl 19 – vänta med köp", buy_ok: false }, groups: {} } });
+assert.strictEqual(r.verdict, "BEVAKA", r.reason);
+
+// 11. Inget att gå på
 assert.strictEqual(FE.verdict({}).verdict, "OKAND");
 
 console.log("extension: alla tester OK");
