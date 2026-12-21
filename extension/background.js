@@ -40,13 +40,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   }
 });
 
-// Ikonen: panelen på fut.gg/futbin, annars dashboarden.
-chrome.action.onClicked.addListener(tab => {
-  if (tab.url && /^https:\/\/www\.(fut\.gg|futbin\.com)\//.test(tab.url)) {
-    chrome.tabs.sendMessage(tab.id, { type: "toggle" }).catch(() => {});
-  } else {
-    chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") });
-  }
+// Ikonen öppnar alltid dashboarden. Panelen på fut.gg/futbin öppnas med knappen på sidan.
+chrome.action.onClicked.addListener(() => {
+  chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") });
 });
 
 // ------------------------------------------------------------ notiser

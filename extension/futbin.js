@@ -39,12 +39,13 @@
     .b{font-weight:800;font-size:11px;padding:2px 6px;border-radius:6px;background:#1e293b}
   </style>
   <button class="fab" title="FC27 Trading Radar">RADAR</button>
-  <div class="panel"><div class="hd"><b>FC27 <span>Radar</span></b><button class="x">×</button></div><div id="body"></div></div>`;
+  <div class="panel"><div class="hd"><b>FC27 <span>Radar</span></b><span><button class="btn" id="dashTop" style="margin:0 6px 0 0">Dashboard</button><button class="x">×</button></span></div><div id="body"></div></div>`;
   document.documentElement.appendChild(host);
   const panel = root.querySelector(".panel"), body = root.getElementById("body");
   const toggle = f => { panel.classList.toggle("open", f); if (panel.classList.contains("open")) run(true); };
   root.querySelector(".fab").onclick = () => toggle();
   root.querySelector(".x").onclick = () => toggle(false);
+  root.querySelector("#dashTop").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard" });
   chrome.runtime.onMessage.addListener(m => { if (m.type === "toggle") toggle(); });
   const copy = v => navigator.clipboard.writeText(String(v)).catch(() => {});
 

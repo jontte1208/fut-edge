@@ -46,7 +46,7 @@
     .badge{font-weight:800;font-size:11px;padding:3px 7px;border-radius:7px;white-space:nowrap}
   </style>
   <button class="fab" title="FC27 Trading Radar">RADAR</button>
-  <div class="panel"><div class="hd"><b>FC27 <span>Radar</span></b><button class="x" title="Stäng">×</button></div>
+  <div class="panel"><div class="hd"><b>FC27 <span>Radar</span></b><span><button class="btn" id="dashTop" style="margin:0 6px 0 0">Dashboard</button><button class="x" title="Stäng">×</button></span></div>
     <section id="card" hidden></section>
     <section id="cands"><h3>Kandidater</h3><div class="muted">Laddar…</div></section></div>`;
   document.documentElement.appendChild(host);
@@ -55,6 +55,7 @@
   const toggle = force => { panel.classList.toggle("open", force); if (isOpen()) refresh(); };
   root.querySelector(".fab").onclick = () => toggle();
   root.querySelector(".x").onclick = () => toggle(false);
+  root.querySelector("#dashTop").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard" });
   chrome.runtime.onMessage.addListener(m => { if (m.type === "toggle") toggle(); });
   const badge = a => { const [t, c, b] = V[a] || [a, "#94a3b8", "#1e293b"]; return `<span class="badge" style="color:${c};background:${b}">${t}</span>`; };
 
