@@ -193,4 +193,15 @@ t("exit-varningar: mål nått, under exit, faller, innehåll nära", () => {
   assert.strictEqual(R.positionStatus(Object.assign({}, p, { sellPrice: 53000 }), null, [], "STABLE", now), null);
 });
 
+t("budlista i Markos läge: marknad + påslag, minsta netto 1 000", () => {
+  const s = R.withDefaults({ bidPreset: 2, bidSellMode: "markup", bidMinNet: 1000 });
+  const g = { id: 1, name: "Gervinho", rarity: "Hall of FUT", price: 62000, med24: 63500, p50: 63000, p80: 64000, p90: 65000,
+    hours: 20, flags: [], ch: { "1h": 0, "6h": 0 }, liq: 0.8 };
+  const r = R.bidList([g], s, "STABLE", {}, null, Date.now()).rows[0];
+  assert.strictEqual(r.sell, 64000);                       // 62 000 + 2 000
+  assert.strictEqual(r.maxSnipe, R.maxBuyFor(64000, 1000)); // 59 750
+  assert.strictEqual(r.maxSnipe, 59500);                     // 59 800 avrundat till prissteg 500
+  assert.ok(62000 - r.maxSnipe <= 2500);                    // cirka 2k under marknaden
+});
+
 console.log(`lib: ${n} tester OK`);

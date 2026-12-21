@@ -28,7 +28,7 @@
     budget: 2000000, reservePct: 25, maxPlayerPct: 5, maxPlayerPctStrong: 7.5, maxTypePct: 30,
     safeMinNet: 500, safeMinRoi: 5, slowMinNet: 1000, slowMinRoi: 1.5, reboundMinNet: 1000, reboundMinRoi: 5,
     bidMinPrice: 5000, bidMaxPrice: 65000, bidMinNet: 1000, bidMinRoi: 5, bidMinLiq: 0.5, bidMaxUnder: 10,
-    bidSkipTotw: true, bidPreset: 2,
+    bidSkipTotw: true, bidPreset: 2, bidSellMode: "median",
     notify: true, notifyMin: "BUY", positionAlerts: true, planAlerts: true, staleMinutes: 75, popularMaxAgeH: 24, indexMaxAgeH: 3,
   };
   // Rekommenderade budinställningar (se README). Skrivs över en gång för äldre sparade inställningar.
@@ -233,6 +233,13 @@
     return out;
   }
 
+  // Påslag för slow flip (Markos hypotesband, lägsta nivån) – samma som i insamlaren.
+  function markupFor(price) {
+    const bands = [[10000, 20000, 500], [20000, 40000, 1000], [40000, 70000, 2000], [70000, 100000, 2500], [100000, 200000, 3000]];
+    for (const [lo, hi, m] of bands) if (price >= lo && price < hi) return m;
+    return price >= 200000 ? Math.round(price * 0.025) : 0;
+  }
+
   // ------------------------------------------------------------ snipe- och budlista
   // Kort som handlas ofta, inte faller och där ett köp lite under marknaden ger vinst.
   // Säljpriset är där kortet faktiskt handlas (median senaste 24 h, högst P80).
@@ -257,9 +264,20 @@
       const active = sph != null ? sph >= 6 : (c.liq ?? 0) >= s.bidMinLiq;
       if (!active) continue;
       const base = c.med24 ?? c.p50;
-      const sell = roundDown(Math.min(base, c.p80 ?? base));
+      let sell, req;
+      if (s.bidSellMode === "markup") {
+        // Markos sätt: lista över marknaden (+påslag), nöj dig med minsta netto. Säljer långsammare.
+        const mk = markupFor(c.price);
+        if (!mk) continue;
+        sell = roundUp(c.price + mk);
+        if (c.p90 && sell > c.p90) sell = roundDown(c.p90);   // aldrig över där kortet faktiskt har legat
+        if (sell <= c.price) continue;
+        req = s.bidMinNet;
+      } else {
+        sell = roundDown(Math.min(base, c.p80 ?? base));
+        req = Math.max(s.bidMinNet, sell * s.bidMinRoi / 100);
+      }
       if (!sell) continue;
-      const req = Math.max(s.bidMinNet, sell * s.bidMinRoi / 100);
       const maxSnipe = maxBuyFor(sell, req);
       if (!maxSnipe) continue;
       const under = (1 - maxSnipe / c.price) * 100;                       // hur långt under dagens pris
@@ -364,7 +382,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

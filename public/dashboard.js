@@ -347,7 +347,7 @@
       <div class="note" style="margin-top:6px">Aktivitet: "sälj/h" kommer från Recent Sales när du öppnat kortet på FUT.GG. Annars visas en uppskattning (hur ofta lägsta pris ändras).</div></div>`;
     if (paused) return h + `<div class="banner err">${paused}</div>`;
     if (!list.length) return h + `<div style="margin-bottom:8px"><label class="mut"><input type="checkbox" id="bid-pop"${S.f.bidPop ? " checked" : ""}> Bara FUTBIN-populära (Markos metod)</label></div><div class="card mut">Inga kort uppfyller kraven just nu.${S.f.bidPop ? " Inga populära kort klarar kraven – stäng av \"Bara FUTBIN-populära\" eller öppna FUTBIN Popular igen." : " Prova att höja \"Budlista: max pris\" eller sänka vinstkravet under Inställningar."}</div>`;
-    h += `<div style="margin-bottom:8px"><label class="mut" style="margin-right:12px"><input type="checkbox" id="bid-pop"${S.f.bidPop ? " checked" : ""}> Bara FUTBIN-populära (Markos metod)</label><button class="btn" id="bid-copy">Kopiera listan som text</button> <span class="note">${list.length} kort · max pris ${fmt(Math.min(S.settings.bidMaxPrice, S.settings.budget * S.settings.maxPlayerPct / 100))}</span></div>
+    h += `<div style="margin-bottom:8px"><label class="mut" style="margin-right:12px"><input type="checkbox" id="bid-marko"${S.settings.bidSellMode === "markup" ? " checked" : ""}> Markos prissättning (marknad + påslag, minst ${fmt(S.settings.bidMinNet)} netto)</label><label class="mut" style="margin-right:12px"><input type="checkbox" id="bid-pop"${S.f.bidPop ? " checked" : ""}> Bara FUTBIN-populära (Markos metod)</label><button class="btn" id="bid-copy">Kopiera listan som text</button> <span class="note">${list.length} kort · max pris ${fmt(Math.min(S.settings.bidMaxPrice, S.settings.budget * S.settings.maxPlayerPct / 100))}</span></div>
       <div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Pris nu</th><th>Max Köp nu</th><th>Maxbud</th><th>Sälj</th><th>Netto</th><th>ROI</th><th class="hide-m">Under pris</th><th>Aktivitet</th><th class="hide-m">1h / 6h</th></tr></thead><tbody>
       ${list.map(r => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(r.c.rarity || "")}${r.c.club ? " · " + esc(r.c.club) : ""}${r.totw ? ' · <span style="color:#eab308">i packs just nu</span>' : ""}</span></td>
         <td>${fmt(r.c.price)}</td><td><b data-copy="${r.maxSnipe}" style="cursor:pointer">${fmt(r.maxSnipe)}</b>${r.buyNow ? '<br><span class="pos">köp nu</span>' : ""}</td>
@@ -358,6 +358,8 @@
     return h;
   }
   function bindBids() {
+    const bm = $("#bid-marko");
+    if (bm) bm.onchange = async () => { S.settings = Object.assign({}, S.settings, { bidSellMode: bm.checked ? "markup" : "median" }); await save("settings", S.settings); render(); };
     const bp = $("#bid-pop");
     if (bp) bp.onchange = () => { S.f.bidPop = bp.checked; save("filters", S.f); render(); };
     const b = $("#bid-copy");
@@ -534,7 +536,8 @@
     const s = S.settings;
     let h = `<div class="card"><h2>Inställningar</h2><div class="note">Säljpriser och strategivillkor räknas i insamlaren (GitHub). Här ändrar du bankrulle och vinstkrav – max köp, netto och signal räknas om direkt.</div></div>`;
     for (const [t, fields] of SETTINGS_FORM) h += `<div class="card"><h2>${t}</h2><div class="set">${fields.map(([k, l]) => `<label>${l}<input data-s="${k}" type="number" step="any" value="${s[k]}"></label>`).join("")}</div></div>`;
-    h += `<div class="card"><h2>Budlista – övrigt</h2><div class="set"><label>Hoppa över kort som finns i packs (veckans TOTW, nya promos)<select data-s="bidSkipTotw"><option value="true"${s.bidSkipTotw ? " selected" : ""}>Ja (rekommenderat)</option><option value="false"${!s.bidSkipTotw ? " selected" : ""}>Nej</option></select></label></div>
+    h += `<div class="card"><h2>Budlista – övrigt</h2><div class="set"><label>Säljpris i budlistan<select data-s="bidSellMode"><option value="median"${s.bidSellMode !== "markup" ? " selected" : ""}>Där kortet säljer (median 24 h) – större rabatt krävs, säljer snabbt</option><option value="markup"${s.bidSellMode === "markup" ? " selected" : ""}>Markos sätt: marknad + påslag, minsta netto – mindre rabatt, säljer långsammare</option></select></label>
+      <label>Hoppa över kort som finns i packs (veckans TOTW, nya promos)<select data-s="bidSkipTotw"><option value="true"${s.bidSkipTotw ? " selected" : ""}>Ja (rekommenderat)</option><option value="false"${!s.bidSkipTotw ? " selected" : ""}>Nej</option></select></label></div>
       <button class="btn" id="s-bidpreset" style="margin-top:8px">Använd rekommenderade budinställningar</button>
       <div class="note">Rekommenderat: 5 000–65 000 coins, minst 1 000 netto och 5 % ROI, aktivitet minst 0,5 (eller 6 sälj/h), högst 10 % under dagens pris, inga TOTW-kort.</div></div>`;
     h += `<div class="card"><h2>Notiser</h2><div class="set"><label>Notiser på<select data-s="notify"><option value="true"${s.notify ? " selected" : ""}>Ja</option><option value="false"${!s.notify ? " selected" : ""}>Nej</option></select></label>
@@ -556,7 +559,7 @@
     if (!b) return;
     b.onclick = async () => {
       const s = Object.assign({}, S.settings);
-      document.querySelectorAll("[data-s]").forEach(el => { const k = el.dataset.s; s[k] = (k === "notify" || k === "bidSkipTotw" || k === "positionAlerts" || k === "planAlerts") ? el.value === "true" : k === "notifyMin" ? el.value : +el.value; });
+      document.querySelectorAll("[data-s]").forEach(el => { const k = el.dataset.s; s[k] = (k === "notify" || k === "bidSkipTotw" || k === "positionAlerts" || k === "planAlerts") ? el.value === "true" : (k === "notifyMin" || k === "bidSellMode") ? el.value : +el.value; });
       S.settings = R.withDefaults(s); await save("settings", S.settings);
       if (Store.inExtension) await chrome.storage.sync.set({ repo: $("#g-repo").value.trim() || "jontte1208/fut-edge", ghToken: $("#g-token").value.trim() });
       $("#s-ok").textContent = "Sparat"; load(true);
