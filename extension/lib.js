@@ -27,6 +27,7 @@
   const DEFAULT_SETTINGS = {
     budget: 2000000, reservePct: 25, maxPlayerPct: 5, maxPlayerPctStrong: 7.5, maxTypePct: 30,
     safeMinNet: 500, safeMinRoi: 5, slowMinNet: 1000, slowMinRoi: 1.5, reboundMinNet: 1000, reboundMinRoi: 5,
+    bidMinPrice: 3000, bidMaxPrice: 60000, bidMinNet: 500, bidMinRoi: 5, bidMinLiq: 0.35, bidMaxUnder: 12,
     notify: true, notifyMin: "BUY", staleMinutes: 75, popularMaxAgeH: 24, indexMaxAgeH: 3,
   };
   const withDefaults = s => Object.assign({}, DEFAULT_SETTINGS, s || {});
@@ -224,6 +225,45 @@
     return out;
   }
 
+  // ------------------------------------------------------------ snipe- och budlista
+  // Kort som handlas ofta, inte faller och där ett köp lite under marknaden ger vinst.
+  // Säljpriset är där kortet faktiskt handlas (median senaste 24 h, högst P80).
+  function bidList(cards, s, regimeState, pageVerdicts, nameOf, now, limit = 40) {
+    if (regimeState === "MARKET CRASH") return { rows: [], paused: "Marknadskrasch – budlistan är pausad." };
+    const maxPrice = Math.min(s.bidMaxPrice, s.budget * s.maxPlayerPct / 100);
+    const rows = [];
+    for (const c of cards || []) {
+      const name = nameOf ? nameOf(c) : c.name;
+      if (!c.name && !(nameOf && name && !/^Kort #/.test(name))) continue;
+      if (c.price < s.bidMinPrice || c.price > maxPrice) continue;
+      if ((c.hours || 0) < 12 || (c.flags || []).length) continue;
+      const ch = c.ch || {};
+      if ((ch["6h"] ?? 0) <= -5 || (ch["1h"] ?? 0) < -2) continue;     // pågående fall
+      if ((ch["1h"] ?? 0) >= 10 || (ch["6h"] ?? 0) >= 15) continue;      // rusar just nu – vänta tills det lugnat sig
+      if (c.trend != null && c.trend < -8) continue;                      // fallande trend
+      const pv = pageVerdicts && pageVerdicts[c.id] && now - pageVerdicts[c.id].ts < 12 * 3600000 ? pageVerdicts[c.id] : null;
+      const sph = pv && pv.sph != null ? pv.sph : null;
+      const active = sph != null ? sph >= 6 : (c.liq ?? 0) >= s.bidMinLiq;
+      if (!active) continue;
+      const base = c.med24 ?? c.p50;
+      const sell = roundDown(Math.min(base, c.p80 ?? base));
+      if (!sell) continue;
+      const req = Math.max(s.bidMinNet, sell * s.bidMinRoi / 100);
+      const maxSnipe = maxBuyFor(sell, req);
+      if (!maxSnipe) continue;
+      const under = (1 - maxSnipe / c.price) * 100;                       // hur långt under dagens pris
+      if (under > s.bidMaxUnder) continue;                                // orealistiskt långt under
+      const maxBid = roundDown(maxSnipe * 0.97);
+      const net = netProfit(maxSnipe, sell);
+      const activity = sph != null ? Math.min(1, sph / 20) : Math.min(1, c.liq ?? 0);
+      rows.push({ c, name, sell, maxSnipe, maxBid, net, roi: +(net / maxSnipe * 100).toFixed(1),
+        under: +under.toFixed(1), buyNow: c.price <= maxSnipe, sph, liq: c.liq,
+        totw: /team of the week/i.test(c.rarity || ""), rank: net * activity * (c.price <= maxSnipe ? 1.5 : 1) });
+    }
+    rows.sort((a, b) => b.rank - a.rank);
+    return { rows: rows.slice(0, limit) };
+  }
+
   // ------------------------------------------------------------ FUTBIN-tolkning
   function parseCoins(t) {
     if (t == null) return null;
@@ -256,7 +296,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

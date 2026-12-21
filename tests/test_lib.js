@@ -134,4 +134,26 @@ t("meta-betyg från motorn behålls utan FUTBIN-rang, och meta låser upp slow f
   assert.ok(!x.capsText.some(c => /populärt/.test(c)));
 });
 
+t("budlista: aktiva kort som inte faller, rätt max köp och maxbud", () => {
+  const s = R.withDefaults({});
+  const base = { name: "A", rating: 86, rarity: "Winter Wildcards", hours: 20, flags: [], ch: { "1h": 0, "6h": 1 }, trend: null, liq: 0.6 };
+  const cards = [
+    Object.assign({ id: 1, price: 20000, med24: 21000, p50: 21000, p80: 22000 }, base),
+    Object.assign({ id: 2, price: 20000, med24: 21000, p50: 21000, p80: 22000 }, base, { liq: 0.1 }),               // inaktiv
+    Object.assign({ id: 3, price: 20000, med24: 21000, p50: 21000, p80: 22000 }, base, { ch: { "1h": -3, "6h": -6 } }), // faller
+    Object.assign({ id: 4, price: 20000, med24: 30000, p50: 30000, p80: 31000 }, base, { flags: ["PRISHOPP"] }),     // avvikelse
+    Object.assign({ id: 5, price: 200000, med24: 210000, p50: 210000, p80: 220000 }, base),                          // för dyr
+    Object.assign({ id: 6, price: 20000, med24: 19500, p50: 19500, p80: 20500 }, base),                              // kräver >12 % under
+  ];
+  const r = R.bidList(cards, s, "STABLE", { 2: { ts: Date.now(), sph: 12 } }, null, Date.now());
+  const ids = r.rows.map(x => x.c.id).sort();
+  assert.deepStrictEqual(ids, [1, 2]); // kort 2 räknas som aktivt tack vare 12 sälj/h från FUT.GG
+  const a = r.rows.find(x => x.c.id === 1);
+  assert.strictEqual(a.sell, 21000);
+  assert.strictEqual(a.maxSnipe, R.maxBuyFor(21000, 1050));
+  assert.ok(R.netProfit(a.maxSnipe, a.sell) >= 1050);
+  assert.ok(a.maxBid < a.maxSnipe);
+  assert.deepStrictEqual(R.bidList(cards, s, "MARKET CRASH", {}, null, Date.now()).rows, []);
+});
+
 console.log(`lib: ${n} tester OK`);

@@ -201,17 +201,18 @@
     el.hidden = false;
     const added = readInfo("Added On"), addedMs = added ? Date.parse(added.replace(/,(?=\s\d{4})/, "")) : NaN;
     const sales = readSales();
+    const sa = FE.analyseSales(sales);
     const r = FE.verdict({
       current: readCurrent(),
       graph: readGraph(),
-      sales: FE.analyseSales(sales),
+      sales: sa,
       listings: readListings(),
       rarity: readInfo("Rarity"),
       addedDaysAgo: Number.isFinite(addedMs) ? (Date.now() - addedMs) / 864e5 : null,
       own: own(id),
       market: data && data.market,
     });
-    saveGraphVerdict(id, r);
+    saveGraphVerdict(id, r, sa);
     const [vt, vc, vb] = V[r.verdict] || V.OKAND;
     const shortHist = cards && cards.history_hours < 24 && /graf/.test(r.basis || "");
     let html = radarHtml(id) + (shortHist ? `<div class="muted" style="margin-bottom:6px">Radarns egen historik är bara ${Math.round(cards.history_hours)} h – grafbeskedet nedan bygger på FUT.GG:s graf och väger tyngst just nu.</div>` : "") + `<div class="verdict" style="background:${vb};border:1px solid ${vc}55">
@@ -238,14 +239,17 @@
 
   // Sparar beskedet från sidans graf så att dashboarden kan visa det.
   let lastSaved = "";
-  function saveGraphVerdict(id, r) {
-    if (!r || !r.sell || !/graf|försälj/.test(r.basis || "")) return;
-    const key = [id, r.verdict, r.buyMax, r.sell].join(":");
+  function saveGraphVerdict(id, r, sa) {
+    const hasVerdict = r && r.sell && /graf|försälj/.test(r.basis || "");
+    if (!hasVerdict && !(sa && sa.count >= 5)) return;
+    const key = [id, r && r.verdict, r && r.buyMax, r && r.sell, sa && sa.count, sa && sa.perHour].join(":");
     if (key === lastSaved) return;
     lastSaved = key;
     chrome.storage.local.get({ pageVerdicts: {} }).then(({ pageVerdicts }) => {
-      pageVerdicts[id] = { ts: Date.now(), verdict: r.verdict, buyMax: r.buyMax, sell: r.sell, net: r.net, roi: r.roi,
-        basis: r.basis, reason: r.reason, current: r.current ?? null };
+      const prev = pageVerdicts[id] || {};
+      pageVerdicts[id] = Object.assign(prev, { ts: Date.now() },
+        hasVerdict ? { verdict: r.verdict, buyMax: r.buyMax, sell: r.sell, net: r.net, roi: r.roi, basis: r.basis, reason: r.reason } : {},
+        sa && sa.count >= 5 ? { sph: sa.perHour, salesMedian: sa.median, salesCount: sa.count } : {});
       for (const k of Object.keys(pageVerdicts)) if (Date.now() - pageVerdicts[k].ts > 2 * 86400000) delete pageVerdicts[k];
       chrome.storage.local.set({ pageVerdicts });
     });

@@ -78,6 +78,10 @@ class Stats(unittest.TestCase):
         s = series_stats(ts, p, T0)
         self.assertIn("NIVASKIFTE", s["flags"])
 
+    def test_spike_up_flagged(self):
+        ts, p = series([12_000] * 30 + [46_000] * 3)
+        self.assertIn("SPIK_UPP", series_stats(ts, p, T0)["flags"])
+
     def test_missing_points_ok(self):
         ts, p = series([None, 10_000, None, 10_500])
         s = series_stats(ts, p, T0)

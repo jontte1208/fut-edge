@@ -257,7 +257,7 @@ def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_
             "url": ("https://www.fut.gg" + mc["u"]) if mc.get("u") else None, "img": mc.get("i"),
             "price": s["cur"], "age_min": s["age_min"], "hours": s["hours"], "ch": s["ch"],
             "low": s["low"], "high": s["high"], "p10": s["p10"], "p50": s["p50"], "p80": s["p80"],
-            "p90": s["p90"], "vol": s["vol"], "range_pct": s["range_pct"], "liq": s["liq"],
+            "p90": s["p90"], "med24": s["med24"], "n24": s["n24"], "vol": s["vol"], "range_pct": s["range_pct"], "liq": s["liq"],
             "trend": s["trend"], "touches": s["touches"], "flags": s["flags"],
             "score": ev["score"], "signal": ev["signal"], "best": ev["best"],
             "reliability": ev["reliability"], "rel_label": ev["rel_label"],

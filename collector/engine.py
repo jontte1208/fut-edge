@@ -166,6 +166,8 @@ def series_stats(ts: list[int], prices: list, now: int) -> dict | None:
         b = median([p for _, p in pts[-3:]])
         if a and (b / a - 1) * 100 <= -25 and "PRISHOPP" not in flags:
             flags.append("NIVASKIFTE")  # bekräftat ras, troligen ny version/SBC/utsläpp
+        if a and (b / a - 1) * 100 >= 25 and "PRISHOPP" not in flags:
+            flags.append("SPIK_UPP")    # plötslig rusning, ofta SBC/läcka – faller ofta tillbaka
     # Inbromsning / högre botten
     if len(pts) >= 6:
         recent = [p for _, p in pts[-2:]]

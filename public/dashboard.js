@@ -314,6 +314,38 @@
     return banners() + kpis() + detail() + head + filtersHtml(!onlyRebound, onlyRebound) + (top ? `<div class="note" style="margin-bottom:6px">Topp 10 efter signal, pålitlighet och score. Byt till "Alla" för hela listan.</div>` : "") + table(list);
   }
 
+  // ---------------------------------------------------------- snipe- och budlista
+  function viewBids() {
+    const reg = regime();
+    const { rows: list, paused } = R.bidList(S.data.cards, S.settings, reg.state, S.pageVerdicts, nameOf, now());
+    let h = banners() + `<div class="card"><h2>Snipe- och budlista</h2>
+      <div class="note">Kort som handlas ofta, inte faller just nu och där ett köp strax under marknaden ger minst ${fmt(S.settings.bidMinNet)} netto och ${S.settings.bidMinRoi} % ROI efter skatt.
+      Säljpriset är där kortet faktiskt handlats senaste dygnet. <b>Max Köp nu</b> = högsta pris för snipe. <b>Maxbud</b> = högsta bud på auktioner. Sök och bjud själv i appen.</div>
+      <div class="note" style="margin-top:6px"><b>Bästa tider:</b> torsdag 09–11 (efter Rivals-belöningar), en timme efter packsläpp fredag/lördag kväll, och bud som slutar sent på natten. Undvik budkrig – gå aldrig över maxbudet.</div>
+      <div class="note" style="margin-top:6px">Aktivitet: "sälj/h" kommer från Recent Sales när du öppnat kortet på FUT.GG. Annars visas en uppskattning (hur ofta lägsta pris ändras).</div></div>`;
+    if (paused) return h + `<div class="banner err">${paused}</div>`;
+    if (!list.length) return h + `<div class="card mut">Inga kort uppfyller kraven just nu. Prova att höja "Budlista: max pris" eller sänka vinstkravet under Inställningar.</div>`;
+    h += `<div style="margin-bottom:8px"><button class="btn" id="bid-copy">Kopiera listan som text</button> <span class="note">${list.length} kort · max pris ${fmt(Math.min(S.settings.bidMaxPrice, S.settings.budget * S.settings.maxPlayerPct / 100))}</span></div>
+      <div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Pris nu</th><th>Max Köp nu</th><th>Maxbud</th><th>Sälj</th><th>Netto</th><th>ROI</th><th class="hide-m">Under pris</th><th>Aktivitet</th><th class="hide-m">1h / 6h</th></tr></thead><tbody>
+      ${list.map(r => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(r.c.rarity || "")}${r.totw ? ' · <span style="color:#eab308">TOTW – kan finnas i packs</span>' : ""}</span></td>
+        <td>${fmt(r.c.price)}</td><td><b data-copy="${r.maxSnipe}" style="cursor:pointer">${fmt(r.maxSnipe)}</b>${r.buyNow ? '<br><span class="pos">köp nu</span>' : ""}</td>
+        <td data-copy="${r.maxBid}" style="cursor:pointer">${fmt(r.maxBid)}</td><td>${fmt(r.sell)}</td><td class="pos">${fmt(r.net)}</td><td>${r.roi} %</td>
+        <td class="hide-m">${r.under > 0 ? "−" + r.under + " %" : "under max"}</td>
+        <td>${r.sph != null ? `<b>${r.sph}</b> sälj/h` : `<span class="mut" title="uppskattning">${Math.round((r.liq || 0) * 100)} %*</span>`}</td>
+        <td class="hide-m">${pct(r.c.ch?.["1h"])} ${pct(r.c.ch?.["6h"])}</td></tr>`).join("")}</tbody></table></div>`;
+    return h;
+  }
+  function bindBids() {
+    const b = $("#bid-copy");
+    if (b) b.onclick = () => {
+      const { rows: list } = R.bidList(S.data.cards, S.settings, regime().state, S.pageVerdicts, nameOf, now());
+      const txt = list.map(r => `${r.name} ${r.c.rating || ""} (${r.c.rarity || ""}) – maxbud ${r.maxBid} · max köp nu ${r.maxSnipe} · sälj ${r.sell}`).join("\n");
+      navigator.clipboard.writeText(txt).then(() => (b.textContent = "Kopierat ✓"));
+    };
+    document.querySelectorAll("[data-copy]").forEach(el => el.onclick = e => { e.stopPropagation(); navigator.clipboard.writeText(el.dataset.copy); el.style.color = "#22c55e"; });
+    document.querySelectorAll("tbody tr[data-id]").forEach(tr => tr.onclick = () => { S.sel = +tr.dataset.id; location.hash = "#radar"; });
+  }
+
   // ---------------------------------------------------------- populärt & marknad
   function viewPopular() {
     const reg = regime();
@@ -468,6 +500,8 @@
       ["maxPlayerPctStrong", "Max per spelare, STRONG BUY (%)"], ["maxTypePct", "Max per korttyp (%)"]]],
     ["Vinstkrav (räknas om i dashboarden)", [["safeMinNet", "SAFE: minsta netto"], ["safeMinRoi", "SAFE: minsta ROI (%)"], ["slowMinNet", "SLOW: minsta netto"], ["slowMinRoi", "SLOW: minsta ROI (%)"],
       ["reboundMinNet", "REBOUND: minsta netto"], ["reboundMinRoi", "REBOUND: minsta ROI (%)"]]],
+    ["Budlista", [["bidMinPrice", "Budlista: min pris"], ["bidMaxPrice", "Budlista: max pris"], ["bidMinNet", "Budlista: minsta netto"],
+      ["bidMinRoi", "Budlista: minsta ROI (%)"], ["bidMinLiq", "Budlista: minsta aktivitet (0–1)"], ["bidMaxUnder", "Budlista: max % under dagens pris"]]],
     ["Data", [["staleMinutes", "Data räknas som gammal efter (min)"], ["popularMaxAgeH", "FUTBIN Popular giltig i (h)"], ["indexMaxAgeH", "FUTBIN-index giltigt i (h)"]]],
   ];
   async function viewSettings() {
@@ -481,7 +515,7 @@
       const g = await chrome.storage.sync.get({ ghToken: "", repo: "jontte1208/fut-edge" });
       h += `<div class="card"><h2>Koppling till din data</h2><div class="set"><label>GitHub-repo<input id="g-repo" value="${esc(g.repo)}"></label>
         <label>GitHub-token (bara läsrätt)<input id="g-token" type="password" value="${esc(g.ghToken)}"></label></div>
-        <div class="note">Fine-grained token med Contents: Read-only på bara ditt fut-edge-repo. Sparas bara i din Chrome.</div></div>`;
+        <div class="note">Fine-grained token med Contents: Read-only på bara ditt fut-edge-repo. Sparas i din Chrome (synkas med ditt Google-konto) och finns kvar när du uppdaterar tillägget. Den försvinner bara om du tar bort tillägget.</div></div>`;
     }
     h += `<button class="btn pri" id="s-save">Spara</button> <button class="btn" id="s-reset">Återställ standard</button> <span id="s-ok" class="pos"></span>`;
     return h;
@@ -503,7 +537,7 @@
   const tab = () => {
     const h = location.hash.slice(1);
     if (h.startsWith("card=")) return "radar";
-    return ["radar", "rebound", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "radar";
+    return ["radar", "rebound", "bids", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "radar";
   };
   let lastTab = null;
   async function render() {
@@ -516,6 +550,7 @@
     if (!S.data && t !== "settings" && t !== "portfolio") { main.innerHTML = banners() || '<div class="mut">Laddar…</div>'; return; }
     if (t === "radar") { main.innerHTML = viewRadar(false); bindFilters(); bindTable(); bindDetail(); }
     if (t === "rebound") { main.innerHTML = viewRadar(true); bindFilters(); bindTable(); bindDetail(); }
+    if (t === "bids") { main.innerHTML = viewBids(); bindBids(); }
     if (t === "popular") { main.innerHTML = viewPopular(); bindTable(); }
     if (t === "watch") { main.innerHTML = viewWatch(); bindWatch(); }
     if (t === "portfolio") { main.innerHTML = viewPortfolio(); bindPortfolio(); }
