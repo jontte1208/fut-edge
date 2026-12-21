@@ -59,6 +59,8 @@ def buy_ideas(cards: list[dict]) -> list[dict]:
         p80 = c.get("p80") or hi
         if not lo or not hi or not med or hi <= lo or hi / lo - 1 < 0.04:
             continue
+        if hi / lo - 1 > 0.3 or (c.get("vol") or 0) > 8:
+            continue                                    # hackig graf – ingen notis
         pos = max(0.0, min(1.0, (m - lo) / (hi - lo)))
         if pos > 0.45:
             continue

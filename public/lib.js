@@ -445,7 +445,10 @@
       if (range < 0.04) continue;                                      // för platt graf – ingen marginal
       const pos = Math.max(0, Math.min(1, (m - lo) / (hi - lo)));      // 0 = botten, 1 = toppen
       if (pos > 0.45) continue;                                        // köp bara i nedre halvan
-      const sell = roundDown(Math.max((med + p80) / 2, m + priceStep(m) * 2));
+      // Hackig graf (stora hopp upp och ner) betyder oftast få listningar – topparna är inte riktiga
+      // försäljningar. Då siktar vi på medianen i stället för övre delen av spannet.
+      const choppy = range > 0.3 || (c.vol ?? 0) > 8;
+      const sell = roundDown(Math.max(choppy ? med : (med + p80) / 2, m + priceStep(m) * 2));
       if (sell > hi) continue;
       const need = Math.max(s.bidMinNet, sell * (s.ideaMinRoi ?? 4) / 100);
       const buyMax = maxBuyFor(sell, need);
@@ -458,12 +461,13 @@
       if (c.trend != null && c.trend > 1) why.push(`stigande trend (+${c.trend} %)`);
       if ((c.touches || 0) >= 2) why.push(`har nått ${fmtK(hi)}-nivån ${c.touches} gånger`);
       why.push(act >= 0.7 ? "säljs ofta" : "säljs regelbundet");
-      let conf = (c.hours || 0) >= 48 && act >= 0.6 ? "HÖG" : (c.hours || 0) >= 24 ? "MEDEL" : "LÅG";
+      if (choppy) why.unshift("HACKIG GRAF – topparna är troligen inga riktiga försäljningar, säljmål = median. Kolla sålda priser på FUT.GG");
+      let conf = choppy ? "LÅG" : (c.hours || 0) >= 48 && act >= 0.6 ? "HÖG" : (c.hours || 0) >= 24 ? "MEDEL" : "LÅG";
       // FUT.GG:s 3-dagarsgraf (läses när du öppnar kortet på FUT.GG) väger in.
       const graph3 = pv && pv.verdict && /graf/.test(pv.basis || "") ? pv : null;
       if (graph3) {
         if (graph3.verdict === "KOP" || graph3.verdict === "BEVAKA") {
-          conf = conf === "LÅG" ? "MEDEL" : "HÖG";
+          if (!choppy) conf = conf === "LÅG" ? "MEDEL" : "HÖG";
           why.unshift("FUT.GG:s 3-dagarsgraf bekräftar");
         } else if (graph3.verdict === "AVSTA") {
           conf = "LÅG";
@@ -473,7 +477,7 @@
       const net = netProfit(buyNow ? m : buyMax, sell);
       out.push({ c, name, m, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG", buyMax, maxBid, sell, net, gap: +Math.max(0, (1 - buyMax / m) * 100).toFixed(1),
         netBid: netProfit(maxBid, sell), roi: +(net / (buyNow ? m : buyMax) * 100).toFixed(1), buyNow, pos, act, why, conf, lo, hi,
-        rank: net * act * (1.2 - pos) * (conf === "HÖG" ? 1.2 : conf === "MEDEL" ? 1 : 0.8) * (buyNow ? 1.4 : 1) });
+        choppy, rank: net * act * (1.2 - pos) * (conf === "HÖG" ? 1.2 : conf === "MEDEL" ? 1 : 0.8) * (buyNow ? 1.4 : 1) * (choppy ? 0.5 : 1) });
     }
     if (opts.sort === "near") out.sort((a, b) => a.gap - b.gap || b.rank - a.rank);
     else out.sort((a, b) => b.rank - a.rank);

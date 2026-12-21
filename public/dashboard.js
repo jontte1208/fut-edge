@@ -500,7 +500,7 @@
         <td data-copy="${r.maxBid}" style="cursor:pointer">${fmt(r.maxBid)}</td>
         <td data-copy="${r.sell}" style="cursor:pointer"><b>${fmt(r.sell)}</b></td>
         <td class="pos">${fmt(r.net)}<br><span class="mut">${r.roi} % · bud ${fmt(r.netBid)}</span></td>
-        <td><span class="r-${r.conf === "HÖG" ? "LÅG" : r.conf === "MEDEL" ? "MEDEL" : "HÖG"}">${r.conf}</span></td>
+        <td><span class="r-${r.conf === "HÖG" ? "LÅG" : r.conf === "MEDEL" ? "MEDEL" : "HÖG"}">${r.conf}</span>${r.choppy ? '<br><span style="color:#eab308">hackig</span>' : ""}</td>
         <td class="l hide-m" style="white-space:normal;max-width:320px"><span class="mut">${esc(r.why.join(" · "))}</span></td>
         <td><button class="btn sm" data-ilog="${i}">Köpt</button></td></tr>`).join("")}</tbody></table></div>
       <div class="note">Klicka på en siffra för att kopiera. "Köpt" loggar kortet i Portföljen med målpriset, så du får en notis när det är dags att sälja eller om något går fel.</div>`;
