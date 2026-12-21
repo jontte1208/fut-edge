@@ -591,7 +591,30 @@
     if (S.data) header();
   }
   window.addEventListener("hashchange", render);
-  $("#refresh").onclick = () => { S.paper = null; S.bt = undefined; load(true); };
+  const flash = t => { const m = $("#refmsg"); m.textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => (m.textContent = ""), 8000); };
+  $("#refresh").onclick = async () => {
+    const before = S.data && S.data.last_snapshot;
+    S.paper = null; S.bt = undefined;
+    await load(true);
+    const a = ageMin();
+    if (S.err) return;
+    flash(S.data.last_snapshot !== before ? "Ny mätning hämtad." :
+      `Ingen ny mätning än (senaste för ${a} min sedan). Insamlingen körs ungefär var 30:e min – eller tryck "Mät nu".`);
+  };
+  if (!Store.inExtension) $("#measure").remove();
+  else $("#measure").onclick = async () => {
+    const b = $("#measure"), before = S.data && S.data.last_snapshot;
+    b.disabled = true; b.textContent = "Mäter…";
+    const r = await chrome.runtime.sendMessage({ type: "measureNow" });
+    if (!r || r.error) { flash((r && r.error) || "Kunde inte starta mätningen."); b.disabled = false; b.textContent = "Mät nu"; return; }
+    flash("Mätning startad på GitHub – nya priser om 1–3 minuter.");
+    for (let i = 0; i < 12; i++) {
+      await new Promise(res => setTimeout(res, 20000));
+      await load(true);
+      if (S.data && S.data.last_snapshot !== before) { flash("Ny mätning klar."); break; }
+    }
+    b.disabled = false; b.textContent = "Mät nu";
+  };
   if (Store.inExtension && chrome.storage.onChanged) chrome.storage.onChanged.addListener((_c, area) => { if (area === "local") loadLocal().then(render); });
   setInterval(() => load(false), 5 * 60 * 1000);
   load(false);

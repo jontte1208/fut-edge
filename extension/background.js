@@ -45,10 +45,29 @@ async function getFile(file, force) {
   return data;
 }
 
+// Startar insamlingen på GitHub direkt (kräver att token har Actions: Read and write).
+let lastDispatch = 0;
+async function measureNow() {
+  if (Date.now() - lastDispatch < 10 * 60000) return { error: "Mätning startades nyss – vänta några minuter." };
+  const { repo, ghToken } = await cfg();
+  const r = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/collect.yml/dispatches`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${ghToken}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+    body: JSON.stringify({ ref: "main" }),
+  });
+  if (r.status === 204) { lastDispatch = Date.now(); return { ok: true }; }
+  if (r.status === 403 || r.status === 404) return { error: "Token saknar rätt att starta mätningen. Lägg till Actions: Read and write på din token på GitHub (se instruktion i dashboarden)." };
+  return { error: `GitHub svarade ${r.status}` };
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg.type === "getFile" || msg.type === "getData") {
     const file = msg.type === "getData" ? "latest.json" : msg.file;
     getFile(file, msg.force).then(data => reply({ data }), e => reply({ error: e.message || String(e) }));
+    return true;
+  }
+  if (msg.type === "measureNow") {
+    measureNow().then(r => reply(r), e => reply({ error: e.message || String(e) }));
     return true;
   }
   if (msg.type === "openDashboard") {
