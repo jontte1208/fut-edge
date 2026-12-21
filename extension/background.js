@@ -100,8 +100,16 @@ chrome.alarms.onAlarm.addListener(async a => {
   try { await checkSignals(); } catch (e) { /* tyst: ingen token eller nätverk */ }
 });
 
+// Skapar notisen och sparar den i en logg som dashboarden visar ("Senaste notiser").
+function notify(id, opts, log, entry) {
+  chrome.notifications.create(id, Object.assign({ type: "basic", iconUrl: "icon128.png" }, opts));
+  log.unshift(Object.assign({ ts: Date.now(), title: opts.title, message: opts.message }, entry));
+  log.length = Math.min(log.length, 40);
+}
+
 async function checkSignals() {
-  const st = await chrome.storage.local.get({ settings: {}, positions: [], futbinPopular: null, notified: {}, watchlist: [] });
+  const st = await chrome.storage.local.get({ settings: {}, positions: [], futbinPopular: null, notified: {}, watchlist: [], notifLog: [] });
+  const log = st.notifLog;
   const s = Radar.withDefaults(st.settings);
   if (!s.notify) return;
   const data = await getFile("cards.json", true);
@@ -122,11 +130,10 @@ async function checkSignals() {
   for (const { c, best, key } of hits.slice(0, 3)) {
     st.notified[key] = now;
     const how = best.buy_now ? `Köp nu ≤ ${best.max_buy.toLocaleString("sv-SE")}` : `Snipa ≤ ${best.max_buy.toLocaleString("sv-SE")}`;
-    chrome.notifications.create(key + ":" + now, {
-      type: "basic", iconUrl: "icon128.png", priority: 1,
+    notify(key + ":" + now, { priority: 1,
       title: `${best.signal}: ${c.name} ${c.rating || ""}`,
       message: `${how} · sälj ${best.sell.toLocaleString("sv-SE")} · netto ${best.net.toLocaleString("sv-SE")} (${best.roi} %) · score ${best.score}`,
-    });
+    }, log, { kind: "buy", eaId: c.id });
   }
   // Bevakade kort: pris når ditt mål
   for (const w of st.watchlist) {
@@ -135,11 +142,10 @@ async function checkSignals() {
     const key = `watch:${w.eaId}`;
     if (c && c.price <= w.target && now - (st.notified[key] || 0) > 3 * 3600000) {
       st.notified[key] = now;
-      chrome.notifications.create(key + ":" + now, {
-        type: "basic", iconUrl: "icon128.png", priority: 2,
+      notify(key + ":" + now, { priority: 2,
         title: `Bevakning: ${w.name}`,
         message: `Lägsta pris ${c.price.toLocaleString("sv-SE")} ≤ ditt mål ${w.target.toLocaleString("sv-SE")}`,
-      });
+      }, log, { kind: "watch", eaId: w.eaId });
     }
   }
   // Exit-varningar för dina öppna positioner
@@ -151,8 +157,8 @@ async function checkSignals() {
       const key = `pos:${p.id}:${ps.level}:${ps.reasons[0].slice(0, 20)}`;
       if (now - (st.notified[key] || 0) < 3 * 3600000) continue;
       st.notified[key] = now;
-      chrome.notifications.create(key + ":" + now, { type: "basic", iconUrl: "icon128.png", priority: 2,
-        title: `${ps.level === "SÄLJ" ? "Sälj" : "Varning"}: ${p.name}`, message: ps.reasons.join(" · ") });
+      notify(key + ":" + now, { priority: 2,
+        title: `${ps.level === "SÄLJ" ? "Sälj" : "Varning"}: ${p.name}`, message: ps.reasons.join(" · ") }, log, { kind: "pos", eaId: p.eaId });
     }
   }
   // Dagsplanens viktigaste tider
@@ -164,14 +170,23 @@ async function checkSignals() {
     const dayKey = `plan:${slot}:${new Date(now).toDateString()}`;
     if (plan && t.m >= 15 && !st.notified[dayKey]) {
       st.notified[dayKey] = now;
-      chrome.notifications.create(dayKey, { type: "basic", iconUrl: "icon128.png", priority: 1, title: "FC27 Radar – dagsplan", message: plan });
+      notify(dayKey, { priority: 1, title: "FC27 Radar – dagsplan", message: plan }, log, { kind: "plan" });
     }
   }
   for (const k of Object.keys(st.notified)) if (now - st.notified[k] > 2 * 86400000) delete st.notified[k];
-  await chrome.storage.local.set({ notified: st.notified });
+  await chrome.storage.local.set({ notified: st.notified, notifLog: log });
 }
 
-chrome.notifications.onClicked.addListener(() => chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") }));
+// Klick på en notis öppnar rätt ställe: kortet, portföljen eller budlistan.
+chrome.notifications.onClicked.addListener(id => {
+  let hash = "";
+  const m = id.match(/^(?:watch:)?(\d+):/);
+  if (id.startsWith("pos:")) hash = "#portfolio";
+  else if (id.startsWith("plan:")) hash = "#bids";
+  else if (m) hash = "#card=" + m[1];
+  chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html" + hash) });
+  chrome.notifications.clear(id);
+});
 
 // ------------------------------------------------------------ livepriser från FUT.GG
 // FUT.GG:s publika prisfiler uppdateras med några minuters mellanrum. Dashboarden frågar

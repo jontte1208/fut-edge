@@ -28,6 +28,7 @@
     S.futbinMap = await Store.get("futbinMap", {});
     S.futbinPrices = await Store.get("futbinPrices", {});
     S.pageVerdicts = await Store.get("pageVerdicts", {});
+    S.notifLog = await Store.get("notifLog", []);
     S.f = Object.assign(S.f, await Store.get("filters", {}));
   }
   async function load(force) {
@@ -361,7 +362,7 @@
     if (top) list = list.filter(r => R.SIG_RANK[r.st.signal] >= R.SIG_RANK.WATCH || r.rank <= 10).slice(0, 10);
     const head = onlyRebound
       ? `<div class="card"><h2>Rebound – kort som fallit och bromsar in</h2><div class="note">Ett fall räcker aldrig: kräver bekräftat tak (minst 2 toppar), högre botten, inget pågående fall senaste timmen, inget ras som tyder på ny version/SBC och att hela korttypen inte faller.</div></div>` : "";
-    return banners() + (onlyRebound ? "" : planCard()) + kpis() + detail() + head + filtersHtml(!onlyRebound, onlyRebound) + (top ? `<div class="note" style="margin-bottom:6px">Topp 10 efter signal, pålitlighet och score. Byt till "Alla" för hela listan.</div>` : "") + table(list);
+    return banners() + (onlyRebound ? "" : notifCard() + planCard()) + kpis() + detail() + head + filtersHtml(!onlyRebound, onlyRebound) + (top ? `<div class="note" style="margin-bottom:6px">Topp 10 efter signal, pålitlighet och score. Byt till "Alla" för hela listan.</div>` : "") + table(list);
   }
 
 
@@ -446,6 +447,20 @@
     };
     document.querySelectorAll("[data-copy]").forEach(el => el.onclick = e => { e.stopPropagation(); navigator.clipboard.writeText(el.dataset.copy); el.style.color = "#22c55e"; });
     document.querySelectorAll("tbody tr[data-id]").forEach(tr => tr.onclick = () => { S.sel = +tr.dataset.id; location.hash = "#radar"; });
+  }
+
+  // Senaste notiserna från tillägget (sparas när de skickas). Klick öppnar kortet.
+  function notifCard() {
+    const log = (S.notifLog || []).filter(n => now() - n.ts < 24 * 3600000);
+    if (!log.length) return "";
+    const ago = ts => { const m = Math.round((now() - ts) / 60000); return m < 60 ? `${m} min` : `${Math.round(m / 60)} h`; };
+    return `<div class="card"><h2>Senaste notiser <span class="mut">${log.length} senaste dygnet</span></h2>
+      ${log.slice(0, 8).map(n => {
+        const c = n.eaId && S.data ? S.data.cards.find(x => String(x.id) === String(n.eaId)) : null;
+        const now_ = c ? ` · <span class="mut">nu ${fmt(c.price)}</span>` : "";
+        return `<div class="kv" ${n.eaId ? `data-notif="${n.eaId}" style="cursor:pointer"` : ""}><span><b>${esc(n.title)}</b><br><span class="mut">${esc(n.message)}</span></span><span class="mut" style="white-space:nowrap">${ago(n.ts)} sedan${now_}</span></div>`;
+      }).join("")}
+      <div class="note">Signalen gällde när notisen skickades – kontrollera alltid priset i spelet innan du köper.</div></div>`;
   }
 
   // ---------------------------------------------------------- lazy selling
@@ -777,7 +792,8 @@
     if (S.data) header();
     const main = $("#main");
     if (!S.data && t !== "settings" && t !== "portfolio") { main.innerHTML = banners() || '<div class="mut">Laddar…</div>'; return; }
-    if (t === "radar") { main.innerHTML = viewRadar(false); bindFilters(); bindTable(); bindDetail(); }
+    if (t === "radar") { main.innerHTML = viewRadar(false); bindFilters(); bindTable(); bindDetail();
+      document.querySelectorAll("[data-notif]").forEach(el => el.onclick = () => { S.sel = +el.dataset.notif; render(); window.scrollTo(0, 0); }); }
     if (t === "rebound") { main.innerHTML = viewRadar(true); bindFilters(); bindTable(); bindDetail(); }
     if (t === "bids") { main.innerHTML = viewBids(); bindBids(); }
     if (t === "lazy") { main.innerHTML = viewLazy(); bindLazy(); }
