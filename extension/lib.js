@@ -29,7 +29,7 @@
     safeMinNet: 500, safeMinRoi: 5, slowMinNet: 1000, slowMinRoi: 1.5, reboundMinNet: 1000, reboundMinRoi: 5,
     bidMinPrice: 5000, bidMaxPrice: 65000, bidMinNet: 1000, bidMinRoi: 5, bidMinLiq: 0.5, bidMaxUnder: 10,
     bidSkipTotw: true, bidPreset: 2,
-    notify: true, notifyMin: "BUY", staleMinutes: 75, popularMaxAgeH: 24, indexMaxAgeH: 3,
+    notify: true, notifyMin: "BUY", positionAlerts: true, planAlerts: true, staleMinutes: 75, popularMaxAgeH: 24, indexMaxAgeH: 3,
   };
   // Rekommenderade budinställningar (se README). Skrivs över en gång för äldre sparade inställningar.
   const BID_PRESET = { bidMinPrice: 5000, bidMaxPrice: 65000, bidMinNet: 1000, bidMinRoi: 5, bidMinLiq: 0.5,
@@ -275,6 +275,63 @@
     return { rows: rows.slice(0, limit) };
   }
 
+  // ------------------------------------------------------------ dagsplan
+  // Svensk tid: veckodag (0=sön) och timme.
+  function swedishTime(ms) {
+    const parts = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })
+      .formatToParts(new Date(ms));
+    const get = t => (parts.find(p => p.type === t) || {}).value;
+    const wd = ["sön", "mån", "tis", "ons", "tors", "fre", "lör"].indexOf(String(get("weekday")).replace(".", ""));
+    return { wd, h: Number(get("hour")) % 24, m: Number(get("minute")) };
+  }
+  function nextEvent(events, now) {
+    return (events || []).map(e => Object.assign({}, e, { ts: Date.parse(e.at) }))
+      .filter(e => e.ts > now).sort((a, b) => a.ts - b.ts)[0] || null;
+  }
+  function dayPlan(now, events) {
+    const { wd, h } = swedishTime(now);
+    const ev = nextEvent(events, now);
+    const hoursTo = ev ? (ev.ts - now) / 3600000 : Infinity;
+    let mode = "NEUTRAL", title = "", tasks = [];
+    if (wd === 1) { mode = "KÖP"; title = "Måndag – köpdag efter helgens Champs-belöningar";
+      tasks = ["Kolla FUT.GG Momentum 6h/12h efter fall (verifiera grafen)", "Budlistan: lägg bud som slutar sent i kväll/natt", "Snipa med \"max köp nu\""]; }
+    else if (wd === 2) { mode = "LUGN"; title = "Tisdag – lugn dag";
+      tasks = ["Snipa från budlistan", "Champions League-kväll: färre budare – kolla öppna bud på specialkort", "Lista om det som inte sålt"]; }
+    else if (wd === 3) { mode = h < 12 ? "SÄLJ" : "KÖP"; title = h < 12 ? "Onsdag förmiddag – sälj dyra kort före lunch" : "Onsdag – köp inför torsdagen";
+      tasks = h < 12 ? ["Sälj dyrare kort innan priserna toppar mitt på dagen", "Håll coins redo"] : ["Kl 19: kolla om nya packs pressar priserna", "Bud efter 20:00", "Köp kort som inte finns i packs inför torsdagen"]; }
+    else if (wd === 4) { mode = h < 12 ? "KÖP" : "SÄLJ"; title = h < 12 ? "Torsdag 08–12 – veckans bästa köptillfälle (Rivals-dump)" : "Torsdag kväll – säljkväll";
+      tasks = h < 12 ? ["Massbjud på budlistan från ca 09:00", "Guldkort dippar en timme efter belöningarna", "TOTW bottnar ofta runt 11–12"] : ["Lista allt du köpt i dag", "Sälj meta-kort och icons i kväll"]; }
+    else if (wd === 5) { mode = h < 19 ? "SÄLJ" : "KÖP"; title = h < 19 ? "Fredag – sälj före innehållet kl 19" : "Fredag kväll – köp i dippen efter packsläpp";
+      tasks = h < 19 ? ["Sälj eller sänk priset på det du håller", "Ha coins redo för kvällen"] : ["Bud en timme efter packsläpp (ca 20:00)", "Promokort kan bottna sent i natt"]; }
+    else if (wd === 6) { mode = h < 15 ? "SÄLJ" : "KÖP"; title = h < 15 ? "Lördag förmiddag – sälj på toppen (ca 12–14)" : "Lördag kväll – köp i kvällsdippen";
+      tasks = h < 15 ? ["Sälj under förmiddagens uppgång"] : ["Köp guldkort och promokort i kvällens försäljningsvåg"]; }
+    else { mode = "LUGN"; title = "Söndag – lazy-lista och bevaka dippar";
+      tasks = ["Lista om det som inte sålt", "Bevaka hero/icon-dippar när folk säljer för nya SBC:er"]; }
+    const warn = ev && hoursTo <= 24 ? `Nytt innehåll: ${ev.label} om ${Math.max(0, Math.round(hoursTo))} h – köp inte, sälj det du håller före.` : null;
+    if (warn) mode = "SÄLJ";
+    return { mode, title, tasks, warn, nextEvent: ev, hoursToEvent: hoursTo };
+  }
+
+  // ------------------------------------------------------------ exit-varningar för positioner
+  // level: SÄLJ (gör något nu) | VARNING | HÅLL
+  function positionStatus(p, card, events, regimeState, now) {
+    if (p.sellPrice) return null;
+    const out = [];
+    const price = card ? card.price : null;
+    const exit = p.exitPrice || roundDown(p.buyPrice * 0.93);
+    if (price && p.targetSell && price >= p.targetSell) out.push(["SÄLJ", `Målpriset nått (${price} ≥ ${p.targetSell}) – lista/sälj nu`]);
+    if (price && price <= exit) out.push(["SÄLJ", `Under exit-nivån ${exit} – sälj för att begränsa förlusten (${netProfit(p.buyPrice, price) * p.qty} om du säljer nu)`]);
+    const ch = (card && card.ch) || {};
+    if ((ch["1h"] ?? 0) <= -3 || (ch["6h"] ?? 0) <= -6) out.push(["VARNING", `Faller: ${ch["1h"] ?? "–"} % 1h, ${ch["6h"] ?? "–"} % 6h`]);
+    const ev = nextEvent(events, now);
+    if (ev && ev.ts - now <= 3 * 3600000) out.push(["SÄLJ", `${ev.label} släpps om ${Math.max(0, Math.round((ev.ts - now) / 60000))} min – sälj eller sänk priset`]);
+    if (regimeState === "MARKET CRASH") out.push(["VARNING", "Marknadskrasch – överväg att sälja"]);
+    if (!card) out.push(["VARNING", "Inget aktuellt pris för kortet"]);
+    if (!out.length) return { level: "HÅLL", reasons: ["Inget att göra – låt listningen ligga"] };
+    const level = out.some(x => x[0] === "SÄLJ") ? "SÄLJ" : "VARNING";
+    return { level, reasons: out.map(x => x[1]) };
+  }
+
   // ------------------------------------------------------------ FUTBIN-tolkning
   function parseCoins(t) {
     if (t == null) return null;
@@ -307,7 +364,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

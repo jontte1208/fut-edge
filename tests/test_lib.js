@@ -167,4 +167,30 @@ t("rekommenderade budinställningar läggs på äldre sparade inställningar en 
   assert.strictEqual(R.bidList([totw], R.withDefaults({}), "STABLE", {}, null, Date.now()).rows.length, 0);
 });
 
+t("dagsplan: torsdag morgon köp, fredag före 19 sälj, varning före innehåll", () => {
+  const thuMorning = Date.parse("2026-12-24T08:30:00Z");   // tor 09:30 svensk tid
+  assert.strictEqual(R.swedishTime(thuMorning).wd, 4);
+  assert.strictEqual(R.dayPlan(thuMorning, []).mode, "KÖP");
+  const fri = Date.parse("2026-12-25T15:00:00Z");           // fre 16:00
+  const ev = [{ at: "2026-12-25T18:00:00Z", label: "Winter Wildcards lag 2" }];
+  const p = R.dayPlan(fri, ev);
+  assert.strictEqual(p.mode, "SÄLJ");
+  assert.ok(/Winter Wildcards/.test(p.warn));
+  assert.strictEqual(R.dayPlan(Date.parse("2026-12-21T15:00:00Z"), []).mode, "KÖP"); // måndag
+});
+
+t("exit-varningar: mål nått, under exit, faller, innehåll nära", () => {
+  const now = Date.parse("2026-12-22T12:00:00Z");
+  const p = { id: "a", eaId: 1, name: "Valverde", qty: 2, buyPrice: 50000, targetSell: 53000, exitPrice: 46500, buyTs: now - 3600000 };
+  assert.strictEqual(R.positionStatus(p, { price: 51000, ch: { "1h": 0, "6h": 1 } }, [], "STABLE", now).level, "HÅLL");
+  assert.strictEqual(R.positionStatus(p, { price: 53500, ch: {} }, [], "STABLE", now).level, "SÄLJ");
+  const low = R.positionStatus(p, { price: 46000, ch: {} }, [], "STABLE", now);
+  assert.strictEqual(low.level, "SÄLJ");
+  assert.ok(low.reasons[0].includes(String((46000 - 2300 - 50000) * 2)));
+  assert.strictEqual(R.positionStatus(p, { price: 50000, ch: { "1h": -4 } }, [], "STABLE", now).level, "VARNING");
+  const ev = [{ at: "2026-12-22T14:00:00Z", label: "Promo" }];
+  assert.strictEqual(R.positionStatus(p, { price: 51000, ch: {} }, ev, "STABLE", now).level, "SÄLJ");
+  assert.strictEqual(R.positionStatus(Object.assign({}, p, { sellPrice: 53000 }), null, [], "STABLE", now), null);
+});
+
 console.log(`lib: ${n} tester OK`);

@@ -62,8 +62,8 @@ chrome.action.onClicked.addListener(() => {
 });
 
 // ------------------------------------------------------------ notiser
-chrome.runtime.onInstalled.addListener(() => chrome.alarms.create("radar", { periodInMinutes: 30, delayInMinutes: 1 }));
-chrome.runtime.onStartup.addListener(() => chrome.alarms.create("radar", { periodInMinutes: 30, delayInMinutes: 1 }));
+chrome.runtime.onInstalled.addListener(() => chrome.alarms.create("radar", { periodInMinutes: 15, delayInMinutes: 1 }));
+chrome.runtime.onStartup.addListener(() => chrome.alarms.create("radar", { periodInMinutes: 15, delayInMinutes: 1 }));
 
 chrome.alarms.onAlarm.addListener(async a => {
   if (a.name === "localUpdate") return checkLocalUpdate();
@@ -111,6 +111,31 @@ async function checkSignals() {
         title: `Bevakning: ${w.name}`,
         message: `Lägsta pris ${c.price.toLocaleString("sv-SE")} ≤ ditt mål ${w.target.toLocaleString("sv-SE")}`,
       });
+    }
+  }
+  // Exit-varningar för dina öppna positioner
+  if (s.positionAlerts) {
+    for (const p of st.positions.filter(x => !x.sellPrice)) {
+      const c = data.cards.find(x => String(x.id) === String(p.eaId));
+      const ps = Radar.positionStatus(p, c, data.events, regime, now);
+      if (!ps || ps.level === "HÅLL") continue;
+      const key = `pos:${p.id}:${ps.level}:${ps.reasons[0].slice(0, 20)}`;
+      if (now - (st.notified[key] || 0) < 3 * 3600000) continue;
+      st.notified[key] = now;
+      chrome.notifications.create(key + ":" + now, { type: "basic", iconUrl: "icon128.png", priority: 2,
+        title: `${ps.level === "SÄLJ" ? "Sälj" : "Varning"}: ${p.name}`, message: ps.reasons.join(" · ") });
+    }
+  }
+  // Dagsplanens viktigaste tider
+  if (s.planAlerts) {
+    const t = Radar.swedishTime(now), slot = `${t.wd}-${t.h}`;
+    const plan = { "4-9": "Torsdag: veckans bästa köptillfälle – massbjud på budlistan nu",
+      "3-11": "Onsdag: sälj dyrare kort före lunch", "5-18": "Fredag: innehållet släpps kl 19 – sälj eller sänk priset nu",
+      "1-21": "Måndag kväll: lägg bud som slutar i natt" }[slot];
+    const dayKey = `plan:${slot}:${new Date(now).toDateString()}`;
+    if (plan && t.m >= 15 && !st.notified[dayKey]) {
+      st.notified[dayKey] = now;
+      chrome.notifications.create(dayKey, { type: "basic", iconUrl: "icon128.png", priority: 1, title: "FC27 Radar – dagsplan", message: plan });
     }
   }
   for (const k of Object.keys(st.notified)) if (now - st.notified[k] > 2 * 86400000) delete st.notified[k];

@@ -314,6 +314,7 @@ def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_
              "history_hours": round((now - h["ts"][0]) / 3600, 1) if h["ts"] else 0,
              "platform": "konsol (PS + Xbox)", "regime": regime, "window": window, "groups": groups,
              "defaults": DEFAULTS, "top": top, "paper": paper["summary"],
+             "events": json.loads(EVENTS_FILE.read_text()) if EVENTS_FILE.exists() else [],
              "texts": [t for t, _ in sorted(texts.items(), key=lambda x: x[1])], "cards": rows}
     (data_dir / "cards.json").write_text(json.dumps(cards, ensure_ascii=False, separators=(",", ":")))
     return {"regime": regime, "top": top, "paper": paper["summary"]}
