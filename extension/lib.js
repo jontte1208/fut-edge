@@ -36,7 +36,8 @@
     bidMaxUnder: 10, bidSkipTotw: true, bidPreset: 2 };
   const withDefaults = s => {
     const out = Object.assign({}, DEFAULT_SETTINGS, s || {});
-    return (out.bidPreset || 0) < 2 ? Object.assign(out, BID_PRESET) : out;
+    const stored = s && Object.keys(s).length ? (s.bidPreset || 0) : 2;
+    return stored < 2 ? Object.assign(out, BID_PRESET) : out;
   };
 
   // ------------------------------------------------------------ score & signal
