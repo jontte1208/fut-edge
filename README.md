@@ -112,11 +112,12 @@ Repot `jontte1208/fut-edge` kör GitHub Actions var 30:e minut och publicerar ti
 4. Kopiera token.
 
 ### 3. Chrome-tillägget
-1. Packa upp `fc27-trading-radar.zip`.
-2. Chrome → `chrome://extensions` → slå på **Utvecklarläge**.
-3. **Läs in okomprimerat tillägg** → välj mappen `extension` (den som innehåller `manifest.json`).
+1. Ta bort den gamla versionen (FUT EDGE) under `chrome://extensions`.
+2. Packa upp `fc27-trading-radar.zip`, t.ex. till `Skrivbord\fc27-trading-radar`.
+   Mappen ska innehålla `manifest.json` direkt.
+3. Chrome → `chrome://extensions` → slå på **Utvecklarläge** → **Läs in okomprimerat tillägg** → välj mappen.
 4. Klicka på tilläggsikonen → dashboarden öppnas → **Inställningar** → klistra in token → Spara.
-5. Har du en äldre version (FUT EDGE) installerad: ta bort den först.
+   (Token måste läggas in igen eftersom det är ett nytt tillägg.)
 
 ### 4. Använd
 1. Öppna **futbin.com/27/popular** en gång om dagen (popularitet vägs in i 24 h).
