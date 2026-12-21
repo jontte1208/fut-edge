@@ -1,0 +1,134 @@
+"""Pushnotiser till mobilen via ntfy (https://ntfy.sh) efter varje mätning.
+
+Samma köplogik som fliken Köpförslag i tillägget: kort i nedre delen av sin prisgraf,
+som inte faller, inte finns i packs och säljs ofta – och där priset redan ligger på eller
+under köpgränsen. Skickar bara när ämnet (NTFY_TOPIC) finns som hemlighet i GitHub,
+bara 08–24 svensk tid, max 3 per körning och samma kort högst var 3:e timme.
+
+Ingenting här interagerar med EA – notisen är bara information för manuell handel.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).parent))
+from engine import max_buy_for, net_profit, price_step, round_down  # noqa: E402
+
+BUDGET = int(os.environ.get("NOTIFY_BUDGET", "1400000"))
+MAX_PCT = float(os.environ.get("NOTIFY_MAX_PCT", "7.5"))
+MIN_NET = int(os.environ.get("NOTIFY_MIN_NET", "1000"))
+MIN_ROI = float(os.environ.get("NOTIFY_MIN_ROI", "4"))
+QUIET = (0, 8)                 # ingen notis 00–08 svensk tid
+DEDUPE_S = 3 * 3600
+MAX_PER_RUN = 3
+
+
+def odd(c: dict, m: int) -> bool:
+    base = c.get("med24") or c.get("p50")
+    return bool(base) and not (0.7 <= m / base <= 1.3)
+
+
+def buy_ideas(cards: list[dict]) -> list[dict]:
+    max_price = BUDGET * MAX_PCT / 100
+    out = []
+    for c in cards:
+        name, m = c.get("name"), c.get("price")
+        if not name or not m or m < 3000 or m > max_price:
+            continue
+        if (c.get("hours") or 0) < 12 or c.get("flags") or c.get("in_packs") or odd(c, m):
+            continue
+        ch = c.get("ch") or {}
+        if (ch.get("6h") or 0) <= -5 or (ch.get("1h") or 0) < -2 or (ch.get("1h") or 0) >= 8:
+            continue
+        if c.get("trend") is not None and c["trend"] < -6:
+            continue
+        act = c.get("liq3") if c.get("liq3") is not None else (c.get("liq") or 0)
+        if act < 0.4:
+            continue
+        lo = c.get("p10") or c.get("low")
+        hi = c.get("p90") or c.get("high")
+        med = c.get("med24") or c.get("p50")
+        p80 = c.get("p80") or hi
+        if not lo or not hi or not med or hi <= lo or hi / lo - 1 < 0.04:
+            continue
+        pos = max(0.0, min(1.0, (m - lo) / (hi - lo)))
+        if pos > 0.45:
+            continue
+        sell = round_down(max((med + p80) / 2, m + price_step(m) * 2))
+        if sell > hi:
+            continue
+        need = max(MIN_NET, sell * MIN_ROI / 100)
+        buy_max = max_buy_for(sell, need)
+        if not buy_max or buy_max < lo * 0.97 or m > buy_max:
+            continue                                    # bara kort som går att köpa nu
+        net = net_profit(m, sell)
+        conf = "HÖG" if (c.get("hours") or 0) >= 48 and act >= 0.6 else "MEDEL" if (c.get("hours") or 0) >= 24 else "LÅG"
+        out.append({"id": c["id"], "name": name, "rating": c.get("rating"), "price": m, "buy_max": buy_max,
+                    "sell": sell, "net": net, "conf": conf, "rank": net * act * (1.2 - pos)})
+    out.sort(key=lambda r: -r["rank"])
+    return out
+
+
+def fmt(n: int) -> str:
+    return f"{n:,}".replace(",", " ")
+
+
+def send(topic: str, title: str, body: str, click: str | None = None) -> None:
+    # JSON-publicering: klarar å/ä/ö i rubriken.
+    payload = {"topic": topic, "title": title, "message": body, "tags": ["moneybag"], "priority": 4}
+    if click:
+        payload["click"] = click
+    req = urllib.request.Request("https://ntfy.sh/", data=json.dumps(payload).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    urllib.request.urlopen(req, timeout=15).read()
+
+
+def main(data_dir: str = "data") -> int:
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    if not topic:
+        print("notiser: ingen NTFY_TOPIC – hoppar över")
+        return 0
+    now = time.time()
+    h = datetime.now(ZoneInfo("Europe/Stockholm")).hour
+    if QUIET[0] <= h < QUIET[1]:
+        print("notiser: tyst period")
+        return 0
+    d = Path(data_dir)
+    cards = json.loads((d / "cards.json").read_text())
+    if (now - (cards.get("last_snapshot") or 0)) / 60 > 30:
+        print("notiser: gammal data – skickar inget")
+        return 0
+    state_path = d / "push_state.json"
+    state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    state = {k: v for k, v in state.items() if now - v < 2 * 86400}
+    sent = 0
+    for r in buy_ideas(cards.get("cards", [])):
+        key = f"idea:{r['id']}"
+        if sent >= MAX_PER_RUN or now - state.get(key, 0) < DEDUPE_S:
+            continue
+        title = f"Köpläge: {r['name']} {r['rating'] or ''}".strip()
+        body = (f"Köp ≤ {fmt(r['buy_max'])} (nu {fmt(r['price'])})\n"
+                f"Lista på {fmt(r['sell'])} · netto ca {fmt(r['net'])}\n"
+                f"Säkerhet {r['conf']} – kolla priset i spelet först.")
+        try:
+            send(topic, title, body, f"https://www.fut.gg/players/?search={urllib.parse.quote(r['name'])}")
+            state[key] = now
+            sent += 1
+        except Exception as e:  # nätverk: försök nästa körning
+            print("notiser: fel", e)
+            break
+    state_path.write_text(json.dumps(state))
+    print(f"notiser: {sent} skickade")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "data"))

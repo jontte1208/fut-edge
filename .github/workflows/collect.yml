@@ -44,6 +44,11 @@ jobs:
           if [ $(( 10#$(date -u +%H) % 6 )) -eq 0 ] && [ "$(date -u +%M)" -lt 5 ]; then BT=--backtest; else BT=; fi
           python3 collector/collect.py --data-dir data $BT
 
+      - name: Pushnotiser till mobilen (ntfy, bara om NTFY_TOPIC finns)
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: python3 collector/notify.py data || true
+
       - name: Publicera till gren "data"
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
