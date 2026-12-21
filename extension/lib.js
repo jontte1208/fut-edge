@@ -471,11 +471,12 @@
         }
       }
       const net = netProfit(buyNow ? m : buyMax, sell);
-      out.push({ c, name, m, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG", buyMax, maxBid, sell, net,
+      out.push({ c, name, m, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG", buyMax, maxBid, sell, net, gap: +Math.max(0, (1 - buyMax / m) * 100).toFixed(1),
         netBid: netProfit(maxBid, sell), roi: +(net / (buyNow ? m : buyMax) * 100).toFixed(1), buyNow, pos, act, why, conf, lo, hi,
         rank: net * act * (1.2 - pos) * (conf === "HÖG" ? 1.2 : conf === "MEDEL" ? 1 : 0.8) * (buyNow ? 1.4 : 1) });
     }
-    out.sort((a, b) => b.rank - a.rank);
+    if (opts.sort === "near") out.sort((a, b) => a.gap - b.gap || b.rank - a.rank);
+    else out.sort((a, b) => b.rank - a.rank);
     return out.slice(0, opts.limit || 40);
   }
   function fmtK(n) { return n >= 1000 ? (Math.round(n / 100) / 10).toLocaleString("sv-SE") + "k" : String(Math.round(n)); }
