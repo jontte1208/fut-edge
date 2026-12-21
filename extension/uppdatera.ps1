@@ -1,4 +1,4 @@
-# FC27 Trading Radar - hämtar senaste versionen från ditt GitHub-repo till den här mappen.
+﻿# FC27 Trading Radar - hämtar senaste versionen från ditt GitHub-repo till den här mappen.
 # Chrome laddar om tillägget av sig självt inom en minut. Din token och dina inställningar påverkas inte.
 $ErrorActionPreference = "Stop"
 $dir = $PSScriptRoot
