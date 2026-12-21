@@ -16,7 +16,7 @@
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>
     *{box-sizing:border-box;font-family:-apple-system,Segoe UI,Roboto,sans-serif}
-    .fab{width:54px;height:54px;border-radius:50%;border:2px solid #1f2833;background:#0b0f14;color:#22c55e;font-weight:800;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.5);font-size:14px}
+    .fab{width:54px;height:54px;border-radius:50%;border:2px solid #1f2833;background:#0b0f14;color:#22c55e;font-weight:800;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.5);font-size:12px}
     .panel{display:none;position:fixed;right:16px;bottom:82px;width:390px;max-height:80vh;overflow:auto;background:#0b0f14;color:#e6edf3;border:1px solid #1f2833;border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.6);font-size:13px}
     .panel.open{display:block}
     .hd{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid #1f2833;position:sticky;top:0;background:#0b0f14;z-index:1}
@@ -45,8 +45,8 @@
     .row .p{font-size:12px;color:#8b98a5;font-variant-numeric:tabular-nums}
     .badge{font-weight:800;font-size:11px;padding:3px 7px;border-radius:7px;white-space:nowrap}
   </style>
-  <button class="fab" title="FUT EDGE">FE</button>
-  <div class="panel"><div class="hd"><b>FUT <span>EDGE</span></b><button class="x" title="Stäng">×</button></div>
+  <button class="fab" title="FC27 Trading Radar">RADAR</button>
+  <div class="panel"><div class="hd"><b>FC27 <span>Radar</span></b><button class="x" title="Stäng">×</button></div>
     <section id="card" hidden></section>
     <section id="cands"><h3>Kandidater</h3><div class="muted">Laddar…</div></section></div>`;
   document.documentElement.appendChild(host);
