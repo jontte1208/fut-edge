@@ -28,7 +28,7 @@
     budget: 2000000, reservePct: 25, maxPlayerPct: 5, maxPlayerPctStrong: 7.5, maxTypePct: 30,
     safeMinNet: 500, safeMinRoi: 5, slowMinNet: 1000, slowMinRoi: 1.5, reboundMinNet: 1000, reboundMinRoi: 5,
     bidMinPrice: 5000, bidMaxPrice: 65000, bidMinNet: 1000, bidMinRoi: 5, bidMinLiq: 0.5, bidMaxUnder: 10,
-    bidSkipTotw: true, bidPreset: 2, bidSellMode: "median", liveMaxMin: 30,
+    bidSkipTotw: true, bidPreset: 2, bidSellMode: "median", liveMaxMin: 30, markupMinRoi: 1.5,
     notify: true, notifyMin: "BUY", positionAlerts: true, planAlerts: true, staleMinutes: 75, popularMaxAgeH: 24, indexMaxAgeH: 3,
   };
   // Rekommenderade budinställningar (se README). Skrivs över en gång för äldre sparade inställningar.
@@ -273,7 +273,7 @@
       sell = roundUp(mkt + mk);
       if (base) sell = Math.max(sell, roundDown(Math.min(base, h.p80 ?? base)));
       if (h.p90 && sell > h.p90) sell = roundDown(h.p90);
-      req = s.bidMinNet;
+      req = Math.max(s.bidMinNet, mkt * (s.markupMinRoi ?? 1.5) / 100);   // dyra kort: minst 1,5 % av priset
     } else {
       sell = roundDown(Math.min(base, h.p80 ?? base));
       req = Math.max(s.bidMinNet, sell * s.bidMinRoi / 100);
@@ -329,11 +329,17 @@
 
   // Markos råd: följ de mest trendande korten (FUTBIN Popular topp 10). Visar snipe-siffror för
   // vart och ett, även när radarn avråder – med skälet, så du ser varför ett kort inte är läge nu.
-  function topTrending(pop, cards, s, now, fbPrices, genTs, n = 10) {
+  function topTrending(pop, cards, s, now, fbPrices, genTs, n = 10, inBudget = false) {
     if (!pop || !pop.items) return { rows: [], old: true };
     const old = (now - pop.ts) / 3600000 > s.popularMaxAgeH;
     const byId = new Map((cards || []).map(c => [String(c.id), c]));
-    const rows = pop.items.slice(0, n).map(it => {
+    const limit = s.budget * s.maxPlayerPctStrong / 100;
+    const pick = inBudget ? pop.items.filter(it => {
+      const c = it.eaId ? byId.get(String(it.eaId)) : null;
+      const p = c ? c.price : it.price;
+      return p && p <= limit && p >= 5000;
+    }) : pop.items;
+    const rows = pick.slice(0, n).map(it => {
       const c = it.eaId ? byId.get(String(it.eaId)) : null;
       const live = c ? liveFor(c, fbPrices, now, s.liveMaxMin, genTs) : null;
       const tileFresh = it.price && (now - pop.ts) / 60000 <= s.liveMaxMin;
@@ -357,7 +363,7 @@
       const hard = why.some(w => /packs|faller|rusar|avvikelse|gräns|netto/.test(w));
       return { it, c, mkt, src, k, why, ok: !!k && !hard, trend6h: c && c.ch ? c.ch["6h"] : null };
     });
-    return { rows, old };
+    return { rows, old, limit, total: pop.items.length };
   }
 
   // ------------------------------------------------------------ dagsplan

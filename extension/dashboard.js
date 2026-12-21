@@ -387,10 +387,12 @@
   // Topp 10 trending (FUTBIN Popular) med snipe-siffror och status.
   function topHtml() {
     if (!S.pop) return `<div class="card"><h2>Topp 10 trending</h2><div class="mut">Öppna <a href="https://www.futbin.com/27/popular" target="_blank">futbin.com/27/popular</a> så läses topplistan in.</div></div>`;
-    const { rows, old } = R.topTrending(S.pop, S.data.cards, S.settings, now(), S.futbinPrices, S.data.generated_at, 10);
+    const inB = S.f.topBudget !== false;
+    const { rows, old, limit, total } = R.topTrending(S.pop, S.data.cards, S.settings, now(), S.futbinPrices, S.data.generated_at, 10, inB);
     return `<div class="card"><h2>Topp 10 trending <span class="mut">FUTBIN Popular, läst ${Math.round((now() - S.pop.ts) / 60000)} min sedan</span></h2>
       ${old ? `<div class="banner warn">Listan är äldre än ${S.settings.popularMaxAgeH} h – öppna FUTBIN Popular igen.</div>` : ""}
-      <div class="note">Markos råd: följ de mest populära korten. Siffrorna är marknad + påslag med minst ${fmt(S.settings.bidMinNet)} netto, aldrig över där kortet legat. Gult = radarn avråder just nu, med skälet.</div>
+      <div style="margin:6px 0"><label class="mut"><input type="checkbox" id="top-budget"${inB ? " checked" : ""}> Bara kort inom min gräns per kort (${fmt(5000)}–${fmt(limit)})</label> <span class="note">${inB ? `de 10 populäraste av ${total} som du har råd med` : "hela topp 10"}</span></div>
+      <div class="note">Markos råd: följ de mest populära korten. Siffrorna är marknad + påslag med minst ${fmt(S.settings.bidMinNet)} netto (minst ${S.settings.markupMinRoi} % på dyra kort), aldrig över där kortet legat. Gult = radarn avråder just nu, med skälet.</div>
       <div class="tw"><table><thead><tr><th>#</th><th class="l">Spelare</th><th>Pris nu</th><th>Snipa ≤</th><th>Maxbud</th><th>Lista på</th><th>Netto snipe / bud</th><th class="l">Status</th></tr></thead><tbody>
       ${rows.map(r => `<tr ${r.c ? `data-id="${r.c.id}"` : ""}><td>${r.it.rank}</td><td class="l"><a href="${esc(r.it.url)}" target="_blank">${esc(r.it.name)}</a> ${r.it.rating || ""}<br><span class="mut">${esc(r.it.version || (r.c && r.c.rarity) || "")}</span></td>
         <td>${fmt(r.mkt)}<br><span class="mut">${r.src}</span></td>
@@ -425,6 +427,8 @@
     return h;
   }
   function bindBids() {
+    const tb = $("#top-budget");
+    if (tb) tb.onchange = () => { S.f.topBudget = tb.checked; save("filters", S.f); render(); };
     const cp = $("#calc-p"), cc = $("#calc-c");
     const redraw = () => { const o = document.createElement("div"); o.innerHTML = calcHtml(); $("#calc-out").innerHTML = o.querySelector("#calc-out").innerHTML;
       document.querySelectorAll("#calc-out [data-copy]").forEach(el => el.onclick = () => { navigator.clipboard.writeText(el.dataset.copy); el.style.color = "#22c55e"; }); };
