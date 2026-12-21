@@ -33,7 +33,34 @@
   async function load(force) {
     await loadLocal();
     try { S.data = await fetchData("cards.json", force); S.err = null; } catch (e) { S.err = e.message; }
+    applyLive();
     render();
+  }
+
+  // Livepriser: FUT.GG:s prisfil hämtas av tillägget var 3:e minut medan dashboarden är öppen.
+  // Radarns analys (historik, strategier) kommer fortfarande från insamlingen – bara dagens pris byts.
+  function applyLive() {
+    if (!S.data || !S.live || !S.live.prices) return;
+    const radarTs = S.data.generated_at * 1000;
+    if (S.live.ts <= radarTs) return;
+    for (const c of S.data.cards) {
+      const p = S.live.prices[c.id];
+      if (!p) continue;
+      if (c.radar_price == null) c.radar_price = c.price;
+      c.price = p; c.price_ts = S.live.ts;
+    }
+  }
+  async function pullLive(rerender) {
+    if (!Store.inExtension || !S.data) return;
+    try {
+      const r = await chrome.runtime.sendMessage({ type: "getLive", ids: S.data.cards.map(c => c.id) });
+      if (!r || r.error) { S.liveErr = r && r.error; return; }
+      S.live = r; S.liveErr = null;
+      applyLive();
+      const a = document.activeElement;
+      if (rerender && !(a && /INPUT|SELECT|TEXTAREA/.test(a.tagName))) render();
+      else if (S.data) header();
+    } catch (e) { S.liveErr = e.message; }
   }
   const save = (k, v) => Store.set(k, v);
 
@@ -108,7 +135,8 @@
     el.textContent = reg.state + (reg.note ? " · " + reg.note : "");
     el.style.color = REGC[reg.state]; el.title = reg.reason || "";
     const a = ageMin();
-    $("#updated").innerHTML = a == null ? "" : `Senaste mätning ${a} min sedan · ${fmt(S.data.cards.length)} kort · ${S.data.history_hours} h historik`;
+    const lv = S.live && S.live.ts > S.data.generated_at * 1000 ? Math.round((now() - S.live.ts) / 60000) : null;
+    $("#updated").innerHTML = a == null ? "" : `Senaste mätning ${a} min sedan${lv != null ? ` · <span class="pos">livepriser ${lv} min</span>` : S.liveErr ? ` · <span class="mut" title="${esc(S.liveErr)}">livepriser saknas</span>` : ""} · ${fmt(S.data.cards.length)} kort · ${S.data.history_hours} h historik`;
     document.querySelectorAll("#nav a").forEach(x => x.classList.toggle("on", x.getAttribute("href") === "#" + tab()));
   }
 
@@ -268,7 +296,7 @@
         <div class="big"><div data-copy="${st.max_buy}"><small>MAX KÖP · kopiera</small><b>${fmt(st.max_buy)}</b></div>
           <div data-copy="${st.sell}"><small>SÄLJ · kopiera</small><b>${fmt(st.sell)}</b></div>
           <div><small>NETTO EFTER SKATT</small><b class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</b></div></div>
-        <div class="kv"><span>Marknadspris (FUT.GG, konsol)</span><span>${fmt(c.price)} <span class="mut">${c.age_min} min</span></span></div>
+        <div class="kv"><span>Marknadspris (FUT.GG${c.price_ts ? " live" : ""})</span><span>${fmt(c.price)} <span class="mut">${c.price_ts ? Math.round((now() - c.price_ts) / 60000) : c.age_min} min${c.radar_price != null && c.radar_price !== c.price ? ` · vid mätningen ${fmt(c.radar_price)}` : ""}</span></span></div>
         ${(() => { const lv = R.liveFor(c, S.futbinPrices, now(), S.settings.liveMaxMin, S.data.generated_at); const mk = lv ? lv.price : c.price; const k = R.snipeCalc(mk, c, Object.assign({}, S.settings, { bidSellMode: "markup" }));
           return k ? `<div class="kv"><span>Snipe på ${fmt(mk)} (${lv ? "FUTBIN" : "FUT.GG"})</span><span>snipa ≤ <b>${fmt(k.maxSnipe)}</b> · bud ≤ ${fmt(k.maxBid)} · lista ${fmt(k.sell)} · netto ${fmt(k.net)}</span></div>` : ""; })()}
         ${fb ? `<div class="kv"><span>FUTBIN (senast du öppnade sidan)</span><span>${fmt(fb.price)} <span class="mut">${Math.round((now() - fb.ts) / 60000)} min sedan</span></span></div>` : ""}
@@ -623,6 +651,7 @@
     if (S.data) header();
   }
   window.addEventListener("hashchange", render);
+  setInterval(() => pullLive(true), 180000);
   const flash = t => { const m = $("#refmsg"); m.textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => (m.textContent = ""), 8000); };
   $("#refresh").onclick = async () => {
     const before = S.data && S.data.last_snapshot;
@@ -649,5 +678,5 @@
   };
   if (Store.inExtension && chrome.storage.onChanged) chrome.storage.onChanged.addListener((_c, area) => { if (area === "local") loadLocal().then(render); });
   setInterval(() => load(false), 5 * 60 * 1000);
-  load(false);
+  load(false).then(() => pullLive(true));
 })();

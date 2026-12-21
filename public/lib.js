@@ -241,13 +241,18 @@
   }
 
   // Färskt FUTBIN-pris (sidan du öppnade) går före radarns mätning om det är högst liveMaxMin gammalt.
+  // När radarns pris för kortet mättes (livepris från FUT.GG om dashboarden hämtat ett).
+  function priceTs(c, genTs) {
+    if (c.price_ts) return c.price_ts;
+    return genTs ? genTs * 1000 - (c.age_min || 0) * 60000 : null;
+  }
   function liveFor(c, fbPrices, now, maxMin, genTs) {
     const fb = fbPrices && c && fbPrices[c.id];
     if (!fb || !fb.price || fb.platform === "pc") return null;
     const seenTs = fb.ts - (fb.updatedMin || 0) * 60000;              // när FUTBIN senast uppdaterade priset
     const age = (now - seenTs) / 60000;
     if (age > (maxMin || 30)) return null;
-    const radarTs = genTs ? genTs * 1000 - (c.age_min || 0) * 60000 : null;
+    const radarTs = priceTs(c, genTs);
     if (radarTs && radarTs > seenTs) return null;                       // radarns mätning är färskare
     return { price: fb.price, age: Math.round(age), src: "FUTBIN" };
   }
@@ -311,7 +316,8 @@
       if (!k) continue;
       if (k.under > s.bidMaxUnder) continue;                              // orealistiskt långt under
       const activity = sph != null ? Math.min(1, sph / 20) : Math.min(1, c.liq ?? 0);
-      rows.push(Object.assign({ c, name, mkt, src: live ? "FUTBIN" : "FUT.GG", srcAge: live ? live.age : (genTs ? Math.max(0, Math.round((now - genTs * 1000) / 60000 + (c.age_min || 0))) : c.age_min),
+      rows.push(Object.assign({ c, name, mkt, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG",
+        srcAge: live ? live.age : (priceTs(c, genTs) ? Math.max(0, Math.round((now - priceTs(c, genTs)) / 60000)) : c.age_min),
         diff: live && c.price ? +((live.price / c.price - 1) * 100).toFixed(1) : null,
         buyNow: mkt <= k.maxSnipe, sph, liq: c.liq,
         totw: c.in_packs != null ? c.in_packs : /team of the week/i.test(c.rarity || "") }, k,
@@ -410,7 +416,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

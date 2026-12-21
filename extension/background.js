@@ -66,6 +66,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     getFile(file, msg.force).then(data => reply({ data }), e => reply({ error: e.message || String(e) }));
     return true;
   }
+  if (msg.type === "getLive") {
+    getLive(msg.ids).then(r => reply(r), e => reply({ error: e.message || String(e) }));
+    return true;
+  }
   if (msg.type === "measureNow") {
     measureNow().then(r => reply(r), e => reply({ error: e.message || String(e) }));
     return true;
@@ -162,3 +166,43 @@ async function checkSignals() {
 }
 
 chrome.notifications.onClicked.addListener(() => chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") }));
+
+// ------------------------------------------------------------ livepriser från FUT.GG
+// FUT.GG:s publika prisfiler uppdateras med några minuters mellanrum. Dashboarden frågar
+// var 3:e minut medan den är öppen; filerna hämtas bara om manifestet visar en ny version.
+const CDN = "https://r2.fut.gg/27";
+let LIVE = null, LIVE_CHECK = 0;
+function decodeIds(blob) {
+  const ids = [blob.id0];
+  for (const d of blob.d) ids.push(ids[ids.length - 1] + d);
+  return ids;
+}
+async function getJson(url) {
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error(`FUT.GG svarade ${r.status}`);
+  return r.json();
+}
+async function getLive(ids) {
+  if (!LIVE || Date.now() - LIVE_CHECK > 150000) {
+    LIVE_CHECK = Date.now();
+    const m = await getJson(`${CDN}/manifest.json`);
+    const v = m._version || 1, mh = m["player-prices-ps5"], dh = m["player-prices-ps5-dyn"] || "";
+    if (!mh) throw new Error("FUT.GG:s manifest saknar prisfil");
+    const key = mh + ":" + dh;
+    if (!LIVE || (LIVE.key !== key && Date.now() - LIVE.ts > 270000)) {   // ny fil hämtas högst var 4,5 min
+      const blob = await getJson(`${CDN}/player-prices-ps5.v${v}.${mh}.json`);
+      const all = decodeIds(blob), prices = {};
+      all.forEach((id, i) => { if (blob.s[i] === 0 && blob.p[i]) prices[id] = blob.p[i]; });
+      if (dh) {
+        try {
+          const dyn = await getJson(`${CDN}/player-prices-ps5-dyn.v${v}.${dh}.json`);
+          if (dyn.p && dyn.p.length === all.length) all.forEach((id, i) => { if (dyn.s[i] === 0 && dyn.p[i]) prices[id] = dyn.p[i]; });
+        } catch (e) { /* huvudfilen räcker */ }
+      }
+      LIVE = { key, ts: Date.now(), prices };
+    }
+  }
+  const out = {};
+  for (const id of ids || []) if (LIVE.prices[id]) out[id] = LIVE.prices[id];
+  return { ts: LIVE.ts, checked: LIVE_CHECK, prices: out };
+}
