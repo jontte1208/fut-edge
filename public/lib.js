@@ -418,6 +418,121 @@
     return rows.slice(0, limit);
   }
 
+  // ------------------------------------------------------------ snipe-filter
+  // Räknar fram sökfilter för transfermarknaden (kvalitet/sällsynthet + liga/nation/position/klubb
+  // + min/max Köp nu) där nästan allt som dyker upp är lönsamt att köpa.
+  // Max Köp nu (X): det högsta du kan betala och ändå få minst bidMinNet på flera kort i filtret.
+  // Min Köp nu (Y): strax över de kort i filtret som normalt kostar under X – de skulle annars fylla
+  // sökresultaten med listningar som inte är fynd. Mål = kort i filtret som normalt kostar mer än X.
+  function qualityOf(c) {
+    if (c.quality) return String(c.quality).toUpperCase() === "GOLD" && /^(Rare|Common)$/.test(c.rarity || "") ? "GOLD" : String(c.quality).toUpperCase();
+    if (!c.rarity) return null;
+    if (/^(Rare|Common)$/.test(c.rarity)) return (c.rating || 0) >= 75 ? "GOLD" : (c.rating || 0) >= 65 ? "SILVER" : "BRONZE";
+    return "SPECIAL";
+  }
+  const QUAL_SV = { GOLD: "Guld", SILVER: "Silver", BRONZE: "Brons", SPECIAL: "Special" };
+  const RAR_SV = { Rare: "Sällsynt", Common: "Vanlig" };
+  function snipeFilters(cards, s, opts = {}) {
+    const now = opts.now || Date.now();
+    const maxPrice = s.budget * s.maxPlayerPctStrong / 100;
+    const minNet = s.bidMinNet;
+    // Alla kort med pris (även osäkra) räknas som "brus" om de matchar filtret.
+    const all = [];
+    for (const c of cards || []) {
+      const live = opts.fbPrices ? liveFor(c, opts.fbPrices, now, s.liveMaxMin, opts.genTs) : null;
+      const m = live ? live.price : c.price;
+      if (!m) continue;
+      const q = qualityOf(c);
+      all.push({ c, m, q, known: !!c.rarity });
+    }
+    // Möjliga mål: friska kort med historik, inte i packs, inte fallande, vettigt pris.
+    for (const x of all) {
+      const c = x.c, ch = c.ch || {};
+      x.target = x.known && (c.hours || 0) >= 12 && !(c.flags || []).length && !c.in_packs && !oddPrice(c, x.m)
+        && (ch["6h"] ?? 0) > -5 && (ch["1h"] ?? 0) >= -2 && (ch["1h"] ?? 0) < 10 && (c.trend == null || c.trend >= -8)
+        && x.m >= 3000 && x.m <= maxPrice * 1.15;
+      if (x.target) {
+        const k = snipeCalc(x.m, c, s);
+        x.sell = k && k.sell > x.m ? k.sell : null;                     // säljpris måste ligga över marknaden
+        x.act = Math.max(0.1, Math.min(1, c.liq3 ?? c.liq ?? 0.3));
+      }
+    }
+    // Filtertyper som finns i spelets sökning.
+    const dims = [
+      ["q", "r"], ["q", "r", "l"], ["q", "r", "na"], ["q", "r", "l", "p"], ["q", "r", "na", "p"], ["q", "r", "c"], ["q", "r", "p"],
+    ];
+    const val = (x, d) => d === "q" ? x.q : d === "r" ? x.c.rarity : d === "l" ? x.c.league : d === "na" ? x.c.nation : d === "p" ? x.c.pos : d === "c" ? x.c.club : null;
+    const out = [];
+    for (const dm of dims) {
+      const groups = new Map();
+      for (const x of all) {
+        if (!x.known) continue;
+        const vals = dm.map(d => val(x, d));
+        if (vals.some(v => v == null || v === "")) continue;
+        const key = dm.join("|") + "=" + vals.join("|");
+        if (!groups.has(key)) groups.set(key, { dm, vals, members: [] });
+        groups.get(key).members.push(x);
+      }
+      for (const g of groups.values()) {
+        const tg = g.members.filter(x => x.target && x.sell);
+        if (tg.length < 2) continue;
+        let best = null;
+        const cands = new Set(tg.map(x => maxBuyFor(x.sell, minNet)).filter(v => v && v <= maxPrice));
+        for (const X of cands) {
+          const below = g.members.filter(x => x.m <= X);
+          const hiNoise = below.length ? Math.max(...below.map(x => x.m)) : 0;
+          let Y = Math.max(roundUp(hiNoise + 1), roundDown(X * 0.6), 2000);
+          if (Y >= X) continue;
+          const hits = [];
+          let score = 0;
+          for (const x of tg) {
+            if (x.m <= X) continue;
+            const net = netProfit(X, x.sell);
+            if (net < minNet) continue;
+            const disc = 1 - X / x.m;                                   // hur långt under marknad
+            const like = Math.max(0, 1 - disc / 0.15);                  // 0–15 % under är vanligt, mer är sällsynt
+            const lo = Math.max(Y, x.m * 0.75);
+            const cover = X > lo ? Math.min(1, (X - lo) / Math.max(1, X - x.m * 0.75)) : 0;
+            if (like <= 0 || cover <= 0) continue;
+            const w = x.act * like * cover;
+            score += w * net;
+            hits.push({ x, net, disc: +(disc * 100).toFixed(1), w });
+          }
+          if (hits.length < 2) continue;
+          // Okända kort (utan metadata) i prisspannet kan också dyka upp i sökningen.
+          const unknown = all.filter(x => !x.known && x.m >= Y && x.m <= X).length;
+          score *= 1 / (1 + unknown * 0.15);
+          if (!best || score > best.score) best = { X, Y, hits, score, unknown };
+        }
+        if (best) out.push({ dm: g.dm, vals: g.vals, ...best });
+      }
+    }
+    // Rangordna och ta bort filter som bara är smalare varianter av ett bättre filter med samma mål.
+    out.sort((a, b) => b.score - a.score);
+    const res = [];
+    for (const f of out) {
+      const ids = f.hits.map(h => h.x.c.id).sort().join(",");
+      if (res.some(r => r.ids === ids || (r.X === f.X && f.hits.every(h => r.hits.some(q => q.x.c.id === h.x.c.id))))) continue;
+      f.ids = ids;
+      f.hits.sort((a, b) => b.w * b.net - a.w * a.net);
+      const lab = {};
+      f.dm.forEach((d, i) => { lab[d] = f.vals[i]; });
+      f.fields = [
+        ["Kvalitet", QUAL_SV[lab.q] || lab.q],
+        ["Sällsynthet", RAR_SV[lab.r] || lab.r],
+        lab.p ? ["Position", lab.p] : null,
+        lab.na ? ["Nation", lab.na] : null,
+        lab.l ? ["Liga", lab.l] : null,
+        lab.c ? ["Klubb", lab.c] : null,
+        ["Min Köp nu", f.Y], ["Max Köp nu", f.X],
+      ].filter(Boolean);
+      f.avgNet = Math.round(f.hits.reduce((t, h) => t + h.net, 0) / f.hits.length);
+      res.push(f);
+      if (res.length >= (opts.limit || 20)) break;
+    }
+    return res;
+  }
+
   // ------------------------------------------------------------ namn i skärmdump (OCR-text)
   function normName(x) {
     return String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
@@ -571,7 +686,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, snipeFilters, qualityOf, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

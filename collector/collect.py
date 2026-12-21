@@ -37,6 +37,10 @@ MOMENTUM_PAGES = int(os.environ.get("FUT_EDGE_MOMENTUM_PAGES", "2"))
 ROTATE_PAGES = 1             # extra sidor per körning för att lära sig kortens grupp
 ALL_MOMENTUM_URL = ("https://www.fut.gg/api/fut/players/v2/momentum/6/"
                     "?game=27&platform=ps5&page={page}")
+DEF_PER_RUN = 8              # kort utan metadata som slås upp per körning (FUT.GG item definitions)
+DEF_URL = "https://www.fut.gg/api/fut/player-item-definitions/27/{id}/"
+POS_NAMES = {0: "GK", 2: "RWB", 3: "RB", 5: "CB", 7: "LB", 8: "LWB", 10: "CDM", 12: "RM", 14: "CM",
+             16: "LM", 18: "CAM", 21: "CF", 23: "RW", 25: "ST", 27: "LW"}
 ROTATE_ALL_PAGES = 3         # alla kort inkl. guld: namn, klubb, liga (full runda ca var 12:e timme)
 IN_PACKS_DAYS = 7            # kort från en squad som släpptes för färre dagar sedan finns i packs
 GROUP_MIN_CARDS = 8
@@ -288,6 +292,7 @@ def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_
         rows.append({
             "id": int(cid), "name": mc.get("n"), "rating": mc.get("o"), "rarity": mc.get("r"), "group": grp,
             "meta": gg.get(cid), "club": mc.get("c"), "league": mc.get("l"),
+            "nation": mc.get("na"), "pos": mc.get("p"), "quality": mc.get("qu"),
             "in_packs": in_packs(mc, squads, now) if mc else None,
             "url": ("https://www.fut.gg" + mc["u"]) if mc.get("u") else None, "img": mc.get("i"),
             "price": s["cur"], "age_min": s["age_min"], "hours": s["hours"], "ch": s["ch"],
@@ -408,17 +413,47 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
             meta["cursor_all"] = cur
     except Exception as e:
         errors.append(f"momentum alla: {e}")
+    def nm(v):
+        return v.get("name") if isinstance(v, dict) else (v if isinstance(v, str) else None)
     for m in seen:
         if m.get("eaId"):
-            club = m.get("club") if isinstance(m.get("club"), dict) else {}
-            league = m.get("league") if isinstance(m.get("league"), dict) else {}
+            pos = m.get("position")
             meta["cards"][str(m["eaId"])] = {
                 "r": m.get("rarityName", ""), "t": now,
                 "m6": -float(m.get("momentumPercentage") or 0),
                 "n": m.get("commonName") or m.get("cardName"), "o": m.get("overall"),
                 "u": m.get("url"), "i": m.get("cardImageUrl"),
-                "c": club.get("name"), "l": league.get("name"), "s": bool(m.get("isSpecial")),
-                "q": m.get("raritySquadId")}
+                "c": nm(m.get("club")), "l": nm(m.get("league")), "s": bool(m.get("isSpecial")),
+                "q": m.get("raritySquadId"), "na": nm(m.get("nation")),
+                "p": POS_NAMES.get(pos, pos) if isinstance(pos, int) else pos, "qu": m.get("quality")}
+    # Kort som inte syns i momentumlistorna: slå upp några per körning (dyraste/aktiva först).
+    if not offline_momentum:
+        nodef = meta.setdefault("nodef", {})
+        missing = [cid for cid, p in prices.items() if p and p >= 2000 and str(cid) not in meta["cards"]
+                   and now - nodef.get(str(cid), 0) > 86400]
+        missing.sort(key=lambda cid: (not (2000 <= prices[cid] <= 300_000), -prices[cid]))
+        for cid in missing[:DEF_PER_RUN]:
+            try:
+                d = (fetch_json(DEF_URL.format(id=cid)) or {}).get("data") or {}
+                if not d.get("eaId"):
+                    nodef[str(cid)] = now
+                    continue
+                rar = d.get("rarity")
+                pos = d.get("position")
+                rname = rar.get("name") if isinstance(rar, dict) else (d.get("rarityName") or "")
+                meta["cards"][str(cid)] = {
+                    "r": rname, "t": now, "m6": 0.0,
+                    "n": d.get("commonName") or " ".join(x for x in [d.get("firstName"), d.get("lastName")] if x) or None,
+                    "o": d.get("overall"), "u": d.get("url"), "i": None,
+                    "c": nm(d.get("club")), "l": nm(d.get("league")),
+                    "s": bool(rar.get("isSpecial")) if isinstance(rar, dict) and "isSpecial" in rar else rname not in ("Rare", "Common", ""),
+                    "q": d.get("raritySquadId"), "na": nm(d.get("nation")),
+                    "p": POS_NAMES.get(pos, pos) if isinstance(pos, int) else pos,
+                    "qu": None}
+            except Exception as e:
+                nodef[str(cid)] = now
+                errors.append(f"definition {cid}: {e}")
+            time.sleep(1)
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, separators=(",", ":")))
 
     events = json.loads(EVENTS_FILE.read_text()) if EVENTS_FILE.exists() else []

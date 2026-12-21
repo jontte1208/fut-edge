@@ -467,6 +467,42 @@
       <div class="note">Signalen gällde när notisen skickades – kontrollera alltid priset i spelet innan du köper.</div></div>`;
   }
 
+  // ---------------------------------------------------------- snipe-filter
+  function viewFilters() {
+    const s = Object.assign({}, S.settings, { bidSellMode: "markup" });
+    const list = R.snipeFilters(S.data.cards, s, { now: now(), fbPrices: S.futbinPrices, genTs: S.data.generated_at, limit: 20 });
+    const known = S.data.cards.filter(c => c.rarity).length;
+    let h = banners() + `<div class="card"><h2>Snipe-filter</h2>
+      <div class="note">Färdiga sökningar för transfermarknaden. I stället för att söka på en spelare söker du på ett filter – då kan <b>alla</b> underprisade kort i filtret dyka upp, och nästan allt som visas är lönsamt.</div>
+      <ol class="why" style="margin:8px 0 0 18px">
+        <li>Ställ in fälten exakt som kortet visar (Kvalitet, Sällsynthet, Liga …) och <b>Min/Max Köp nu</b>.</li>
+        <li>Sök. Byt <b>Min budpris</b> ett steg (t.ex. 150 → 200 → 250 → 150) mellan varje sökning, så får du färska resultat.</li>
+        <li>Dyker en spelare från listan upp: köp. Lista på <b>Lista på</b>-priset (1 h, kvällstid). Okända namn: köp inte.</li>
+      </ol>
+      <div class="note" style="margin-top:6px">Min Köp nu ligger strax över de kort i filtret som normalt kostar mindre – de skulle annars fylla resultaten. Netto räknas på att du betalar Max Köp nu; billigare fynd ger mer. Snitt ${S.settings.bidMinNet ? `minst ${fmt(S.settings.bidMinNet)}` : ""} netto per köp, Markos prissättning.</div>
+      <div class="note" style="margin-top:6px">Metadata finns för ${fmt(known)} av ${fmt(S.data.cards.length)} kort och fylls på varje mätning. "Okända" = kort utan metadata i prisspannet som också kan dyka upp – fler okända betyder lite mer brus.</div></div>`;
+    if (!list.length) return h + `<div class="card mut">Inga filter hittades just nu. Prova igen efter nästa mätning.</div>`;
+    list.forEach((f, i) => {
+      const txt = f.fields.map(([k, v]) => `${k}: ${typeof v === "number" ? v : v}`).join(" · ");
+      h += `<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:start">
+        <h2 style="margin:0">#${i + 1} ${esc(f.fields.filter(x => !/Köp nu/.test(x[0])).map(x => x[1]).join(" · "))}</h2>
+        <button class="btn sm" data-ftxt="${esc(txt)}">Kopiera filtret</button></div>
+        <div class="kpis" style="margin-top:8px">${f.fields.map(([k, v]) => `<div class="kpi"><small>${esc(k)}</small><b${/Köp nu/.test(k) ? ` data-copy="${v}" style="cursor:pointer"` : ""}>${typeof v === "number" ? fmt(v) : esc(v)}</b></div>`).join("")}
+          <div class="kpi"><small>Mål i filtret</small><b>${f.hits.length}</b><i>snitt ${fmt(f.avgNet)} netto</i></div>
+          <div class="kpi"><small>Okända i spannet</small><b>${f.unknown}</b></div></div>
+        <div class="tw"><table><thead><tr><th class="l">Köp om du ser</th><th>Normalt pris</th><th>Under normalt</th><th>Lista på</th><th>Netto (köpt på max)</th><th>Aktivitet</th></tr></thead><tbody>
+        ${f.hits.map(hh => `<tr data-id="${hh.x.c.id}"><td class="l"><b>${esc(nameOf(hh.x.c))}</b> ${hh.x.c.rating || ""}<br><span class="mut">${esc(hh.x.c.club || hh.x.c.league || "")}${hh.x.c.pos ? " · " + esc(hh.x.c.pos) : ""}</span></td>
+          <td>${fmt(hh.x.m)}</td><td>−${hh.disc} %</td><td data-copy="${hh.x.sell}" style="cursor:pointer"><b>${fmt(hh.x.sell)}</b></td><td class="pos">${fmt(hh.net)}</td><td>${Math.round(hh.x.act * 100)} %*</td></tr>`).join("")}
+        </tbody></table></div></div>`;
+    });
+    return h;
+  }
+  function bindFilterTab() {
+    document.querySelectorAll("[data-ftxt]").forEach(el => el.onclick = () => { navigator.clipboard.writeText(el.dataset.ftxt); el.textContent = "Kopierat ✓"; });
+    document.querySelectorAll("[data-copy]").forEach(el => el.onclick = e => { e.stopPropagation(); navigator.clipboard.writeText(el.dataset.copy); el.style.color = "#22c55e"; });
+    document.querySelectorAll("tbody tr[data-id]").forEach(tr => tr.onclick = () => { S.sel = +tr.dataset.id; location.hash = "#radar"; });
+  }
+
   // ---------------------------------------------------------- lazy selling
   function viewLazy() {
     const s = S.settings;
@@ -785,7 +821,7 @@
   const tab = () => {
     const h = location.hash.slice(1);
     if (h.startsWith("card=")) return "radar";
-    return ["radar", "rebound", "bids", "lazy", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "radar";
+    return ["radar", "rebound", "bids", "filters", "lazy", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "radar";
   };
   let lastTab = null;
   async function render() {
@@ -801,6 +837,7 @@
     if (t === "rebound") { main.innerHTML = viewRadar(true); bindFilters(); bindTable(); bindDetail(); }
     if (t === "bids") { main.innerHTML = viewBids(); bindBids(); }
     if (t === "lazy") { main.innerHTML = viewLazy(); bindLazy(); }
+    if (t === "filters") { main.innerHTML = viewFilters(); bindFilterTab(); }
     if (t === "popular") { main.innerHTML = viewPopular(); bindTable(); }
     if (t === "watch") { main.innerHTML = viewWatch(); bindWatch(); }
     if (t === "portfolio") { main.innerHTML = viewPortfolio(); bindPortfolio(); }

@@ -247,4 +247,18 @@ t("orimligt pris (Fellaini 26 750 mot median 170 000) visas inte som köp", () =
   assert.strictEqual(R.oddPrice(c, 145000), "low");
 });
 
+t("snipe-filter: min köp nu över billiga kort, max ger netto, minst två mål", () => {
+  const s = R.withDefaults({ bidPreset: 2, bidSellMode: "markup", budget: 2000000 });
+  const mk = (id, name, price) => ({ id, name, rating: 85, rarity: "Thunderstruck", league: "Premier League", price,
+    med24: price, p50: price, p80: price * 1.04, p90: price * 1.08, hours: 30, flags: [], ch: { "1h": 0, "6h": 0 }, liq3: 0.8 });
+  const cards = [mk(1, "Billig", 6000), mk(2, "Mål A", 20000), mk(3, "Mål B", 20500), mk(4, "Mål C", 21000)];
+  const f = R.snipeFilters(cards, s, { now: Date.now() })[0];
+  assert.ok(f, "inget filter");
+  assert.ok(f.Y > 6000, "min köp nu måste ligga över billiga kortet");
+  assert.ok(f.X < 20000, "max köp nu under målens marknadspris");
+  assert.ok(f.hits.length >= 2);
+  for (const h of f.hits) assert.ok(h.net >= s.bidMinNet);
+  assert.ok(!f.hits.some(h => h.x.c.id === 1));
+});
+
 console.log(`lib: ${n} tester OK`);
