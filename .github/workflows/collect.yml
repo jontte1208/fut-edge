@@ -33,7 +33,7 @@ jobs:
           fi
 
       - name: Kör tester
-        run: python3 -m unittest discover -s tests
+        run: python3 -m unittest discover -s tests && node tests/test_extension.js
 
       - name: Samla och analysera
         run: python3 collector/collect.py --data-dir data

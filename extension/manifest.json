@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "FUT EDGE",
+  "version": "0.1.0",
+  "description": "Visar köp- och säljpriser enligt FUT EDGE-metoden när du är inne på fut.gg.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://www.fut.gg/*", "https://*.vercel.app/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://www.fut.gg/*"],
+      "js": ["analysis.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": { "default_title": "FUT EDGE" },
+  "options_page": "options.html"
+}

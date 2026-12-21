@@ -89,6 +89,25 @@ På iPhone: Safari → Dela → **Lägg till på hemskärmen**.
 `vercel.json` stänger av deploy för grenen `data`, så datauppdateringarna
 förbrukar inte dina Vercel-deployer.
 
+## Chrome-tillägg (dator)
+
+Tillägget lägger en FE-knapp nere till höger på fut.gg. Panelen visar:
+
+- **Detta kort** (på en spelarsida): köp- och säljpriser räknade från de
+  försäljningar sidan visar under Recent Sales, hur snabbt kortet säljer
+  och hur många som är listade under ditt säljpris.
+- **Kandidater**: dagens 6h-fall från din egen FUT EDGE-data, med länk
+  direkt till varje korts graf.
+
+Tillägget läser bara sidan du själv har öppen och gör inga egna anrop mot
+FUT.GG.
+
+Installation:
+
+1. Packa upp `fut-edge-extension.zip` (eller använd mappen `extension/`).
+2. Chrome → `chrome://extensions` → slå på **Utvecklarläge** → **Läs in okomprimerat** → välj mappen.
+3. Högerklicka på FE-ikonen → **Alternativ**: fyll i Vercel-adressen, din `DASHBOARD_KEY` och budget.
+
 ## Lokalt
 
 ```bash
