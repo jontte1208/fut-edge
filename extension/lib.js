@@ -491,7 +491,8 @@
       }
       if (hits.length < minHits) continue;
       const unknown = pool.all.filter(x => !x.known && x.m * 1.35 >= Y && x.m <= X).length;
-      score *= 1 / (1 + unknown * 0.15 + noise.length * 0.1);
+      if (unknown > Math.max(3, hits.length)) continue;                // för många kort vi inte vet typen på
+      score *= 1 / (1 + unknown * 0.5 + noise.length * 0.3);
       if (!best || score > best.score) best = { X, Y, hits, score, unknown,
         ignore: noise.sort((a, b) => b.m - a.m).slice(0, 10).map(x => ({ c: x.c, m: x.m })) };
     }

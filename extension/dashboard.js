@@ -484,7 +484,10 @@
       <div class="note" style="margin-top:6px">Metadata finns för ${fmt(known)} av ${fmt(S.data.cards.length)} kort (nation/position för ${fmt(S.data.cards.filter(c => c.nation).length)}) och fylls på varje mätning. "Okända" = kort utan metadata i prisspannet som också kan dyka upp – fler okända betyder lite mer brus.</div></div>`;
     h += customHtml(s);
     h += `<h2 style="margin:14px 0 8px">Radarns bästa filter just nu</h2>`;
-    if (!list.length) return h + `<div class="card mut">Inga filter hittades just nu. Prova igen efter nästa mätning.</div>`;
+    const cov = Math.round(S.data.cards.filter(c => c.nation || c.pos).length / Math.max(1, S.data.cards.length) * 100);
+    if (!list.length) return h + `<div class="card"><b>Inga rena filter ännu – radarn väntar på kortdata (${cov} % klart).</b>
+      <div class="note" style="margin-top:6px">Ett filter visas bara när radarn vet typen (sällsynthet, liga, nation, position) på nästan alla kort i prisspannet – annars skulle okända kort fylla dina sökresultat. Insamlingen slår upp cirka 60 kort var 5:e minut, så det fylls på under de närmaste timmarna.</div></div>`;
+    if (cov < 90) h += `<div class="banner info">Kortdata ${cov} % klart – fler och renare filter dyker upp under de närmaste timmarna.</div>`;
     list.forEach((f, i) => { h += filterCard(f, `#${i + 1}`); });
     return h;
   }
