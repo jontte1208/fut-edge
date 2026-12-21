@@ -204,4 +204,23 @@ t("budlista i Markos läge: marknad + påslag, minsta netto 1 000", () => {
   assert.ok(62000 - r.maxSnipe <= 2500);                    // cirka 2k under marknaden
 });
 
+t("snipeCalc skalar historiken till priset du ser", () => {
+  const s = R.withDefaults({ bidPreset: 2, bidSellMode: "markup" });
+  const c = { price: 62000, med24: 62500, p50: 62500, p80: 64000, p90: 65000 };
+  const k = R.snipeCalc(59500, c, s);
+  assert.strictEqual(k.sell, 61500);
+  assert.strictEqual(k.maxSnipe, 57000);
+  assert.ok(k.net >= 1000);
+});
+
+t("FUTBIN-pris används bara när det är färskare än radarn", () => {
+  const gen = 1797868934, c = { id: 7, price: 62000, age_min: 10 };
+  const fresh = { 7: { price: 59500, ts: gen * 1000 + 60000, updatedMin: 1, platform: "console" } };
+  assert.strictEqual(R.liveFor(c, fresh, gen * 1000 + 120000, 30, gen).price, 59500);
+  const old = { 7: { price: 59500, ts: gen * 1000 - 40 * 60000, updatedMin: 0, platform: "console" } };
+  assert.strictEqual(R.liveFor(c, old, gen * 1000, 30, gen), null);
+  const pc = { 7: { price: 59500, ts: gen * 1000 + 60000, platform: "pc" } };
+  assert.strictEqual(R.liveFor(c, pc, gen * 1000 + 120000, 30, gen), null);
+});
+
 console.log(`lib: ${n} tester OK`);

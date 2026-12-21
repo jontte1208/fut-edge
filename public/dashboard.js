@@ -269,6 +269,8 @@
           <div data-copy="${st.sell}"><small>SÄLJ · kopiera</small><b>${fmt(st.sell)}</b></div>
           <div><small>NETTO EFTER SKATT</small><b class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</b></div></div>
         <div class="kv"><span>Marknadspris (FUT.GG, konsol)</span><span>${fmt(c.price)} <span class="mut">${c.age_min} min</span></span></div>
+        ${(() => { const lv = R.liveFor(c, S.futbinPrices, now(), S.settings.liveMaxMin, S.data.generated_at); const mk = lv ? lv.price : c.price; const k = R.snipeCalc(mk, c, Object.assign({}, S.settings, { bidSellMode: "markup" }));
+          return k ? `<div class="kv"><span>Snipe på ${fmt(mk)} (${lv ? "FUTBIN" : "FUT.GG"})</span><span>snipa ≤ <b>${fmt(k.maxSnipe)}</b> · bud ≤ ${fmt(k.maxBid)} · lista ${fmt(k.sell)} · netto ${fmt(k.net)}</span></div>` : ""; })()}
         ${fb ? `<div class="kv"><span>FUTBIN (senast du öppnade sidan)</span><span>${fmt(fb.price)} <span class="mut">${Math.round((now() - fb.ts) / 60000)} min sedan</span></span></div>` : ""}
         ${pv(c.id) ? `<div class="kv"><span>3-dagarsgraf FUT.GG (${esc(pv(c.id).basis)})</span><span>${pvTag(c.id).replace("<br>", "")}</span></div>` : `<div class="kv"><span>3-dagarsgraf</span><span class="mut">öppna kortet på FUT.GG så läses grafen</span></div>`}
         <div class="kv"><span>Köp nu?</span><span>${st.buy_now ? `<span class="pos">Ja, ≤ ${fmt(st.max_buy)}</span>` : `Nej – snipa ≤ ${fmt(st.max_buy)} (snipemål ${fmt(st.snipe)})`}</span></div>
@@ -334,37 +336,64 @@
     return banners() + (onlyRebound ? "" : planCard()) + kpis() + detail() + head + filtersHtml(!onlyRebound, onlyRebound) + (top ? `<div class="note" style="margin-bottom:6px">Topp 10 efter signal, pålitlighet och score. Byt till "Alla" för hela listan.</div>` : "") + table(list);
   }
 
+
+  // Kalkylator: priset du ser i spelet → snipe, bud, sälj, netto. Båda lägena sida vid sida.
+  function calcHtml() {
+    const v = S.calcPrice || "";
+    let out = '<span class="mut">Skriv lägsta BIN du ser i spelet.</span>';
+    if (+v >= 1000) {
+      const card = S.calcId ? S.data.cards.find(x => x.id === S.calcId) : null;
+      const m = R.snipeCalc(+v, card, Object.assign({}, S.settings, { bidSellMode: "markup" }));
+      const d = card ? R.snipeCalc(+v, card, Object.assign({}, S.settings, { bidSellMode: "median" })) : null;
+      const line = (t, k, hint) => k ? `<tr><td class="l">${t}<br><span class="mut">${hint}</span></td><td><b data-copy="${k.maxSnipe}" style="cursor:pointer">${fmt(k.maxSnipe)}</b></td><td data-copy="${k.maxBid}" style="cursor:pointer">${fmt(k.maxBid)}</td><td data-copy="${k.sell}" style="cursor:pointer">${fmt(k.sell)}</td><td class="pos">${fmt(k.net)}</td><td class="pos">${fmt(k.netBid)}</td></tr>` : `<tr><td class="l">${t}</td><td colspan="5" class="mut">går inte med minst ${fmt(S.settings.bidMinNet)} netto</td></tr>`;
+      out = `<div class="tw"><table><thead><tr><th class="l">Läge</th><th>Snipa ≤</th><th>Maxbud</th><th>Lista på</th><th>Netto snipe</th><th>Netto bud</th></tr></thead><tbody>
+        ${line("Snabb (Marko)", m, "fler träffar, ca 2k under")}${card ? line("Stor vinst", d, `kräver ${S.settings.bidMinRoi} % ROI, sällsynt`) : ""}</tbody></table></div>
+        <div class="note">${card ? `Räknat på ${esc(nameOf(card))}: historiken skalas till ditt pris och säljpriset går aldrig över där kortet legat (p90).` : "Utan valt kort: marknad + påslag. Välj kortet i listan för att även använda dess historik."} Klicka på en siffra för att kopiera.</div>`;
+    }
+    return `<div class="card"><h2>Räkna med priset du ser</h2><div class="form">
+      <label>Lägsta BIN i spelet<input id="calc-p" type="number" step="250" value="${v}" placeholder="t.ex. 59500"></label>
+      <label>Kort (valfritt)<select id="calc-c"><option value="">– inget –</option>${(S.calcOpts || []).map(r => `<option value="${r.c.id}"${S.calcId === r.c.id ? " selected" : ""}>${esc(r.name)} ${r.c.rating || ""}</option>`).join("")}</select></label></div>
+      <div id="calc-out" style="margin-top:8px">${out}</div></div>`;
+  }
+
   // ---------------------------------------------------------- snipe- och budlista
   function viewBids() {
     const reg = regime();
-    let { rows: list, paused } = R.bidList(S.data.cards, S.settings, reg.state, S.pageVerdicts, nameOf, now());
+    let { rows: list, paused } = R.bidList(S.data.cards, S.settings, reg.state, S.pageVerdicts, nameOf, now(), 40, S.futbinPrices, S.data.generated_at);
     const popRank = id => R.popularityFor(id, S.pop, S.settings, now());
     if (S.f.bidPop) list = list.filter(r => popRank(r.c.id) != null);
+    S.calcOpts = list;
     let h = banners() + `<div class="card"><h2>Snipe- och budlista</h2>
       <div class="note">Kort som handlas ofta, inte faller just nu och där ett köp strax under marknaden ger minst ${fmt(S.settings.bidMinNet)} netto och ${S.settings.bidMinRoi} % ROI efter skatt.
-      Säljpriset är där kortet faktiskt handlats senaste dygnet. <b>Max Köp nu</b> = högsta pris för snipe. <b>Maxbud</b> = högsta bud på auktioner. Sök och bjud själv i appen.</div>
+      Priset tas från FUTBIN om du öppnat kortet där senaste ${S.settings.liveMaxMin} min (grönt), annars från radarns mätning. Säljpriset går aldrig över där kortet legat senaste dygnet. <b>Max Köp nu</b> = högsta pris för snipe. <b>Maxbud</b> = högsta bud på auktioner. Sök och bjud själv i appen.</div>
       <div class="note" style="margin-top:6px"><b>Bästa tider:</b> torsdag 09–11 (efter Rivals-belöningar), en timme efter packsläpp fredag/lördag kväll, och bud som slutar sent på natten. Undvik budkrig – gå aldrig över maxbudet.</div>
       <div class="note" style="margin-top:6px">Aktivitet: "sälj/h" kommer från Recent Sales när du öppnat kortet på FUT.GG. Annars visas en uppskattning (hur ofta lägsta pris ändras).</div></div>`;
+    h += calcHtml();
     if (paused) return h + `<div class="banner err">${paused}</div>`;
     if (!list.length) return h + `<div style="margin-bottom:8px"><label class="mut"><input type="checkbox" id="bid-pop"${S.f.bidPop ? " checked" : ""}> Bara FUTBIN-populära (Markos metod)</label></div><div class="card mut">Inga kort uppfyller kraven just nu.${S.f.bidPop ? " Inga populära kort klarar kraven – stäng av \"Bara FUTBIN-populära\" eller öppna FUTBIN Popular igen." : " Prova att höja \"Budlista: max pris\" eller sänka vinstkravet under Inställningar."}</div>`;
     h += `<div style="margin-bottom:8px"><label class="mut" style="margin-right:12px"><input type="checkbox" id="bid-marko"${S.settings.bidSellMode === "markup" ? " checked" : ""}> Markos prissättning (marknad + påslag, minst ${fmt(S.settings.bidMinNet)} netto)</label><label class="mut" style="margin-right:12px"><input type="checkbox" id="bid-pop"${S.f.bidPop ? " checked" : ""}> Bara FUTBIN-populära (Markos metod)</label><button class="btn" id="bid-copy">Kopiera listan som text</button> <span class="note">${list.length} kort · max pris ${fmt(Math.min(S.settings.bidMaxPrice, S.settings.budget * S.settings.maxPlayerPct / 100))}</span></div>
-      <div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Pris nu</th><th>Max Köp nu</th><th>Maxbud</th><th>Sälj</th><th>Netto</th><th>ROI</th><th class="hide-m">Under pris</th><th>Aktivitet</th><th class="hide-m">1h / 6h</th></tr></thead><tbody>
+      <div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Pris nu</th><th>Max Köp nu</th><th>Maxbud</th><th>Sälj</th><th>Netto snipe</th><th>Netto bud</th><th class="hide-m">Under pris</th><th>Aktivitet</th><th class="hide-m">1h / 6h</th></tr></thead><tbody>
       ${list.map(r => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(r.c.rarity || "")}${r.c.club ? " · " + esc(r.c.club) : ""}${r.totw ? ' · <span style="color:#eab308">i packs just nu</span>' : ""}</span></td>
-        <td>${fmt(r.c.price)}</td><td><b data-copy="${r.maxSnipe}" style="cursor:pointer">${fmt(r.maxSnipe)}</b>${r.buyNow ? '<br><span class="pos">köp nu</span>' : ""}</td>
-        <td data-copy="${r.maxBid}" style="cursor:pointer">${fmt(r.maxBid)}</td><td>${fmt(r.sell)}</td><td class="pos">${fmt(r.net)}</td><td>${r.roi} %</td>
+        <td>${fmt(r.mkt)}<br><span class="${r.src === "FUTBIN" ? "pos" : "mut"}">${r.src} ${r.srcAge != null ? r.srcAge + " min" : ""}</span>${r.diff != null && Math.abs(r.diff) >= 2 ? `<br><span class="mut">FUT.GG ${fmt(r.c.price)}</span>` : ""}</td><td><b data-copy="${r.maxSnipe}" style="cursor:pointer">${fmt(r.maxSnipe)}</b>${r.buyNow ? '<br><span class="pos">köp nu</span>' : ""}</td>
+        <td data-copy="${r.maxBid}" style="cursor:pointer">${fmt(r.maxBid)}</td><td>${fmt(r.sell)}</td><td class="pos">${fmt(r.net)}<br><span class="mut">${r.roi} %</span></td><td class="pos">${fmt(r.netBid)}</td>
         <td class="hide-m">${r.under > 0 ? "−" + r.under + " %" : "under max"}</td>
         <td>${popRank(r.c.id) ? `<span class="pos">#${popRank(r.c.id)}</span> ` : ""}${r.sph != null ? `<b>${r.sph}</b> sälj/h` : `<span class="mut" title="uppskattning">${Math.round((r.liq || 0) * 100)} %*</span>`}</td>
         <td class="hide-m">${pct(r.c.ch?.["1h"])} ${pct(r.c.ch?.["6h"])}</td></tr>`).join("")}</tbody></table></div>`;
     return h;
   }
   function bindBids() {
+    const cp = $("#calc-p"), cc = $("#calc-c");
+    const redraw = () => { const o = document.createElement("div"); o.innerHTML = calcHtml(); $("#calc-out").innerHTML = o.querySelector("#calc-out").innerHTML;
+      document.querySelectorAll("#calc-out [data-copy]").forEach(el => el.onclick = () => { navigator.clipboard.writeText(el.dataset.copy); el.style.color = "#22c55e"; }); };
+    if (cp) cp.oninput = () => { S.calcPrice = cp.value; redraw(); };
+    if (cc) cc.onchange = () => { S.calcId = cc.value ? +cc.value : null; const r = (S.calcOpts || []).find(x => x.c.id === S.calcId); if (r && !S.calcPrice) { S.calcPrice = r.mkt; cp.value = r.mkt; } redraw(); };
     const bm = $("#bid-marko");
     if (bm) bm.onchange = async () => { S.settings = Object.assign({}, S.settings, { bidSellMode: bm.checked ? "markup" : "median" }); await save("settings", S.settings); render(); };
     const bp = $("#bid-pop");
     if (bp) bp.onchange = () => { S.f.bidPop = bp.checked; save("filters", S.f); render(); };
     const b = $("#bid-copy");
     if (b) b.onclick = () => {
-      const { rows: list } = R.bidList(S.data.cards, S.settings, regime().state, S.pageVerdicts, nameOf, now());
+      const { rows: list } = R.bidList(S.data.cards, S.settings, regime().state, S.pageVerdicts, nameOf, now(), 40, S.futbinPrices, S.data.generated_at);
       const txt = list.map(r => `${r.name} ${r.c.rating || ""} (${r.c.rarity || ""}) – maxbud ${r.maxBid} · max köp nu ${r.maxSnipe} · sälj ${r.sell}`).join("\n");
       navigator.clipboard.writeText(txt).then(() => (b.textContent = "Kopierat ✓"));
     };

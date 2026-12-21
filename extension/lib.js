@@ -28,7 +28,7 @@
     budget: 2000000, reservePct: 25, maxPlayerPct: 5, maxPlayerPctStrong: 7.5, maxTypePct: 30,
     safeMinNet: 500, safeMinRoi: 5, slowMinNet: 1000, slowMinRoi: 1.5, reboundMinNet: 1000, reboundMinRoi: 5,
     bidMinPrice: 5000, bidMaxPrice: 65000, bidMinNet: 1000, bidMinRoi: 5, bidMinLiq: 0.5, bidMaxUnder: 10,
-    bidSkipTotw: true, bidPreset: 2, bidSellMode: "median",
+    bidSkipTotw: true, bidPreset: 2, bidSellMode: "median", liveMaxMin: 30,
     notify: true, notifyMin: "BUY", positionAlerts: true, planAlerts: true, staleMinutes: 75, popularMaxAgeH: 24, indexMaxAgeH: 3,
   };
   // Rekommenderade budinställningar (se README). Skrivs över en gång för äldre sparade inställningar.
@@ -240,10 +240,51 @@
     return price >= 200000 ? Math.round(price * 0.025) : 0;
   }
 
+  // Färskt FUTBIN-pris (sidan du öppnade) går före radarns mätning om det är högst liveMaxMin gammalt.
+  function liveFor(c, fbPrices, now, maxMin, genTs) {
+    const fb = fbPrices && c && fbPrices[c.id];
+    if (!fb || !fb.price || fb.platform === "pc") return null;
+    const seenTs = fb.ts - (fb.updatedMin || 0) * 60000;              // när FUTBIN senast uppdaterade priset
+    const age = (now - seenTs) / 60000;
+    if (age > (maxMin || 30)) return null;
+    const radarTs = genTs ? genTs * 1000 - (c.age_min || 0) * 60000 : null;
+    if (radarTs && radarTs > seenTs) return null;                       // radarns mätning är färskare
+    return { price: fb.price, age: Math.round(age), src: "FUTBIN" };
+  }
+
+  // Snipe-, bud- och säljpris från ett marknadspris. c (historik) är valfri.
+  // markup: max(marknad + påslag, där kortet säljer) men aldrig över p90 – mest vinst som historiken stöder.
+  // median: sälj där kortet säljer, kräv bidMinRoi.
+  function snipeCalc(mkt, c, s) {
+    if (!mkt) return null;
+    // Om priset du ser skiljer från radarns mätning skalas historiken om, så median/p80/p90 hamnar i samma nivå.
+    const k = c && c.price && Math.abs(mkt / c.price - 1) > 0.02 ? mkt / c.price : 1;
+    const h = c ? { med: (c.med24 ?? c.p50) != null ? (c.med24 ?? c.p50) * k : null, p80: c.p80 != null ? c.p80 * k : null, p90: c.p90 != null ? c.p90 * k : null } : {};
+    const base = h.med;
+    let sell, req;
+    if (s.bidSellMode === "markup" || !base) {
+      const mk = markupFor(mkt);
+      if (!mk) return null;
+      sell = roundUp(mkt + mk);
+      if (base) sell = Math.max(sell, roundDown(Math.min(base, h.p80 ?? base)));
+      if (h.p90 && sell > h.p90) sell = roundDown(h.p90);
+      req = s.bidMinNet;
+    } else {
+      sell = roundDown(Math.min(base, h.p80 ?? base));
+      req = Math.max(s.bidMinNet, sell * s.bidMinRoi / 100);
+    }
+    if (!sell) return null;
+    const maxSnipe = maxBuyFor(sell, req);
+    if (!maxSnipe) return null;
+    const maxBid = roundDown(maxSnipe * 0.97);
+    return { sell, maxSnipe, maxBid, net: netProfit(maxSnipe, sell), netBid: netProfit(maxBid, sell),
+      roi: +(netProfit(maxSnipe, sell) / maxSnipe * 100).toFixed(1), under: +((1 - maxSnipe / mkt) * 100).toFixed(1) };
+  }
+
   // ------------------------------------------------------------ snipe- och budlista
   // Kort som handlas ofta, inte faller och där ett köp lite under marknaden ger vinst.
   // Säljpriset är där kortet faktiskt handlas (median senaste 24 h, högst P80).
-  function bidList(cards, s, regimeState, pageVerdicts, nameOf, now, limit = 40) {
+  function bidList(cards, s, regimeState, pageVerdicts, nameOf, now, limit = 40, fbPrices = null, genTs = null) {
     if (regimeState === "MARKET CRASH") return { rows: [], paused: "Marknadskrasch – budlistan är pausad." };
     const maxPrice = Math.min(s.bidMaxPrice, s.budget * s.maxPlayerPct / 100);
     const rows = [];
@@ -263,31 +304,18 @@
       const sph = pv && pv.sph != null ? pv.sph : null;
       const active = sph != null ? sph >= 6 : (c.liq ?? 0) >= s.bidMinLiq;
       if (!active) continue;
-      const base = c.med24 ?? c.p50;
-      let sell, req;
-      if (s.bidSellMode === "markup") {
-        // Markos sätt: lista över marknaden (+påslag), nöj dig med minsta netto. Säljer långsammare.
-        const mk = markupFor(c.price);
-        if (!mk) continue;
-        sell = roundUp(c.price + mk);
-        if (c.p90 && sell > c.p90) sell = roundDown(c.p90);   // aldrig över där kortet faktiskt har legat
-        if (sell <= c.price) continue;
-        req = s.bidMinNet;
-      } else {
-        sell = roundDown(Math.min(base, c.p80 ?? base));
-        req = Math.max(s.bidMinNet, sell * s.bidMinRoi / 100);
-      }
-      if (!sell) continue;
-      const maxSnipe = maxBuyFor(sell, req);
-      if (!maxSnipe) continue;
-      const under = (1 - maxSnipe / c.price) * 100;                       // hur långt under dagens pris
-      if (under > s.bidMaxUnder) continue;                                // orealistiskt långt under
-      const maxBid = roundDown(maxSnipe * 0.97);
-      const net = netProfit(maxSnipe, sell);
+      const live = liveFor(c, fbPrices, now, s.liveMaxMin, genTs);
+      const mkt = live ? live.price : c.price;
+      if (live && (mkt < s.bidMinPrice || mkt > maxPrice)) continue;
+      const k = snipeCalc(mkt, c, s);
+      if (!k) continue;
+      if (k.under > s.bidMaxUnder) continue;                              // orealistiskt långt under
       const activity = sph != null ? Math.min(1, sph / 20) : Math.min(1, c.liq ?? 0);
-      rows.push({ c, name, sell, maxSnipe, maxBid, net, roi: +(net / maxSnipe * 100).toFixed(1),
-        under: +under.toFixed(1), buyNow: c.price <= maxSnipe, sph, liq: c.liq,
-        totw: c.in_packs != null ? c.in_packs : /team of the week/i.test(c.rarity || ""), rank: net * activity * (c.price <= maxSnipe ? 1.5 : 1) });
+      rows.push(Object.assign({ c, name, mkt, src: live ? "FUTBIN" : "FUT.GG", srcAge: live ? live.age : c.age_min,
+        diff: live && c.price ? +((live.price / c.price - 1) * 100).toFixed(1) : null,
+        buyNow: mkt <= k.maxSnipe, sph, liq: c.liq,
+        totw: c.in_packs != null ? c.in_packs : /team of the week/i.test(c.rarity || "") }, k,
+        { rank: k.net * activity * (mkt <= k.maxSnipe ? 1.5 : 1) }));
     }
     rows.sort((a, b) => b.rank - a.rank);
     return { rows: rows.slice(0, limit) };
@@ -382,7 +410,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

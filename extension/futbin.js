@@ -129,6 +129,7 @@
         <div class="kv"><span>Pris FUTBIN (sidan)</span><span>${fmt(fb)} ${p.updatedMin != null ? `<span class="muted">${p.updatedMin} min sedan</span>` : ""}</span></div>
         ${diff != null && Math.abs(diff) >= 3 ? `<div class="warn">FUTBIN och FUT.GG skiljer ${diff > 0 ? "+" : ""}${diff.toFixed(1)} %. FUTBIN:s pris är oftast färskast – ${diff > 0 ? "kortet har troligen stigit sedan mätningen" : "kortet har troligen fallit sedan mätningen"}. Kontrollera på konsolen.</div>` : ""}
         ${fb && best.max_buy && fb <= best.max_buy ? `<div style="color:#4ade80">FUTBIN:s lägsta BIN ligger på eller under max köp.</div>` : ""}
+        ${snipeBox(fb, c, s)}
         ${(best.capsText.concat(best.reasonsText)).length ? `<ul>${best.capsText.concat(best.reasonsText).map(r => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
         <button class="btn" id="watch">Bevaka</button><button class="btn" id="dash">Dashboard</button></section>`;
       body.innerHTML = html;
@@ -142,7 +143,20 @@
       root.getElementById("dash").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#card=" + c.id });
       return;
     }
+    if (p.price && p.platform !== "pc") html += snipeBox(p.price, null, R.withDefaults(await Store.get("settings", {})));
     body.innerHTML = html;
+    root.querySelectorAll("[data-c]").forEach(el => el.onclick = () => copy(el.dataset.c));
+  }
+
+  // Snipe på FUTBIN-priset du ser just nu (marknad + påslag, aldrig över kortets p90).
+  function snipeBox(price, c, s) {
+    if (!price) return "";
+    const k = R.snipeCalc(price, c, Object.assign({}, s, { bidSellMode: "markup" }));
+    if (!k) return `<div class="muted" style="margin-top:6px">Snipe på ${fmt(price)}: ger inte minst ${fmt(s.bidMinNet)} netto.</div>`;
+    return `<div style="margin-top:8px;padding-top:8px;border-top:1px solid #2a3340"><b>Snipe på FUTBIN-priset ${fmt(price)}</b>
+      <div class="nums"><div data-c="${k.maxSnipe}"><small>SNIPA ≤ (kopiera)</small><b>${fmt(k.maxSnipe)}</b></div><div data-c="${k.sell}"><small>LISTA PÅ</small><b>${fmt(k.sell)}</b></div></div>
+      <div class="kv"><span>Maxbud</span><span>${fmt(k.maxBid)}</span></div>
+      <div class="kv"><span>Netto snipe / bud</span><span>${fmt(k.net)} / ${fmt(k.netBid)}</span></div></div>`;
   }
 
   let lastPath = null;
