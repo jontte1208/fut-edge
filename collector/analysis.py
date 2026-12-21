@@ -18,6 +18,8 @@ WINDOW_HOURS = 72            # videons 3-dagarsgraf
 MIN_HOURS_FOR_PATTERN = 24   # under detta: för lite egen historik
 FALLING_TREND_PCT = -8.0     # median sista 24 h vs första 24 h
 NARROW_RANGE = 1.06          # tak/golv under detta = för smalt intervall
+RISE_THEN_DROP_PCT = 12.0    # tak minst så mycket över fönstrets början = spik
+FALLBACK_RECOVERY = 0.5      # utan graf: räkna bara med halva återhämtningen
 
 
 # ---------------------------------------------------------------- prissteg
@@ -125,7 +127,8 @@ def analyse_card(points: list[tuple[int, int | None]], now: int,
         ceiling = percentile(prices, 80)
         mid = median(prices)
         lazy_level = percentile(prices, 95)
-        touches = count_touches(prices, ceiling * 0.99, mid)
+        # reset måste ligga tydligt under taket, annars räknas en platt kurs som många toppar
+        touches = count_touches(prices, ceiling * 0.99, min(mid, ceiling * 0.97))
         trend = None
         if hours >= 48:
             first = [p for t, p in series if t < window_start + 24 * 3600] or prices[:len(prices) // 3]
@@ -138,13 +141,22 @@ def analyse_card(points: list[tuple[int, int | None]], now: int,
             flags.append("SMALT_INTERVALL")
         if touches < 2:
             flags.append("SVAGT_MONSTER")
+        # Uppgång följd av fall: taket är en spik från en nyligen stigande
+        # kurs, inte en nivå kortet brukar återvända till (videon 1:50).
+        early = prices[:max(3, len(prices) // 4)]
+        rise = (ceiling / median(early) - 1) * 100
+        if rise >= RISE_THEN_DROP_PCT and touches < 3:
+            flags.append("EFTER_UPPGANG")
     else:
-        # För lite egen historik: använd priset före 6h-fallet som tak.
+        # För lite egen historik. Priset före 6h-fallet kan vara toppen på en
+        # spik som vi inte ser, så sikta bara på halva återhämtningen.
         basis = "6h_fore_fall"
         flags.append("OVERIFIERAD")
         if momentum_pct is not None and momentum_pct < 0:
             # momentum_pct är räknat på FUT.GG:s eget pris, så använd det som bas
-            ceiling = (momentum_ref or current) / (1 + momentum_pct / 100)
+            ref = momentum_ref or current
+            before = ref / (1 + momentum_pct / 100)
+            ceiling = ref + (before - ref) * FALLBACK_RECOVERY
         else:
             ceiling = current
         floor = min(current, ceiling * (1 - BUY_DISCOUNT))
@@ -170,6 +182,10 @@ def analyse_card(points: list[tuple[int, int | None]], now: int,
         action = "VANTA"
     if basis != "graf" and action == "KOP":
         action = "KOLLA_GRAF"   # utan egen historik: aldrig blind köpsignal
+    if action == "KOP" and ("SVAGT_MONSTER" in flags or "SMALT_INTERVALL" in flags):
+        action = "BEVAKA"       # taket måste ha nåtts minst två gånger, med marginal
+    if "EFTER_UPPGANG" in flags and action in ("KOP", "BEVAKA"):
+        action = "VANTA"        # vänta på att ett nytt intervall bildas
     if "FALLANDE_TREND" in flags:
         action = "UNDVIK"
 
@@ -211,6 +227,8 @@ def preliminary_score(roi: float, touches, trend, flags, current: int, buy_max: 
         s -= 15
     if "SVAGT_MONSTER" in flags or "SMALT_INTERVALL" in flags:
         s -= 10
+    if "EFTER_UPPGANG" in flags:
+        s -= 25
     if "FALLANDE_TREND" in flags:
         s -= 30
     return int(max(0, min(100, round(s))))

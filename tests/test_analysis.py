@@ -103,10 +103,29 @@ class Analyse(unittest.TestCase):
         a = analyse_card([], 1_000_000, current=14_000, momentum_pct=-10.0)
         self.assertEqual(a["basis"], "6h_fore_fall")
         self.assertIn("OVERIFIERAD", a["flags"])
-        self.assertEqual(a["sell"], 15_500)  # 14000/0.9 = 15555 -> 15500
-        self.assertEqual(a["buy_max"], 13_750)
-        b = analyse_card([], 1_000_000, current=13_500, momentum_pct=-10.0, momentum_ref=14_000)
+        # före fallet 15 555; halva återhämtningen ger 14 777 -> 14 750
+        self.assertEqual(a["sell"], 14_750)
+        self.assertEqual(a["buy_max"], 13_250)
+        b = analyse_card([], 1_000_000, current=13_000, momentum_pct=-10.0, momentum_ref=14_000)
         self.assertEqual(b["action"], "KOLLA_GRAF")  # aldrig KOP utan egen graf
+
+    def test_spike_after_rise_is_not_a_buy(self):
+        # Beckham-fallet: jämn uppgång 160K -> 201K på 60 h, sedan fall till 169K
+        rise = [160_000 + int(41_000 * i / 119) for i in range(120)]
+        drop = [201_000 - int(32_000 * i / 23) for i in range(24)]
+        pts = series(rise + drop)
+        a = analyse_card(pts, pts[-1][0], current=169_000)
+        self.assertIn("EFTER_UPPGANG", a["flags"])
+        self.assertNotIn(a["action"], ("KOP", "BEVAKA"))
+        # även om priset rasar vidare blir det aldrig KÖP på en spik
+        b = analyse_card(pts, pts[-1][0], current=150_000)
+        self.assertNotEqual(b["action"], "KOP")
+
+    def test_single_touch_never_buy(self):
+        prices = [14_000] * 100 + [15_500] + [14_000] * 43
+        pts = series(prices)
+        a = analyse_card(pts, pts[-1][0], current=12_000)
+        self.assertNotEqual(a["action"], "KOP")
 
     def test_totw_flag(self):
         a = analyse_card([], 1, 10_000, -12, "Team of the week")

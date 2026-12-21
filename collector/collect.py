@@ -182,7 +182,9 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
             "spark": spark,
             **a,
         })
-    candidates.sort(key=lambda c: (-c["score"], c["mom6h"]))
+    # Kort med egen graf först. Kort utan graf rankas inte, bara efter 6h-fall.
+    candidates.sort(key=lambda c: (c["basis"] != "graf",
+                                   -c["score"] if c["basis"] == "graf" else c["mom6h"]))
 
     hours = (now - h["ts"][0]) / 3600 if h["ts"] else 0
     latest = {

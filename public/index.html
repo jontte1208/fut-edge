@@ -49,6 +49,7 @@
   .foot{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--mute)}
   a{color:var(--blue);text-decoration:none}
   svg.spark{width:100%;height:42px}
+  .sec{grid-column:1/-1;font-size:14px;color:var(--mute);margin:8px 0 0;font-weight:600}
   .empty{grid-column:1/-1;text-align:center;color:var(--mute);padding:40px 0}
 </style>
 </head>
@@ -78,7 +79,8 @@ const LS = {get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.p
             set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
 const ACT = {KOP:"KÖP", BEVAKA:"BEVAKA", KOLLA_GRAF:"KOLLA GRAF", VANTA:"VÄNTA", UNDVIK:"UNDVIK"};
 const FLAG = {
-  OVERIFIERAD:"Under 24 h egen historik: säljmålet är priset före 6h-fallet. Kolla 3-dagarsgrafen innan köp.",
+  OVERIFIERAD:"Ingen egen graf än: säljmålet är halvvägs tillbaka mot priset före 6h-fallet. Kolla 3-dagarsgrafen: har kortet stigit kraftigt innan fallet är det en spik, inte ett tak.",
+  EFTER_UPPGANG:"Kortet steg kraftigt och vände sedan ned. Taket är en spik, inte en nivå det brukar återvända till.",
   TOTW:"TOTW: videon undviker dessa kort.",
   FALLANDE_TREND:"Priset sjunker dag för dag: risk för fallande kniv.",
   SMALT_INTERVALL:"Golv och tak ligger nära varandra: liten marginal.",
@@ -124,13 +126,21 @@ function render(){
   if (hh < 24) html += `<div class="banner">Egen prishistorik byggs upp. Tills 24 h finns räknas säljmålet från priset före 6h-fallet och inget kort får en blind köpsignal. Full grafanalys efter 72 h.</div>`;
   if (d.errors && d.errors.length) html += `<div class="banner err">${d.errors.map(e=>e.replace(/</g,"&lt;")).join("<br>")}</div>`;
   if (!list.length) html += `<div class="empty">Inga kort matchar just nu. Att inte köpa något är också ett svar.</div>`;
+  let group = null;
   for (const c of list) {
+    const g = c.basis === "graf" ? "graf" : "fall";
+    if (g !== group) {
+      group = g;
+      html += g === "graf"
+        ? `<h2 class="sec">Rankade med egen 72 h-graf</h2>`
+        : `<h2 class="sec">Bara 6h-data, ej rankade: kolla grafen själv</h2>`;
+    }
     const pctCls = c.mom6h <= -10 ? "r" : "y";
     html += `<article class="card">
       <div class="head">
         ${c.img ? `<img src="${c.img}" alt="" loading="lazy" onerror="this.remove()">` : ""}
         <div class="t"><div class="name">${c.name} ${c.rating||""}</div>
-          <div class="sub">${c.rarity||""} · score ${c.score}/100</div></div>
+          <div class="sub">${c.rarity||""}${c.basis==="graf" ? ` · score ${c.score}/100` : ""}</div></div>
         <span class="act ${c.action}">${ACT[c.action]||c.action}</span>
       </div>
       <div class="grid">
