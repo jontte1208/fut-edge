@@ -3,6 +3,8 @@
 // spelarsidor) och sparar det lokalt i din Chrome. Gör inga egna anrop mot
 // FUTBIN, klickar inte åt dig och läser inget du inte ser.
 (() => {
+  // Efter en uppdatering av tillägget slutar gamla flikar prata med det: stäng av tyst.
+  const alive = () => { try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; } };
   const R = self.Radar, Store = self.RadarStore;
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = n => (n == null || Number.isNaN(n) ? "–" : Math.round(n).toLocaleString("sv-SE"));
@@ -158,7 +160,8 @@
     }
   }
   // FUTBIN laddar innehåll efter hand: läs efter en stund och vid sidbyte.
-  setInterval(() => {
+  const timer = setInterval(() => {
+    if (!alive()) { clearInterval(timer); host.remove(); return; }
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
       setTimeout(() => run(panel.classList.contains("open")), 2500);

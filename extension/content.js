@@ -2,6 +2,8 @@
 // (graf, Recent Sales, Live Auctions, kortinfo) och din egen FUT EDGE-data.
 // Gör inga egna anrop mot FUT.GG.
 (() => {
+  // Efter en uppdatering av tillägget slutar gamla flikar prata med det: stäng av tyst.
+  const alive = () => { try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; } };
   const FE = self.FutEdge, fmt = FE.fmt;
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const V = { KOP: ["BRA KÖP", "#22c55e", "#052e16"], BEVAKA: ["BEVAKA", "#eab308", "#2a2205"],
@@ -244,7 +246,7 @@
     const hasVerdict = r && r.sell && /graf|försälj/.test(r.basis || "");
     if (!hasVerdict && !(sa && sa.count >= 5)) return;
     const key = [id, r && r.verdict, r && r.buyMax, r && r.sell, sa && sa.count, sa && sa.perHour].join(":");
-    if (key === lastSaved) return;
+    if (key === lastSaved || !alive()) return;
     lastSaved = key;
     chrome.storage.local.get({ pageVerdicts: {} }).then(({ pageVerdicts }) => {
       const prev = pageVerdicts[id] || {};
@@ -303,7 +305,8 @@
     Promise.all([loadData(), loadCards()]).then(markTiles);
     if (autoOpen && itemId()) toggle(true);
   });
-  setInterval(() => {
+  const timer = setInterval(() => {
+    if (!alive()) { clearInterval(timer); host.remove(); return; }
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
       if (isOpen()) refresh(); else markTiles();
