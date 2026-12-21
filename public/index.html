@@ -160,7 +160,7 @@ function render(){
       ${spark(c.spark)}
       ${c.flags.length ? `<div class="flags">${c.flags.map(f=>`<span><b>!</b> ${FLAG[f]||f}</span>`).join("")}</div>` : ""}
       <div class="foot"><span>Grund: ${c.basis==="graf" ? `egen graf (${fmt(c.history_hours)} h)` : "6h före fallet"}</span>
-        <a href="${c.url}" target="_blank" rel="noopener">FUT.GG ↗</a></div>
+        <a href="${c.url}#prices" target="_blank" rel="noopener">Graf på FUT.GG ↗</a></div>
     </article>`;
   }
   $("#list").innerHTML = html;
