@@ -15,15 +15,16 @@
 </head>
 <body>
 <h1>FUT <span>EDGE</span></h1>
-<label for="apiUrl">Din Vercel-adress</label>
-<input id="apiUrl" placeholder="https://fut-edge.vercel.app">
-<label for="key">Dashboard-nyckel (DASHBOARD_KEY)</label>
-<input id="key" type="password" autocomplete="off">
+<p>Köpbeskedet på kortsidor fungerar utan inställningar. Token behövs bara för kandidatlistan, FE-etiketterna och marknadsläget.</p>
+<label for="ghToken">GitHub-token (fine-grained, bara repot fut-edge, Contents: Read-only)</label>
+<input id="ghToken" type="password" autocomplete="off" placeholder="github_pat_…">
+<label for="repo">Repo</label>
+<input id="repo" placeholder="jontte1208/fut-edge">
 <label for="budget">Budget i coins (max kortpris blir budget / 5)</label>
 <input id="budget" type="number" inputmode="numeric" placeholder="500000">
 <label style="display:flex;gap:8px;align-items:center;color:#e6edf3"><input id="autoOpen" type="checkbox" style="width:auto"> Öppna panelen automatiskt på kortsidor</label>
 <button id="save">Spara</button><span id="ok"></span>
-<p>Tillägget läser bara det som visas på fut.gg-sidan du själv har öppen och din egen FUT EDGE-data. Det gör inga anrop mot FUT.GG och rör aldrig ditt EA-konto.</p>
+<p>Token sparas bara i din Chrome. Tillägget läser sidan du själv har öppen på fut.gg och din egen data på GitHub. Det gör inga anrop mot FUT.GG och rör aldrig ditt EA-konto.</p>
 <script src="options.js"></script>
 </body>
 </html>
