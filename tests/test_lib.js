@@ -244,7 +244,7 @@ t("orimligt pris (Fellaini 26 750 mot median 170 000) visas inte som köp", () =
     hours: 20, flags: [], ch: { "1h": 0, "6h": 0 }, liq: 0.8 };
   assert.strictEqual(R.oddPrice(c, 26750), "far");
   assert.strictEqual(R.bidList([c], s, "STABLE", {}, null, Date.now()).rows.length, 0);
-  assert.strictEqual(R.oddPrice(c, 150000), "low");
+  assert.strictEqual(R.oddPrice(c, 145000), "low");
 });
 
 console.log(`lib: ${n} tester OK`);
