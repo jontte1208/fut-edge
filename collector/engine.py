@@ -249,6 +249,10 @@ def strategy_safe(s: dict, cfg: dict, adj: dict) -> dict:
         reasons.append(f"fallande trend {s['trend']} %")
     if s["range_pct"] is not None and s["range_pct"] > 40:
         reasons.append("för stora svängningar för säker flip")
+    if (s["ch"]["6h"] or 0) <= -5 or (s["ch"]["1h"] or 0) < -1:
+        reasons.append("pågående prisfall (se REBOUND i stället)")
+    if s["flags"]:
+        reasons.append("avvikande prisdata")
     if not out["max_buy"]:
         reasons.append("ingen marginal efter skatt")
     out.update({"key": "safe", "label": "SAFE FLIP", "valid": not reasons, "reasons": reasons,
