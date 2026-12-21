@@ -1,0 +1,11 @@
+{
+  "name": "fut-edge",
+  "private": true,
+  "description": "FC27 Trading Radar – tester för tillägget",
+  "scripts": {
+    "test": "python3 -m unittest discover -s tests && node tests/test_extension.js && node tests/test_lib.js && node tests/test_futbin.js"
+  },
+  "devDependencies": {
+    "jsdom": "^24.1.0"
+  }
+}

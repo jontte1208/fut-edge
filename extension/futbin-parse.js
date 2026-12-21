@@ -1,0 +1,145 @@
+// Läser FUTBIN-sidor som du själv har öppnat (bara synligt innehåll).
+// Fristående från panelen så att det kan testas med Node + jsdom.
+(function (root) {
+  "use strict";
+  const R = root.Radar || (typeof require !== "undefined" ? require("./lib.js") : null);
+
+  // Varje textnod blir en rad. Fungerar likadant i Chrome och i tester (jsdom),
+  // och påverkas inte av hur sidan radbryter.
+  function textLines(el) {
+    const out = [];
+    if (!el) return out;
+    const doc = el.ownerDocument || el;
+    const w = doc.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
+    let n;
+    while ((n = w.nextNode())) {
+      const p = n.parentElement;
+      if (p && /^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName)) continue;
+      const t = n.nodeValue.replace(/\s+/g, " ").trim();
+      if (t) out.push(t);
+    }
+    return out;
+  }
+  const txt = el => textLines(el).join("\n");
+  // ---------------------------------------------------------- sidtyp
+  const pageType = p => {
+    if (/^\/(\d{2}\/)?popular\/?$/.test(p)) return "popular";
+    if (/^\/(\d{2}\/)?market(\/[^/]*)?\/?$/.test(p)) return "market";
+    if (/^\/\d{2}\/player\/\d+/.test(p)) return "player";
+    return null;
+  };
+  const futbinIdOf = href => Number((String(href).match(/\/player\/(\d+)/) || [])[1]) || null;
+
+  // ---------------------------------------------------------- läsare
+  function imgsOf(el) {
+    return [...el.querySelectorAll("img")].map(i => i.currentSrc || i.getAttribute("src") || i.getAttribute("data-src") || "");
+  }
+  function versionFromImgs(srcs) {
+    for (let s of srcs) {
+      try { s = decodeURIComponent(s); } catch (e) { /* */ }
+      const m = s.match(/\/cards\/(?:hd\/)?(?:\d+_)?([a-z0-9_]+)\.png/i);
+      if (m) return m[1].replace(/_/g, " ");
+    }
+    return null;
+  }
+
+  function readTile(a, origin) {
+    const lines = textLines(a);
+    const price = lines.length && /^\d[\d.,]*\s*[KkMm]?$/.test(lines[0]) ? R.parseCoins(lines[0]) : null;
+    const titled = a.querySelector("[title]");
+    const name = titled ? titled.getAttribute("title") : null;
+    let rating = null;
+    if (titled) {
+      const r = textLines(titled).find(s => /^\d{2}$/.test(s));
+      rating = r ? Number(r) : null;
+    }
+    const srcs = imgsOf(a);
+    const eaId = srcs.map(R.eaIdFromImg).find(Boolean) || null;
+    const pct = (txt(a).match(/(-?\d+(?:\.\d+)?)%/) || [])[1];
+    return { futbinId: futbinIdOf(a.getAttribute("href")), url: new URL(a.getAttribute("href"), origin).href,
+      name, rating, price, eaId, version: versionFromImgs(srcs), pct: pct != null ? Number(pct) : null };
+  }
+
+  const playerLinks = scope => [...scope.querySelectorAll('a[href*="/player/"]')].filter(a => futbinIdOf(a.getAttribute("href")));
+
+  function readPopular(document, origin) {
+    const main = document.querySelector("main main") || document.querySelector("main") || document.body;
+    const seen = new Set(), items = [];
+    for (const a of playerLinks(main)) {
+      const t = readTile(a, origin);
+      if (!t.futbinId || seen.has(t.futbinId) || !t.price) continue;
+      seen.add(t.futbinId);
+      const tile = a.parentElement;
+      const extra = tile ? [...tile.childNodes].filter(n => n !== a).map(n => n.textContent).join(" ") : "";
+      const votes = Number((extra.match(/(\d[\d,]*)/) || [])[1]?.replace(/,/g, "")) || null;
+      items.push(Object.assign(t, { rank: items.length + 1, votes }));
+    }
+    return items;
+  }
+
+  function signFrom(el, document) {
+    const html = (el.innerHTML || "").toLowerCase();
+    if (/down|red|neg|minus|decrease/.test(html)) return -1;
+    if (/up|green|pos|increase/.test(html)) return 1;
+    const view = document.defaultView;
+    const m = view && view.getComputedStyle ? (view.getComputedStyle(el.querySelector("*") || el).color || "").match(/\d+/g) : null;
+    if (m) { const [r, g] = m.map(Number); if (r > g + 40) return -1; if (g > r + 40) return 1; }
+    return 1;
+  }
+
+  function readMarket(document, origin) {
+    const indices = [];
+    for (const tr of document.querySelectorAll("table tr")) {
+      const td = tr.querySelectorAll("td");
+      if (td.length < 3) continue;
+      const name = txt(td[0]).replace(/\n/g, " ").trim();
+      if (!/^Index/i.test(name)) continue;
+      const last = parseFloat(txt(td[1]).replace(",", "."));
+      const ch = parseFloat(txt(td[2]).replace(/[^\d.]/g, ""));
+      if (!Number.isNaN(last) && !Number.isNaN(ch)) indices.push({ name, last, change: +(signFrom(td[2], document) * ch).toFixed(2) });
+    }
+    // Rubriksiffran för Index 100 har tecken i texten (t.ex. "-1.87%")
+    const head = txt(document.body).match(/Index 100[\s\S]{0,200}?(-?\d+\.\d+)\s*\n\s*([+-]?\d+\.\d+)%/);
+    const i100 = indices.find(x => x.name === "Index 100");
+    if (head && i100) i100.change = Number(head[2]);
+    const listUnder = label => {
+      const h = [...document.querySelectorAll("div,span,h2,h3,h4")].find(e => e.childElementCount === 0 && e.textContent.trim() === label);
+      if (!h) return [];
+      let box = h.parentElement;
+      for (let i = 0; i < 3 && box && playerLinks(box).length === 0; i++) box = box.parentElement;
+      return box ? playerLinks(box).map(a => readTile(a, origin)).slice(0, 30) : [];
+    };
+    return { indices, gainers: listUnder("Top Gainers"), losers: listUnder("Top Losers").map(t => ({ ...t, pct: t.pct != null ? -Math.abs(t.pct) : null })) };
+  }
+
+  function readPlayer(document, location) {
+    const out = { futbinId: futbinIdOf(location.pathname), url: location.href.split("#")[0] };
+    const leaf = [...document.querySelectorAll("div,span")].find(e => e.childElementCount === 0 && /^Price Updated/i.test(e.textContent.trim()));
+    let box = leaf;
+    while (box && !/Trend:/.test(txt(box))) box = box.parentElement;
+    const text = box ? txt(box) : "";
+    // Bara rader som är rena tal (priser). Trendraden "(-300)" och procent räknas inte.
+    const nums = textLines(box).filter(l => /^\d{1,3}(?:,\d{3})+$|^\d{3,7}$/.test(l)).map(l => Number(l.replace(/,/g, "")));
+    out.price = nums[0] || null;
+    out.lowest = nums.slice(1, 5);
+    const tr = text.match(/Trend:\s*(-?[\d.]+)%\s*\(([-+]?[\d.,]+[KM]?)\)/i);
+    out.trendPct = tr ? Number(tr[1]) : null;
+    const rg = (box && box.parentElement ? txt(box.parentElement) : text).match(/Price Range:\s*([\d,]+)\s*-\s*([\d,]+)/i);
+    out.range = rg ? [Number(rg[1].replace(/,/g, "")), Number(rg[2].replace(/,/g, ""))] : null;
+    out.updatedMin = R.parseAgoMin((text.match(/Price Updated:\s*([^\n]+)/i) || [])[1]);
+    const alts = [...document.querySelectorAll('[aria-label="Platform Button"] img')].map(i => (i.alt || "").toLowerCase());
+    out.platform = alts.includes("pc") ? "pc" : alts.length ? "console" : null;
+    const v = document.querySelector('a[href*="players?version="]');
+    out.version = v ? txt(v).replace(/\n/g, " ").trim() : null;
+    out.rating = Number(((document.title || "").match(/ - (\d{2}) - /) || [])[1]) || null;
+    out.name = txt(document.querySelector("h1")).replace(/\n/g, " ").split(" - ")[0].trim() || null;
+    const mainCard = document.querySelector("main [title] img") ? document.querySelector("main [title]") : document.querySelector("main");
+    out.eaId = imgsOf(mainCard || document).map(R.eaIdFromImg).find(Boolean) || null;
+    return out;
+  }
+
+
+  const api = { textLines, pageType, readTile, readPopular, readMarket, readPlayer, versionFromImgs };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.FutbinParse = api;
+})(typeof self !== "undefined" ? self : this);

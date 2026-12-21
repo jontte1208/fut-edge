@@ -148,6 +148,27 @@
   }
   const own = id => data && (data.candidates || []).find(c => String(c.id) === String(id));
 
+  // Radarns besked (tre strategier, score, pålitlighet) från cards.json
+  let cards = null, rset = null, rpop = null;
+  async function loadCards() {
+    const r = await chrome.runtime.sendMessage({ type: "getFile", file: "cards.json" }).catch(() => null);
+    if (r && r.data) cards = r.data;
+    const st = await chrome.storage.local.get({ settings: {}, futbinPopular: null });
+    rset = self.Radar.withDefaults(st.settings); rpop = st.futbinPopular;
+  }
+  const SC = { "STRONG BUY": "#22c55e", BUY: "#4ade80", WATCH: "#eab308", "HOLD/WAIT": "#94a3b8", AVOID: "#ef4444" };
+  function radarHtml(id) {
+    if (!cards) return "";
+    const c = cards.cards.find(x => String(x.id) === String(id));
+    if (!c) return `<div class="muted" style="margin-bottom:8px">Radar: kortet finns inte i din egen prishistorik.</div>`;
+    const { best } = self.Radar.bestFor(c, cards.texts, rset, rpop, cards.regime.state, Date.now());
+    const name = { safe: "SAFE FLIP", slow: "SLOW FLIP", rebound: "REBOUND" }[best.key];
+    return `<div style="background:#121821;border-radius:10px;padding:8px 10px;margin-bottom:10px">
+      <div><b style="color:${SC[best.signal]}">Radar: ${best.signal}</b> <span class="muted">${name} · score ${best.score} · data ${c.rel_label}</span></div>
+      <div class="p" style="margin-top:3px">Max köp ${fmt(best.max_buy)} · sälj ${fmt(best.sell)} · netto ${fmt(best.net)}</div>
+      <button class="btn" id="dash" data-id="${c.id}">Mer i dashboarden</button></div>`;
+  }
+
   // ---------------------------------------------------------- kortet du tittar på
   function renderCard() {
     const el = root.querySelector("#card"), id = itemId();
@@ -166,7 +187,7 @@
       market: data && data.market,
     });
     const [vt, vc, vb] = V[r.verdict] || V.OKAND;
-    let html = `<div class="verdict" style="background:${vb};border:1px solid ${vc}55">
+    let html = radarHtml(id) + `<div class="verdict" style="background:${vb};border:1px solid ${vc}55">
       <div class="v" style="color:${vc}">${vt}</div><div class="r">${esc(r.reason)}</div></div>`;
     if (r.sell) {
       html += `<div class="nums">
@@ -184,6 +205,7 @@
     html += `<button class="btn" id="d3">Visa 3 Days-grafen</button>`;
     el.innerHTML = html;
     const b = root.querySelector("#d3"); if (b) b.onclick = clickThreeDays;
+    const d = root.querySelector("#dash"); if (d) d.onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#card=" + d.dataset.id });
   }
 
   // ---------------------------------------------------------- kandidatlistan
@@ -217,7 +239,7 @@
     }
   }
 
-  async function refresh() { await renderCands(); renderCard(); markTiles(); }
+  async function refresh() { await Promise.all([renderCands(), loadCards()]); renderCard(); markTiles(); }
 
   // fut.gg byter sida utan omladdning: följ adressen, läs om när innehållet laddats
   let lastPath = location.pathname;

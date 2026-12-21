@@ -9,6 +9,7 @@ on:
     paths:
       - "collector/**"
       - "tests/**"
+      - "extension/**"
       - ".github/workflows/**"
 
 permissions:
@@ -21,7 +22,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -33,10 +34,15 @@ jobs:
           fi
 
       - name: Kör tester
-        run: python3 -m unittest discover -s tests && node tests/test_extension.js
+        run: |
+          npm install --no-audit --no-fund --silent
+          npm test
 
       - name: Samla och analysera
-        run: python3 collector/collect.py --data-dir data
+        run: |
+          # Backtest var 6:e timme (tar längre tid)
+          if [ $(( $(date -u +%H) % 6 )) -eq 0 ] && [ "$(date -u +%M)" -lt 30 ]; then BT=--backtest; else BT=; fi
+          python3 collector/collect.py --data-dir data $BT
 
       - name: Publicera till gren "data"
         env:

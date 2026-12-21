@@ -1,0 +1,515 @@
+// FC27 Trading Radar – dashboard (tillägget och mobilsidan).
+(() => {
+  "use strict";
+  const R = self.Radar, Store = self.RadarStore, fetchData = self.RadarFetch;
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmt = n => (n == null || Number.isNaN(+n) ? "–" : Math.round(n).toLocaleString("sv-SE"));
+  const pct = (n, d = 1) => (n == null ? '<span class="mut">–</span>' : `<span class="${n > 0 ? "pos" : n < 0 ? "neg" : ""}">${n > 0 ? "+" : ""}${(+n).toFixed(d)} %</span>`);
+  const sigCls = s => "s-" + String(s).split(/[ /]/)[0];
+  const sigTag = s => `<span class="sig ${sigCls(s)}">${esc(s)}</span>`;
+  const STRAT = { safe: "SAFE FLIP", slow: "SLOW FLIP", rebound: "REBOUND" };
+  const REGC = { BULLISH: "#4ade80", STABLE: "#93c5fd", VOLATILE: "#eab308", "MARKET CRASH": "#ef4444", "OKÄNT": "#94a3b8" };
+
+  const S = {
+    data: null, paper: null, err: null, settings: R.withDefaults({}), positions: [], watchlist: [],
+    pop: null, market: null, futbinMap: {}, futbinPrices: {},
+    view: "top", sort: { key: "rank", dir: 1 }, sel: null, logFor: null,
+    f: { q: "", strat: "best", minSig: "HOLD/WAIT", min: "", max: "", buyNow: false, popular: false, named: true, group: "" },
+  };
+
+  // ---------------------------------------------------------- data
+  async function loadLocal() {
+    S.settings = R.withDefaults(await Store.get("settings", {}));
+    S.positions = await Store.get("positions", []);
+    S.watchlist = await Store.get("watchlist", []);
+    S.pop = await Store.get("futbinPopular", null);
+    S.market = await Store.get("futbinMarket", null);
+    S.futbinMap = await Store.get("futbinMap", {});
+    S.futbinPrices = await Store.get("futbinPrices", {});
+    S.f = Object.assign(S.f, await Store.get("filters", {}));
+  }
+  async function load(force) {
+    await loadLocal();
+    try { S.data = await fetchData("cards.json", force); S.err = null; } catch (e) { S.err = e.message; }
+    render();
+  }
+  const save = (k, v) => Store.set(k, v);
+
+  const now = () => Date.now();
+  const ageMin = () => (S.data ? Math.round((now() / 1000 - S.data.last_snapshot) / 60) : null);
+  const stale = () => ageMin() != null && ageMin() > S.settings.staleMinutes;
+
+  function regime() {
+    const base = S.data ? S.data.regime : { state: "OKÄNT", reason: "ingen data" };
+    let state = base.state, note = null;
+    const m = S.market;
+    if (m && (now() - m.ts) / 3600000 <= S.settings.indexMaxAgeH) {
+      const i = (m.indices || []).find(x => x.name === "Index 100");
+      if (i) {
+        note = `FUTBIN Index 100 ${i.change > 0 ? "+" : ""}${i.change} %`;
+        if (i.change <= -5) state = "MARKET CRASH";
+        else if (i.change <= -3 && (state === "STABLE" || state === "BULLISH")) state = "VOLATILE";
+      }
+    }
+    return Object.assign({}, base, { state, note });
+  }
+
+  const popName = id => {
+    const it = S.pop && S.pop.items.find(x => String(x.eaId) === String(id));
+    return it ? it.name : null;
+  };
+  const nameOf = c => c.name || popName(c.id) || `Kort #${c.id}`;
+  const fbUrl = c => (S.futbinMap[c.id] && S.futbinMap[c.id].url) || `https://www.futbin.com/players?search=${encodeURIComponent(c.name || popName(c.id) || "")}`;
+  const realized = () => R.stats(S.positions, () => null, now()).realized;
+
+  function rowFor(c, reg) {
+    const r = R.bestFor(c, S.data.texts, S.settings, S.pop, reg.state, now());
+    let st = S.f.strat !== "best" ? r.strategies.find(x => x.key === S.f.strat) : r.best;
+    st = Object.assign({}, st, { capsText: st.capsText.slice() });
+    if (stale() && R.isBuy(st.signal)) { st.signal = "WATCH"; st.capsText.push("datan är för gammal – inga köpsignaler"); }
+    const buy = st.buy_now ? st.rec_buy : st.max_buy;
+    const q = R.maxQty(buy, st.signal, c.group, c.id, S.settings, S.positions, reg.state, realized());
+    return { c, st, all: r.strategies, popRank: r.popRank, qty: q, risk: R.riskOf(c, reg.state), name: nameOf(c) };
+  }
+
+  function rows() {
+    if (!S.data) return [];
+    const reg = regime(), f = S.f, minR = R.SIG_RANK[f.minSig] ?? 0;
+    let out = S.data.cards.filter(c => !f.named || c.name || popName(c.id)).map(c => rowFor(c, reg));
+    out = out.filter(r => R.SIG_RANK[r.st.signal] >= minR
+      && (!f.q || r.name.toLowerCase().includes(f.q.toLowerCase()))
+      && (!f.min || r.c.price >= +f.min) && (!f.max || r.c.price <= +f.max)
+      && (!f.buyNow || r.st.buy_now) && (!f.popular || r.popRank != null)
+      && (!f.group || r.c.group === f.group));
+    out.sort((a, b) => (R.SIG_RANK[b.st.signal] - R.SIG_RANK[a.st.signal]) || ((b.c.reliability >= 45) - (a.c.reliability >= 45)) || (b.st.score - a.st.score));
+    out.forEach((r, i) => (r.rank = i + 1));
+    const k = S.sort.key, d = S.sort.dir;
+    const val = {
+      rank: r => r.rank, name: r => r.name, price: r => r.c.price, max_buy: r => r.st.max_buy || 0, rec: r => r.st.rec_buy || 0,
+      sell: r => r.st.sell || 0, net: r => r.st.net || 0, roi: r => r.st.roi || 0, ch30: r => r.c.ch?.["30m"] ?? -999,
+      ch1: r => r.c.ch?.["1h"] ?? -999, ch24: r => r.c.ch?.["24h"] ?? -999, pop: r => r.popRank ?? 999,
+      risk: r => ({ "LÅG": 0, MEDEL: 1, "HÖG": 2 })[r.risk.level], score: r => r.st.score, qty: r => r.qty.qty, sig: r => R.SIG_RANK[r.st.signal],
+    }[k] || (r => r.rank);
+    out.sort((a, b) => { const x = val(a), y = val(b); return (x > y ? 1 : x < y ? -1 : 0) * d; });
+    return out;
+  }
+
+  // ---------------------------------------------------------- huvud
+  function header() {
+    const reg = regime();
+    const el = $("#regime");
+    el.textContent = reg.state + (reg.note ? " · " + reg.note : "");
+    el.style.color = REGC[reg.state]; el.title = reg.reason || "";
+    const a = ageMin();
+    $("#updated").innerHTML = a == null ? "" : `Senaste mätning ${a} min sedan · ${fmt(S.data.cards.length)} kort · ${S.data.history_hours} h historik`;
+    document.querySelectorAll("#nav a").forEach(x => x.classList.toggle("on", x.getAttribute("href") === "#" + tab()));
+  }
+
+  function banners() {
+    let h = "";
+    if (S.err) h += `<div class="banner err">${esc(S.err)}${Store.inExtension ? ' – se <a href="#settings">Inställningar</a>.' : ""}</div>`;
+    if (stale()) h += `<div class="banner err">Datan är ${ageMin()} min gammal. Inga köpsignaler visas förrän insamlingen har gått igen.</div>`;
+    const reg = regime();
+    if (reg.state === "MARKET CRASH") h += `<div class="banner err">Marknadskrasch: köpsignaler pausade, max antal satt till 0. ${esc(reg.reason || "")}</div>`;
+    else if (reg.state === "VOLATILE") h += `<div class="banner warn">Volatil marknad: högre vinstkrav (+2 %) och halverat antal per spelare.</div>`;
+    if (S.data && S.data.history_hours < 24) h += `<div class="banner info">Egen historik: ${S.data.history_hours} h. REBOUND kräver 24 h och full pålitlighet kräver 72 h – fram till dess blir det få köpsignaler, med flit.</div>`;
+    if (S.data && S.data.window && !S.data.window.buy_ok) h += `<div class="banner warn">${esc(S.data.window.label)}</div>`;
+    return h;
+  }
+
+  function kpis() {
+    const st = R.stats(S.positions, id => currentPrice(id), now());
+    const cap = R.capital(S.settings, S.positions, st.realized);
+    const k = (l, v, i = "") => `<div class="kpi"><small>${l}</small><b>${v}</b>${i ? `<i>${i}</i>` : ""}</div>`;
+    return `<div class="kpis">${k("Budget", fmt(cap.bank), `reserv ${fmt(cap.reserve)} (${S.settings.reservePct} %)`)}
+      ${k("Tillgängligt", fmt(cap.available), `investerat ${fmt(cap.invested)}`)}
+      ${k("Öppna positioner", st.open, `orealiserat ${fmt(st.unrealized)}`)}
+      ${k("Vinst idag", `<span class="${st.today >= 0 ? "pos" : "neg"}">${fmt(st.today)}</span>`, `7 dagar ${fmt(st.week)}`)}
+      ${k("Köpsignaler", S.data ? rowsCount() : "–", "BUY + STRONG BUY")}
+      ${k("Paper trading", S.data && S.data.paper && S.data.paper.closed ? `${S.data.paper.win_rate} %` : "–", S.data && S.data.paper ? `${S.data.paper.closed || 0} avslutade` : "")}</div>`;
+  }
+  let _cnt = null;
+  const rowsCount = () => _cnt ?? "–";
+  const currentPrice = id => { const c = S.data && S.data.cards.find(x => String(x.id) === String(id)); return c ? c.price : null; };
+
+  // ---------------------------------------------------------- radar
+  function filtersHtml(showView) {
+    const f = S.f;
+    const groups = S.data ? [...new Set(S.data.cards.map(c => c.group).filter(Boolean))].sort() : [];
+    return `<details class="fbox"${window.innerWidth > 640 ? " open" : ""}><summary class="mut">Filter</summary><div class="filters">
+      ${showView ? `<select id="f-view"><option value="top"${S.view === "top" ? " selected" : ""}>Topp 10</option><option value="all"${S.view === "all" ? " selected" : ""}>Alla</option></select>` : ""}
+      <input id="f-q" placeholder="Sök spelare" value="${esc(f.q)}">
+      <select id="f-strat">${["best", "safe", "slow", "rebound"].map(k => `<option value="${k}"${f.strat === k ? " selected" : ""}>${k === "best" ? "Bästa strategi" : STRAT[k]}</option>`).join("")}</select>
+      <select id="f-minSig">${["STRONG BUY", "BUY", "WATCH", "HOLD/WAIT", "AVOID"].map(k => `<option${f.minSig === k ? " selected" : ""}>${k}</option>`).join("")}</select>
+      <input id="f-min" type="number" placeholder="Pris från" value="${esc(f.min)}"><input id="f-max" type="number" placeholder="Pris till" value="${esc(f.max)}">
+      <select id="f-group"><option value="">Alla korttyper</option>${groups.map(g => `<option${f.group === g ? " selected" : ""}>${esc(g)}</option>`).join("")}</select>
+      <label><input type="checkbox" id="f-buyNow"${f.buyNow ? " checked" : ""}>Köp nu</label>
+      <label><input type="checkbox" id="f-popular"${f.popular ? " checked" : ""}>Bara populära</label>
+      <label><input type="checkbox" id="f-named"${f.named ? " checked" : ""}>Bara kända namn</label></div></details>`;
+  }
+  function bindFilters() {
+    const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+    for (const k of ["q", "min", "max"]) on("#f-" + k, "change", e => { S.f[k] = e.target.value; save("filters", S.f); render(); });
+    for (const k of ["strat", "minSig", "group"]) on("#f-" + k, "change", e => { S.f[k] = e.target.value; save("filters", S.f); render(); });
+    for (const k of ["buyNow", "popular", "named"]) on("#f-" + k, "change", e => { S.f[k] = e.target.checked; save("filters", S.f); render(); });
+    on("#f-view", "change", e => { S.view = e.target.value; render(); });
+  }
+
+  const COLS = [["rank", "#", ""], ["name", "Spelare", "l"], ["price", "Pris"], ["max_buy", "Max köp"], ["rec", "Rek. köp", "hide-m"],
+    ["sell", "Sälj"], ["net", "Netto"], ["roi", "ROI"], ["ch30", "30m*", "hide-m"], ["ch1", "1h", "hide-m"], ["ch24", "24h", "hide-m"],
+    ["pop", "Pop", "hide-m"], ["risk", "Risk", "hide-m"], ["score", "Score"], ["qty", "Antal", "hide-m"], ["sig", "Signal"]];
+
+  function table(list) {
+    if (!list.length) return `<div class="card mut">Inga kort matchar. Sänk minsta signal eller ändra filtren.</div>`;
+    const watched = new Set(S.watchlist.map(w => String(w.eaId)));
+    return `<div class="tw radar"><table><thead><tr><th></th>${COLS.map(([k, l, c]) => `<th data-k="${k}" class="${c || ""}">${l}${S.sort.key === k ? (S.sort.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>
+      ${list.map(r => { const c = r.c, st = r.st; return `<tr data-id="${c.id}" class="${S.sel === c.id ? "sel" : ""}">
+        <td><span class="star${watched.has(String(c.id)) ? " on" : ""}" data-star="${c.id}">★</span></td>
+        <td>${r.rank}</td>
+        <td class="l"><b>${esc(r.name)}</b> ${c.rating || ""}<br><span class="mut">${esc(c.rarity || "")} · ${STRAT[st.key]}</span></td>
+        <td>${fmt(c.price)}</td><td><b>${fmt(st.max_buy)}</b></td><td class="hide-m">${st.buy_now ? fmt(st.rec_buy) : `<span class="mut">snipa</span>`}</td>
+        <td>${fmt(st.sell)}</td><td class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</td><td>${st.roi != null ? st.roi.toFixed(1) + " %" : "–"}</td>
+        <td class="hide-m">${pct(c.ch?.["30m"])}</td><td class="hide-m">${pct(c.ch?.["1h"])}</td><td class="hide-m">${pct(c.ch?.["24h"])}</td>
+        <td class="hide-m">${r.popRank ? "#" + r.popRank : '<span class="mut">–</span>'}</td>
+        <td class="hide-m r-${r.risk.level}">${r.risk.level}</td><td><b>${st.score}</b><br><span class="mut">${c.rel_label}</span></td>
+        <td class="hide-m">${r.qty.qty}</td><td>${sigTag(st.signal)}</td></tr>`; }).join("")}
+      </tbody></table></div>
+      <div class="mlist">${list.map(r => { const c = r.c, st = r.st; return `<div class="mrow${S.sel === c.id ? " sel" : ""}" data-id="${c.id}">
+        <div class="mtop"><span><b>${esc(r.name)}</b> ${c.rating || ""} <span class="mut">${esc(c.rarity || "")}</span></span>${sigTag(st.signal)}</div>
+        <div class="mgrid"><div><small>Pris</small>${fmt(c.price)}</div><div><small>Max köp</small><b>${fmt(st.max_buy)}</b></div>
+        <div><small>Sälj</small>${fmt(st.sell)}</div><div><small>Netto</small><span class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</span></div></div>
+        <div class="mut">${STRAT[st.key]} · score ${st.score} · ${c.rel_label} · ${st.buy_now ? "köp nu" : "snipa"} · 1h ${c.ch?.["1h"] ?? "–"} %</div></div>`; }).join("")}</div>
+      <div class="note" style="margin-top:6px">*Mätningar sker ungefär var 30:e minut, därför visas 30 min i stället för 15 min. Score är ett viktat betyg 0–100, ingen sannolikhet. Pålitlighet (HÖG/MEDEL/LÅG) visas under score.</div>`;
+  }
+
+  function bindTable() {
+    document.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => {
+      const k = th.dataset.k; S.sort = { key: k, dir: S.sort.key === k ? -S.sort.dir : (k === "rank" || k === "name" || k === "pop" || k === "risk" ? 1 : -1) }; render();
+    });
+    document.querySelectorAll("tbody tr[data-id], .mrow[data-id]").forEach(tr => tr.onclick = e => {
+      if (e.target.dataset.star) return toggleWatch(+e.target.dataset.star);
+      S.sel = S.sel === +tr.dataset.id ? null : +tr.dataset.id; S.logFor = null; render();
+      if (S.sel) window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  }
+
+  async function toggleWatch(id) {
+    const i = S.watchlist.findIndex(w => String(w.eaId) === String(id));
+    if (i >= 0) S.watchlist.splice(i, 1);
+    else {
+      const c = S.data.cards.find(x => x.id === id);
+      const r = rowFor(c, regime());
+      S.watchlist.push({ eaId: id, name: nameOf(c), target: r.st.max_buy || null, added: now() });
+    }
+    await save("watchlist", S.watchlist); render();
+  }
+
+  // ---------------------------------------------------------- graf
+  function chart(c, st) {
+    const p = c.spark || [];
+    if (p.length < 3) return `<div class="mut">Ingen graf ännu.</div>`;
+    const W = 520, H = 170, pad = 34;
+    const lines = [["golv P10", c.p10, "#64748b"], ["tak P80", c.p80, "#94a3b8"], ["max köp", st.max_buy, "#38bdf8"], ["sälj", st.sell, "#22c55e"]].filter(x => x[1]);
+    const vals = p.concat(lines.map(x => x[1]));
+    const lo = Math.min(...vals) * 0.99, hi = Math.max(...vals) * 1.01;
+    const y = v => H - pad / 2 - (v - lo) / (hi - lo || 1) * (H - pad);
+    // Etiketter som ligger för nära varandra flyttas isär
+    const ly = {};
+    lines.map(l => [l[0], y(l[1])]).sort((a, b) => a[1] - b[1]).reduce((prev, [k, v]) => { const yy = Math.max(v, prev + 11); ly[k] = yy; return yy; }, -99);
+    const x = i => pad + i / (p.length - 1) * (W - pad - 8);
+    return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px">
+      ${lines.map(([l, v, col]) => `<line x1="${pad}" x2="${W - 8}" y1="${y(v)}" y2="${y(v)}" stroke="${col}" stroke-dasharray="4 4"/><text x="${W - 10}" y="${ly[l] - 3}" text-anchor="end" style="fill:${col}">${l} ${fmt(v)}</text>`).join("")}
+      <polyline fill="none" stroke="#e6edf3" stroke-width="1.6" points="${p.map((v, i) => `${x(i)},${y(v)}`).join(" ")}"/>
+      <circle cx="${x(p.length - 1)}" cy="${y(p[p.length - 1])}" r="3" fill="#e6edf3"/>
+      <text x="2" y="12">${fmt(hi)}</text><text x="2" y="${H - 4}">${fmt(lo)}</text></svg>
+      <div class="note">Egen historik (${c.hours} h, glesad till ${p.length} punkter). Högsta/lägsta i fönstret: ${fmt(c.high)} / ${fmt(c.low)}.</div>`;
+  }
+
+  function detail() {
+    if (!S.sel || !S.data) return "";
+    const c = S.data.cards.find(x => x.id === S.sel);
+    if (!c) return "";
+    const r = rowFor(c, regime()), st = r.st;
+    const fb = S.futbinPrices[c.id];
+    const why = st.capsText.concat(st.reasonsText);
+    const strRow = x => `<tr><td class="l">${STRAT[x.key]}</td><td>${x.valid ? '<span class="pos">ja</span>' : '<span class="neg">nej</span>'}</td><td>${fmt(x.max_buy)}</td><td>${fmt(x.sell)}</td><td>${fmt(x.net)}</td><td>${x.score}</td><td>${sigTag(x.signal)}</td><td class="l mut" style="white-space:normal">${esc(x.capsText.concat(x.reasonsText).join(" · ") || "villkoren uppfyllda")}</td></tr>`;
+    const log = S.logFor === c.id ? `<div class="form" style="margin-top:10px">
+        <label>Antal<input id="lg-q" type="number" value="1" min="1"></label>
+        <label>Köppris<input id="lg-p" type="number" value="${st.buy_now ? st.rec_buy : st.max_buy || c.price}"></label>
+        <label>Målpris<input id="lg-t" type="number" value="${st.sell || ""}"></label>
+        <button class="btn pri" id="lg-ok">Spara köp</button></div>` : "";
+    return `<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:start">
+      <div><h2 style="margin:0">${esc(r.name)} ${c.rating || ""} <span class="mut">${esc(c.rarity || "")}</span></h2>
+      <div class="mut">${STRAT[st.key]} · score ${st.score} · pålitlighet ${c.rel_label} (${c.reliability}) · risk <span class="r-${r.risk.level}">${r.risk.level}</span>${r.risk.why.length ? " (" + esc(r.risk.why.join(", ")) + ")" : ""}</div></div>
+      <div>${sigTag(st.signal)} <button class="btn sm" id="d-close">Stäng</button></div></div>
+      <div class="detail"><div>
+        <div class="big"><div data-copy="${st.max_buy}"><small>MAX KÖP · kopiera</small><b>${fmt(st.max_buy)}</b></div>
+          <div data-copy="${st.sell}"><small>SÄLJ · kopiera</small><b>${fmt(st.sell)}</b></div>
+          <div><small>NETTO EFTER SKATT</small><b class="${st.net > 0 ? "pos" : "neg"}">${fmt(st.net)}</b></div></div>
+        <div class="kv"><span>Marknadspris (FUT.GG, konsol)</span><span>${fmt(c.price)} <span class="mut">${c.age_min} min</span></span></div>
+        ${fb ? `<div class="kv"><span>FUTBIN (senast du öppnade sidan)</span><span>${fmt(fb.price)} <span class="mut">${Math.round((now() - fb.ts) / 60000)} min sedan</span></span></div>` : ""}
+        <div class="kv"><span>Köp nu?</span><span>${st.buy_now ? `<span class="pos">Ja, ≤ ${fmt(st.max_buy)}</span>` : `Nej – snipa ≤ ${fmt(st.max_buy)} (snipemål ${fmt(st.snipe)})`}</span></div>
+        <div class="kv"><span>Snabbsälj / normal / slow</span><span>${fmt(st.quick_sell)} / ${fmt(st.sell)} / ${fmt(st.slow_sell)}</span></div>
+        <div class="kv"><span>Break-even</span><span>${fmt(st.break_even)}</span></div>
+        <div class="kv"><span>Förväntad / potentiell vinst</span><span>${fmt(st.net_expected)} / ${fmt(st.net_potential)}</span></div>
+        <div class="kv"><span>Om marknaden faller 1/3/5/10 %</span><span>${st.stress ? ["1", "3", "5", "10"].map(k => `<span class="${st.stress[k] >= 0 ? "pos" : "neg"}">${fmt(st.stress[k])}</span>`).join(" / ") : "–"}</span></div>
+        <div class="kv"><span>Exit (sälj om priset når)</span><span>${fmt(st.exit)} <span class="neg">${fmt(st.exit_loss)}</span></span></div>
+        <div class="kv"><span>Max antal</span><span>${r.qty.qty} <span class="mut">(begränsas av ${esc(r.qty.limit)})</span></span></div>
+        <div class="kv"><span>Förändring 30m/1h/3h/6h/12h/24h/7d</span><span>${["30m", "1h", "3h", "6h", "12h", "24h", "7d"].map(k => pct(c.ch?.[k])).join(" ")}</span></div>
+        <div class="kv"><span>Volatilitet / svängning / likviditet*</span><span>${c.vol ?? "–"} % / ${c.range_pct ?? "–"} % / ${c.liq != null ? Math.round(c.liq * 100) + " %" : "–"}</span></div>
+        <div class="kv"><span>Toppar på taket (72 h)</span><span>${c.touches ?? "–"}</span></div>
+        ${why.length ? `<ul class="why">${why.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : `<div class="pos" style="margin-top:6px">Alla villkor för strategin är uppfyllda.</div>`}
+        ${st.note ? `<div class="note">${esc(st.note)}</div>` : ""}
+        <div class="note">*Likviditet är en uppskattning: hur ofta lägsta pris ändras mellan mätningar. Försäljningsvolym, utbud och om kortet finns i packs går inte att läsa från datakällorna och visas därför inte.</div>
+        <div style="margin-top:8px"><button class="btn pri" id="d-log">Logga köp</button>
+          <button class="btn" data-star="${c.id}" id="d-watch">${S.watchlist.some(w => String(w.eaId) === String(c.id)) ? "Sluta bevaka" : "Bevaka"}</button>
+          ${c.url ? `<a class="btn" href="${esc(c.url)}#prices" target="_blank">FUT.GG ↗</a>` : ""}<a class="btn" href="${esc(fbUrl(c))}" target="_blank">FUTBIN ↗</a></div>${log}
+      </div><div>${chart(c, st)}
+        <div class="tw" style="margin-top:10px"><table><thead><tr><th class="l">Strategi</th><th>Giltig</th><th>Max köp</th><th>Sälj</th><th>Netto</th><th>Score</th><th>Signal</th><th class="l">Varför</th></tr></thead>
+        <tbody>${r.all.map(strRow).join("")}</tbody></table></div>
+        <div class="note" style="margin-top:6px">${esc(st.rule || "")}</div></div></div></div>`;
+  }
+  function bindDetail() {
+    const on = (s, fn) => { const el = $(s); if (el) el.onclick = fn; };
+    on("#d-close", () => { S.sel = null; render(); });
+    on("#d-watch", () => toggleWatch(S.sel));
+    on("#d-log", () => { S.logFor = S.sel; render(); });
+    on("#lg-ok", async () => {
+      const c = S.data.cards.find(x => x.id === S.sel), r = rowFor(c, regime());
+      S.positions.push({ id: "p" + now(), eaId: c.id, name: nameOf(c), rating: c.rating, group: c.group, strategy: r.st.key,
+        qty: Math.max(1, +$("#lg-q").value || 1), buyPrice: +$("#lg-p").value, targetSell: +$("#lg-t").value || null, buyTs: now() });
+      await save("positions", S.positions); S.logFor = null; location.hash = "#portfolio";
+    });
+    document.querySelectorAll("[data-copy]").forEach(el => el.onclick = () => {
+      navigator.clipboard.writeText(el.dataset.copy).then(() => { const s = el.querySelector("small"); const t = s.textContent; s.textContent = "KOPIERAT"; setTimeout(() => (s.textContent = t), 900); }).catch(() => {});
+    });
+  }
+
+  function viewRadar(onlyRebound) {
+    if (onlyRebound) S.f.strat = "rebound";
+    let list = rows();
+    _cnt = list.filter(r => R.isBuy(r.st.signal)).length;
+    const top = !onlyRebound && S.view === "top";
+    if (top) list = list.filter(r => R.SIG_RANK[r.st.signal] >= R.SIG_RANK.WATCH || r.rank <= 10).slice(0, 10);
+    const head = onlyRebound
+      ? `<div class="card"><h2>Rebound – kort som fallit och bromsar in</h2><div class="note">Ett fall räcker aldrig: kräver bekräftat tak (minst 2 toppar), högre botten, inget pågående fall senaste timmen, inget ras som tyder på ny version/SBC och att hela korttypen inte faller.</div></div>` : "";
+    return banners() + kpis() + detail() + head + filtersHtml(!onlyRebound) + (top ? `<div class="note" style="margin-bottom:6px">Topp 10 efter signal, pålitlighet och score. Byt till "Alla" för hela listan.</div>` : "") + table(list);
+  }
+
+  // ---------------------------------------------------------- populärt & marknad
+  function viewPopular() {
+    const reg = regime();
+    let h = banners();
+    if (!Store.inExtension) h += `<div class="banner info">FUTBIN-data läses av Chrome-tillägget när du öppnar FUTBIN på datorn. Mobilsidan visar inte den delen.</div>`;
+    const p = S.pop;
+    h += `<div class="card"><h2>FUTBIN Popular ${p ? `<span class="mut">läst ${Math.round((now() - p.ts) / 60000)} min sedan</span>` : ""}</h2>`;
+    if (!p) h += `<div class="mut">Öppna <a href="https://www.futbin.com/27/popular" target="_blank">futbin.com/27/popular</a> med tillägget installerat. Sidan läses automatiskt och popularitet vägs in i Trading Score (20 %).</div>`;
+    else {
+      const old = (now() - p.ts) / 3600000 > S.settings.popularMaxAgeH;
+      if (old) h += `<div class="banner warn">Listan är äldre än ${S.settings.popularMaxAgeH} h och används inte i score. Öppna FUTBIN Popular igen.</div>`;
+      h += `<div class="tw"><table><thead><tr><th>#</th><th class="l">Spelare</th><th>FUTBIN-pris</th><th>Radar-pris</th><th>Max köp</th><th>Sälj</th><th>Netto</th><th>Score</th><th>Signal</th></tr></thead><tbody>
+      ${p.items.map(it => {
+        const c = S.data && S.data.cards.find(x => String(x.id) === String(it.eaId));
+        const r = c ? rowFor(c, reg) : null;
+        return `<tr ${c ? `data-id="${c.id}"` : ""}><td>${it.rank}</td><td class="l"><a href="${esc(it.url)}" target="_blank">${esc(it.name)}</a> ${it.rating || ""} <span class="mut">${esc(it.version || "")}</span></td>
+          <td>${fmt(it.price)}</td><td>${c ? fmt(c.price) : '<span class="mut">ej spårad</span>'}</td><td>${r ? fmt(r.st.max_buy) : "–"}</td><td>${r ? fmt(r.st.sell) : "–"}</td>
+          <td>${r ? fmt(r.st.net) : "–"}</td><td>${r ? r.st.score : "–"}</td><td>${r ? sigTag(r.st.signal) : `<span class="mut">${it.eaId ? "ingen historik" : "id saknas"}</span>`}</td></tr>`;
+      }).join("")}</tbody></table></div>`;
+    }
+    h += `</div>`;
+    const m = S.market;
+    h += `<div class="card"><h2>FUTBIN Market ${m ? `<span class="mut">läst ${Math.round((now() - m.ts) / 60000)} min sedan</span>` : ""}</h2>`;
+    if (!m) h += `<div class="mut">Öppna <a href="https://www.futbin.com/market" target="_blank">futbin.com/market</a> för att få med FUTBIN:s index i marknadsläget.</div>`;
+    else {
+      h += `<div class="kpis">${m.indices.map(i => `<div class="kpi"><small>${esc(i.name)}</small><b>${i.last}</b><i>${pct(i.change, 2)}</i></div>`).join("")}</div><div class="grid2">`;
+      for (const [t, list] of [["Top Gainers", m.gainers], ["Top Losers", m.losers]]) {
+        h += `<div><h2>${t}</h2>${(list || []).slice(0, 15).map(it => {
+          const c = S.data && S.data.cards.find(x => String(x.id) === String(it.eaId)), r = c ? rowFor(c, reg) : null;
+          return `<div class="kv"><span><a href="${esc(it.url)}" target="_blank">${esc(it.name)}</a> ${it.rating || ""}</span><span>${fmt(it.price)} ${pct(it.pct)} ${r ? sigTag(r.st.signal) : ""}</span></div>`;
+        }).join("") || '<div class="mut">–</div>'}</div>`;
+      }
+      h += `</div>`;
+    }
+    const own = S.data ? S.data.regime : null;
+    if (own) h += `<div class="note">Eget marknadsläge (alla ${fmt(own.n)} spårade kort ≥ 5 000): median 6 h ${own.m6 ?? "–"} %, 24 h ${own.m24 ?? "–"} %, andel som fallit >5 % på 6 h: ${own.down_share != null ? Math.round(own.down_share * 100) + " %" : "–"}.</div>`;
+    return h + `</div>`;
+  }
+
+  // ---------------------------------------------------------- bevakning
+  function viewWatch() {
+    let h = `<div class="card"><h2>Bevakning</h2><div class="note">Klicka ★ i tabellen eller "Bevaka" på ett kort. Du får notis när lägsta pris når ditt mål (tillägget, var 30:e minut).</div></div>`;
+    if (!S.watchlist.length) return h + `<div class="card mut">Inga bevakade kort ännu.</div>`;
+    const reg = regime();
+    h += `<div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Pris nu</th><th>Ditt mål</th><th>Max köp</th><th>Sälj</th><th>Signal</th><th></th></tr></thead><tbody>
+      ${S.watchlist.map((w, i) => {
+        const c = S.data && S.data.cards.find(x => String(x.id) === String(w.eaId)), r = c ? rowFor(c, reg) : null;
+        const hit = c && w.target && c.price <= w.target;
+        return `<tr><td class="l">${esc(w.name)}</td><td class="${hit ? "pos" : ""}">${c ? fmt(c.price) : "–"}</td>
+          <td><input data-target="${i}" type="number" value="${w.target || ""}" style="width:110px;background:#151b24;border:1px solid #1f2833;border-radius:6px;padding:4px"></td>
+          <td>${r ? fmt(r.st.max_buy) : "–"}</td><td>${r ? fmt(r.st.sell) : "–"}</td><td>${r ? sigTag(r.st.signal) : "–"}</td>
+          <td><button class="btn sm" data-open="${w.eaId}">Visa</button> <button class="btn sm" data-rm="${i}">Ta bort</button></td></tr>`;
+      }).join("")}</tbody></table></div>`;
+    return h;
+  }
+  function bindWatch() {
+    document.querySelectorAll("[data-target]").forEach(el => el.onchange = async () => { S.watchlist[+el.dataset.target].target = +el.value || null; await save("watchlist", S.watchlist); });
+    document.querySelectorAll("[data-rm]").forEach(el => el.onclick = async () => { S.watchlist.splice(+el.dataset.rm, 1); await save("watchlist", S.watchlist); render(); });
+    document.querySelectorAll("[data-open]").forEach(el => el.onclick = () => { S.sel = +el.dataset.open; location.hash = "#radar"; });
+  }
+
+  // ---------------------------------------------------------- portfölj
+  function viewPortfolio() {
+    const st = R.stats(S.positions, id => currentPrice(id), now());
+    const open = S.positions.filter(p => !p.sellPrice), closed = S.positions.filter(p => p.sellPrice).sort((a, b) => b.sellTs - a.sellTs);
+    const k = (l, v, i = "") => `<div class="kpi"><small>${l}</small><b>${v}</b>${i ? `<i>${i}</i>` : ""}</div>`;
+    let h = `<div class="kpis">${k("Realiserat", `<span class="${st.realized >= 0 ? "pos" : "neg"}">${fmt(st.realized)}</span>`, `idag ${fmt(st.today)} · 7 d ${fmt(st.week)}`)}
+      ${k("Orealiserat", fmt(st.unrealized), "om du sålde till lägsta pris nu")}${k("Vinstandel", st.winRate != null ? st.winRate + " %" : "–", `${st.closed} avslutade`)}
+      ${k("Snitt-ROI", st.avgRoi != null ? st.avgRoi + " %" : "–")}${k("Snitt hålltid", st.avgHoldH != null ? st.avgHoldH + " h" : "–")}
+      ${k("Vinst/timme", fmt(st.profitPerHour))}${k("Per investerad miljon", fmt(st.perMillion))}${k("Max drawdown", fmt(st.maxDrawdown))}</div>`;
+    if (st.suggestions && st.suggestions.length) h += `<div class="card"><h2>Förslag</h2><ul class="why">${st.suggestions.map(s => `<li>${esc(s)}</li>`).join("")}</ul></div>`;
+    h += `<div class="card"><h2>Öppna positioner (${open.length})</h2>${open.length ? `<div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Antal</th><th>Köp</th><th>Nu</th><th>Mål</th><th>Orealiserat</th><th>Hålltid</th><th>Strategi</th><th></th></tr></thead><tbody>
+      ${open.map(p => { const c = currentPrice(p.eaId); const u = c ? (c - R.tax(c) - p.buyPrice) * p.qty : null;
+        return `<tr><td class="l">${esc(p.name)} ${p.rating || ""}</td><td>${p.qty}</td><td>${fmt(p.buyPrice)}</td><td>${fmt(c)}</td><td>${fmt(p.targetSell)}</td>
+        <td class="${u >= 0 ? "pos" : "neg"}">${fmt(u)}</td><td>${((now() - p.buyTs) / 3600000).toFixed(1)} h</td><td>${esc(STRAT[p.strategy] || p.strategy || "")}</td>
+        <td><input data-sell="${p.id}" type="number" placeholder="Sålt för" style="width:100px;background:#151b24;border:1px solid #1f2833;border-radius:6px;padding:4px"> <button class="btn sm" data-sold="${p.id}">Sålt</button> <button class="btn sm" data-del="${p.id}">×</button></td></tr>`; }).join("")}
+      </tbody></table></div>` : '<div class="mut">Inga öppna positioner. Logga ett köp från ett kort i Radar, eller lägg till nedan.</div>'}</div>`;
+    h += `<div class="card"><h2>Lägg till köp manuellt</h2><div class="form">
+      <label>Spelare<input id="m-name"></label><label>Kort-id (valfritt)<input id="m-id" type="number"></label><label>Antal<input id="m-q" type="number" value="1"></label>
+      <label>Köppris<input id="m-p" type="number"></label><label>Strategi<select id="m-s"><option value="safe">SAFE FLIP</option><option value="slow">SLOW FLIP</option><option value="rebound">REBOUND</option><option value="egen">Egen</option></select></label>
+      <button class="btn pri" id="m-ok">Lägg till</button></div></div>`;
+    const grp = (t, list) => `<div><h2>${t}</h2>${(list || []).slice(0, 8).map(g => `<div class="kv"><span>${esc(STRAT[g.key] || g.key)}</span><span>${g.n} st · ${Math.round(g.wins / g.n * 100)} % · <span class="${g.net >= 0 ? "pos" : "neg"}">${fmt(g.net)}</span></span></div>`).join("") || '<div class="mut">–</div>'}</div>`;
+    if (st.closed) h += `<div class="card grid2">${grp("Per strategi", st.byStrategy)}${grp("Per prisklass", st.byRange)}${grp("Bästa/sämsta spelare", st.byPlayer)}</div>`;
+    h += `<div class="card"><h2>Avslutade affärer (${closed.length})</h2>${closed.length ? `<div class="tw"><table><thead><tr><th class="l">Spelare</th><th>Antal</th><th>Köp</th><th>Sälj</th><th>Netto</th><th>ROI</th><th>Hålltid</th><th>Strategi</th></tr></thead><tbody>
+      ${closed.slice(0, 100).map(p => { const n = R.tradeNet(p); return `<tr><td class="l">${esc(p.name)}</td><td>${p.qty}</td><td>${fmt(p.buyPrice)}</td><td>${fmt(p.sellPrice)}</td><td class="${n >= 0 ? "pos" : "neg"}">${fmt(n)}</td><td>${(n / (p.buyPrice * p.qty) * 100).toFixed(1)} %</td><td>${((p.sellTs - p.buyTs) / 3600000).toFixed(1)} h</td><td>${esc(STRAT[p.strategy] || p.strategy || "")}</td></tr>`; }).join("")}
+      </tbody></table></div>` : '<div class="mut">–</div>'}
+      <div style="margin-top:10px"><button class="btn" id="exp">Exportera (JSON)</button> <label class="btn">Importera<input id="imp" type="file" accept="application/json" hidden></label>
+      <span class="note">Allt sparas bara i den här webbläsaren. Exportera för att flytta mellan dator och mobil.</span></div></div>`;
+    return h;
+  }
+  function bindPortfolio() {
+    document.querySelectorAll("[data-sold]").forEach(el => el.onclick = async () => {
+      const p = S.positions.find(x => x.id === el.dataset.sold), v = +document.querySelector(`[data-sell="${p.id}"]`).value;
+      if (!v) return;
+      p.sellPrice = v; p.sellTs = now(); await save("positions", S.positions); render();
+    });
+    document.querySelectorAll("[data-del]").forEach(el => el.onclick = async () => {
+      if (!confirm("Ta bort positionen?")) return;
+      S.positions = S.positions.filter(x => x.id !== el.dataset.del); await save("positions", S.positions); render();
+    });
+    const ok = $("#m-ok");
+    if (ok) ok.onclick = async () => {
+      const id = +$("#m-id").value || null, c = id && S.data ? S.data.cards.find(x => x.id === id) : null;
+      if (!$("#m-p").value) return;
+      S.positions.push({ id: "p" + now(), eaId: id, name: $("#m-name").value || (c ? nameOf(c) : "Okänt kort"), group: c ? c.group : null,
+        strategy: $("#m-s").value, qty: +$("#m-q").value || 1, buyPrice: +$("#m-p").value, buyTs: now() });
+      await save("positions", S.positions); render();
+    };
+    const exp = $("#exp");
+    if (exp) exp.onclick = () => {
+      const blob = new Blob([JSON.stringify({ positions: S.positions, watchlist: S.watchlist, settings: S.settings }, null, 1)], { type: "application/json" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "fc27-radar-backup.json"; a.click();
+    };
+    const imp = $("#imp");
+    if (imp) imp.onchange = async () => {
+      try {
+        const j = JSON.parse(await imp.files[0].text());
+        if (j.positions) { S.positions = j.positions; await save("positions", j.positions); }
+        if (j.watchlist) { S.watchlist = j.watchlist; await save("watchlist", j.watchlist); }
+        if (j.settings) { S.settings = R.withDefaults(j.settings); await save("settings", j.settings); }
+        render();
+      } catch (e) { alert("Kunde inte läsa filen: " + e.message); }
+    };
+  }
+
+  // ---------------------------------------------------------- paper trading
+  async function viewPaper() {
+    if (!S.paper) { try { S.paper = await fetchData("paper.json"); } catch (e) { return `<div class="banner err">${esc(e.message)}</div>`; } }
+    if (S.bt === undefined) { try { S.bt = await fetchData("backtest.json"); } catch (e) { S.bt = null; } }
+    const s = S.paper.summary || {}, t = (S.paper.trades || []).slice().reverse();
+    const k = (l, v, i = "") => `<div class="kpi"><small>${l}</small><b>${v}</b>${i ? `<i>${i}</i>` : ""}</div>`;
+    let h = `<div class="card"><h2>Paper trading – radarns egna signaler, följda framåt</h2><div class="note">Varje köpsignal där marknadspriset redan låg på eller under max köp loggas automatiskt och följs sedan i prisdatan. VINST = lägsta pris nådde säljpriset (din listning är inte garanterad att sälja). FÖRLUST = exit-nivån nåddes först. UTGÅNGEN = 72 h utan träff, värderad till senaste pris. Snipe-signaler ingår inte. Inga påhittade resultat: tomt betyder att det inte finns några ännu.</div></div>`;
+    h += `<div class="kpis">${k("Signaler", s.total || 0, `${s.open || 0} öppna`)}${k("Avslutade", s.closed || 0)}${k("Vinstandel", s.win_rate != null ? s.win_rate + " %" : "–")}
+      ${k("Snittnetto", fmt(s.avg_net))}${k("Snitt-ROI", s.avg_roi != null ? s.avg_roi + " %" : "–")}${k("Median tid", s.median_hours != null ? s.median_hours + " h" : "–")}${k("Summa netto", fmt(s.sum_net))}</div>`;
+    const bt = S.bt;
+    h += `<div class="card"><h2>Backtest på egen historik</h2>${!bt ? '<div class="mut">Körs var 6:e timme. Ingen körning ännu.</div>'
+      : bt.status === "för lite historik" ? `<div class="mut">För lite historik: ${bt.hours} h av minst ${bt.needed_hours} h. Inga resultat visas förrän det finns data – inga påhittade siffror.</div>`
+      : `<div class="note">${new Date(bt.from * 1000).toLocaleString("sv-SE")} – ${new Date(bt.to * 1000).toLocaleString("sv-SE")} · ${esc(bt.status)}</div>
+        <div class="kpis">${k("Affärer", bt.summary.total)}${k("Vinstandel", bt.summary.win_rate != null ? bt.summary.win_rate + " %" : "–")}${k("Snittnetto", fmt(bt.summary.avg_net))}${k("Summa netto", fmt(bt.summary.sum_net))}${k("Öppna vid slut", bt.summary.open)}</div>
+        <ul class="why">${(bt.caveats || []).map(c => `<li>${esc(c)}</li>`).join("")}</ul>`}</div>`;
+    if (s.by_strategy) h += `<div class="card">${Object.entries(s.by_strategy).map(([key, v]) => `<div class="kv"><span>${STRAT[key] || key}</span><span>${v.n} st · ${Math.round(v.wins / v.n * 100)} % vinster · netto ${fmt(v.net)}</span></div>`).join("")}</div>`;
+    h += `<div class="tw"><table><thead><tr><th class="l">Tid</th><th class="l">Kort</th><th>Strategi</th><th>Köp</th><th>Sälj</th><th>Exit</th><th>Status</th><th>Netto</th></tr></thead><tbody>
+      ${t.slice(0, 100).map(x => `<tr><td class="l">${new Date(x.ts * 1000).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" })}</td><td class="l">${esc(x.name || "#" + x.id)}</td><td>${STRAT[x.strategy]}</td>
+        <td>${fmt(x.buy)}</td><td>${fmt(x.sell)}</td><td>${fmt(x.exit)}</td><td>${esc(x.status)}</td><td class="${(x.net || 0) >= 0 ? "pos" : "neg"}">${x.net != null ? fmt(x.net) : "–"}</td></tr>`).join("") || '<tr><td colspan="8" class="mut l">Inga signaler loggade ännu.</td></tr>'}
+      </tbody></table></div>`;
+    return h;
+  }
+
+  // ---------------------------------------------------------- inställningar
+  const SETTINGS_FORM = [
+    ["Bankrulle", [["budget", "Budget (coins)"], ["reservePct", "Reserv som aldrig investeras (%)"], ["maxPlayerPct", "Max per spelare, BUY (%)"],
+      ["maxPlayerPctStrong", "Max per spelare, STRONG BUY (%)"], ["maxTypePct", "Max per korttyp (%)"]]],
+    ["Vinstkrav (räknas om i dashboarden)", [["safeMinNet", "SAFE: minsta netto"], ["safeMinRoi", "SAFE: minsta ROI (%)"], ["slowMinNet", "SLOW: minsta netto"],
+      ["reboundMinNet", "REBOUND: minsta netto"], ["reboundMinRoi", "REBOUND: minsta ROI (%)"]]],
+    ["Data", [["staleMinutes", "Data räknas som gammal efter (min)"], ["popularMaxAgeH", "FUTBIN Popular giltig i (h)"], ["indexMaxAgeH", "FUTBIN-index giltigt i (h)"]]],
+  ];
+  async function viewSettings() {
+    const s = S.settings;
+    let h = `<div class="card"><h2>Inställningar</h2><div class="note">Säljpriser och strategivillkor räknas i insamlaren (GitHub). Här ändrar du bankrulle och vinstkrav – max köp, netto och signal räknas om direkt.</div></div>`;
+    for (const [t, fields] of SETTINGS_FORM) h += `<div class="card"><h2>${t}</h2><div class="set">${fields.map(([k, l]) => `<label>${l}<input data-s="${k}" type="number" step="any" value="${s[k]}"></label>`).join("")}</div></div>`;
+    h += `<div class="card"><h2>Notiser</h2><div class="set"><label>Notiser på<select data-s="notify"><option value="true"${s.notify ? " selected" : ""}>Ja</option><option value="false"${!s.notify ? " selected" : ""}>Nej</option></select></label>
+      <label>Lägsta signal för notis<select data-s="notifyMin"><option${s.notifyMin === "STRONG BUY" ? " selected" : ""}>STRONG BUY</option><option${s.notifyMin === "BUY" ? " selected" : ""}>BUY</option></select></label></div>
+      <div class="note">Notiser kommer från tillägget var 30:e minut, max 3 åt gången och samma kort högst var 6:e timme.${Store.inExtension ? "" : " Fungerar inte på mobilsidan."}</div></div>`;
+    if (Store.inExtension) {
+      const g = await chrome.storage.sync.get({ ghToken: "", repo: "jontte1208/fut-edge" });
+      h += `<div class="card"><h2>Koppling till din data</h2><div class="set"><label>GitHub-repo<input id="g-repo" value="${esc(g.repo)}"></label>
+        <label>GitHub-token (bara läsrätt)<input id="g-token" type="password" value="${esc(g.ghToken)}"></label></div>
+        <div class="note">Fine-grained token med Contents: Read-only på bara ditt fut-edge-repo. Sparas bara i din Chrome.</div></div>`;
+    }
+    h += `<button class="btn pri" id="s-save">Spara</button> <button class="btn" id="s-reset">Återställ standard</button> <span id="s-ok" class="pos"></span>`;
+    return h;
+  }
+  function bindSettings() {
+    const b = $("#s-save");
+    if (!b) return;
+    b.onclick = async () => {
+      const s = Object.assign({}, S.settings);
+      document.querySelectorAll("[data-s]").forEach(el => { const k = el.dataset.s; s[k] = k === "notify" ? el.value === "true" : k === "notifyMin" ? el.value : +el.value; });
+      S.settings = R.withDefaults(s); await save("settings", S.settings);
+      if (Store.inExtension) await chrome.storage.sync.set({ repo: $("#g-repo").value.trim() || "jontte1208/fut-edge", ghToken: $("#g-token").value.trim() });
+      $("#s-ok").textContent = "Sparat"; load(true);
+    };
+    $("#s-reset").onclick = async () => { S.settings = R.withDefaults({}); await save("settings", {}); render(); };
+  }
+
+  // ---------------------------------------------------------- routing
+  const tab = () => {
+    const h = location.hash.slice(1);
+    if (h.startsWith("card=")) return "radar";
+    return ["radar", "rebound", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "radar";
+  };
+  let lastTab = null;
+  async function render() {
+    const h = location.hash.slice(1);
+    if (h.startsWith("card=")) { S.sel = +h.slice(5); history.replaceState(null, "", "#radar"); }
+    const t = tab();
+    if (t !== lastTab && t === "radar" && S.f.strat === "rebound" && lastTab === "rebound") S.f.strat = "best";
+    lastTab = t;
+    if (S.data) header();
+    const main = $("#main");
+    if (!S.data && t !== "settings" && t !== "portfolio") { main.innerHTML = banners() || '<div class="mut">Laddar…</div>'; return; }
+    if (t === "radar") { main.innerHTML = viewRadar(false); bindFilters(); bindTable(); bindDetail(); }
+    if (t === "rebound") { main.innerHTML = viewRadar(true); bindFilters(); bindTable(); bindDetail(); }
+    if (t === "popular") { main.innerHTML = viewPopular(); bindTable(); }
+    if (t === "watch") { main.innerHTML = viewWatch(); bindWatch(); }
+    if (t === "portfolio") { main.innerHTML = viewPortfolio(); bindPortfolio(); }
+    if (t === "paper") { main.innerHTML = await viewPaper(); }
+    if (t === "settings") { main.innerHTML = await viewSettings(); bindSettings(); }
+    if (S.data) header();
+  }
+  window.addEventListener("hashchange", render);
+  $("#refresh").onclick = () => { S.paper = null; S.bt = undefined; load(true); };
+  if (Store.inExtension && chrome.storage.onChanged) chrome.storage.onChanged.addListener((_c, area) => { if (area === "local") loadLocal().then(render); });
+  setInterval(() => load(false), 5 * 60 * 1000);
+  load(false);
+})();

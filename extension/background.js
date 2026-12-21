@@ -1,28 +1,107 @@
-// Klick på ikonen: öppna/stäng panelen på fut.gg, annars öppna Momentum-sidan.
-chrome.action.onClicked.addListener(async (tab) => {
-  if (tab.url && tab.url.startsWith("https://www.fut.gg/")) {
-    chrome.tabs.sendMessage(tab.id, { type: "toggle" }).catch(() => {});
-  } else {
-    chrome.tabs.create({ url: "https://www.fut.gg/players/momentum/?hours=%226%22" });
+// FC27 Trading Radar – bakgrund.
+// Hämtar din egen data (cards.json, paper.json, latest.json) från ditt privata
+// GitHub-repo, cachar den och skickar notiser om nya köpsignaler.
+// Gör inga anrop mot EA, FUT.GG eller FUTBIN.
+importScripts("lib.js");
+
+const FILES = ["cards.json", "paper.json", "latest.json", "backtest.json"];
+const CACHE_MS = 4 * 60 * 1000;
+const memo = {};
+
+async function cfg() {
+  return chrome.storage.sync.get({ repo: "jontte1208/fut-edge", ghToken: "" });
+}
+
+async function getFile(file, force) {
+  if (!FILES.includes(file)) throw new Error("okänd fil");
+  const hit = memo[file];
+  if (!force && hit && Date.now() - hit.t < CACHE_MS) return hit.data;
+  const { repo, ghToken } = await cfg();
+  if (!ghToken) throw new Error("Lägg in din GitHub-token under Inställningar i dashboarden.");
+  const r = await fetch(`https://api.github.com/repos/${repo}/contents/${file}?ref=data`, {
+    headers: { Authorization: `Bearer ${ghToken}`, Accept: "application/vnd.github.raw+json" },
+    cache: "no-store",
+  });
+  if (r.status === 404 && file !== "latest.json") throw new Error(`GitHub hittar inte ${file}: antingen har insamlingen inte skapat filen ännu, eller så saknar token åtkomst till repot.`);
+  if (!r.ok) throw new Error(`GitHub svarade ${r.status}. Kontrollera token och repo.`);
+  const data = await r.json();
+  memo[file] = { t: Date.now(), data };
+  return data;
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  if (msg.type === "getFile" || msg.type === "getData") {
+    const file = msg.type === "getData" ? "latest.json" : msg.file;
+    getFile(file, msg.force).then(data => reply({ data }), e => reply({ error: e.message || String(e) }));
+    return true;
+  }
+  if (msg.type === "openDashboard") {
+    chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html" + (msg.hash || "")) });
   }
 });
 
-// Hämtar din egen FUT EDGE-data direkt från ditt privata GitHub-repo (gren "data").
-// Token sparas bara i din Chrome och behöver bara läsrätt.
-chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-  if (msg.type !== "getData") return;
-  chrome.storage.sync.get({ repo: "jontte1208/fut-edge", ghToken: "" }).then(async ({ repo, ghToken }) => {
-    if (!ghToken) return reply({ error: "Lägg in din GitHub-token under Alternativ för kandidatlistan. Köpbeskedet på kortsidor fungerar ändå." });
-    try {
-      const r = await fetch(`https://api.github.com/repos/${repo}/contents/latest.json?ref=data`, {
-        headers: { Authorization: `Bearer ${ghToken}`, Accept: "application/vnd.github.raw+json" },
-        cache: "no-store",
-      });
-      if (!r.ok) return reply({ error: `GitHub svarade ${r.status}. Kontrollera token och repo.` });
-      reply({ data: await r.json() });
-    } catch (e) {
-      reply({ error: String(e) });
-    }
-  });
-  return true;
+// Ikonen: panelen på fut.gg/futbin, annars dashboarden.
+chrome.action.onClicked.addListener(tab => {
+  if (tab.url && /^https:\/\/www\.(fut\.gg|futbin\.com)\//.test(tab.url)) {
+    chrome.tabs.sendMessage(tab.id, { type: "toggle" }).catch(() => {});
+  } else {
+    chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") });
+  }
 });
+
+// ------------------------------------------------------------ notiser
+chrome.runtime.onInstalled.addListener(() => chrome.alarms.create("radar", { periodInMinutes: 30, delayInMinutes: 1 }));
+chrome.runtime.onStartup.addListener(() => chrome.alarms.create("radar", { periodInMinutes: 30, delayInMinutes: 1 }));
+
+chrome.alarms.onAlarm.addListener(async a => {
+  if (a.name !== "radar") return;
+  try { await checkSignals(); } catch (e) { /* tyst: ingen token eller nätverk */ }
+});
+
+async function checkSignals() {
+  const st = await chrome.storage.local.get({ settings: {}, positions: [], futbinPopular: null, notified: {}, watchlist: [] });
+  const s = Radar.withDefaults(st.settings);
+  if (!s.notify) return;
+  const data = await getFile("cards.json", true);
+  const now = Date.now();
+  if ((now / 1000 - data.last_snapshot) / 60 > s.staleMinutes) return; // gammal data: inga notiser
+  const regime = data.regime.state;
+  const minRank = Radar.SIG_RANK[s.notifyMin] ?? 3;
+  const hits = [];
+  for (const c of data.cards) {
+    if (!c.name) continue;
+    const { best } = Radar.bestFor(c, data.texts, s, st.futbinPopular, regime, now);
+    if (Radar.SIG_RANK[best.signal] < minRank || !Radar.isBuy(best.signal)) continue;
+    const key = `${c.id}:${best.key}`;
+    if (now - (st.notified[key] || 0) < 6 * 3600000) continue;
+    hits.push({ c, best, key });
+  }
+  hits.sort((x, y) => y.best.score - x.best.score);
+  for (const { c, best, key } of hits.slice(0, 3)) {
+    st.notified[key] = now;
+    const how = best.buy_now ? `Köp nu ≤ ${best.max_buy.toLocaleString("sv-SE")}` : `Snipa ≤ ${best.max_buy.toLocaleString("sv-SE")}`;
+    chrome.notifications.create(key + ":" + now, {
+      type: "basic", iconUrl: "icon128.png", priority: 1,
+      title: `${best.signal}: ${c.name} ${c.rating || ""}`,
+      message: `${how} · sälj ${best.sell.toLocaleString("sv-SE")} · netto ${best.net.toLocaleString("sv-SE")} (${best.roi} %) · score ${best.score}`,
+    });
+  }
+  // Bevakade kort: pris når ditt mål
+  for (const w of st.watchlist) {
+    if (!w.target) continue;
+    const c = data.cards.find(x => String(x.id) === String(w.eaId));
+    const key = `watch:${w.eaId}`;
+    if (c && c.price <= w.target && now - (st.notified[key] || 0) > 3 * 3600000) {
+      st.notified[key] = now;
+      chrome.notifications.create(key + ":" + now, {
+        type: "basic", iconUrl: "icon128.png", priority: 2,
+        title: `Bevakning: ${w.name}`,
+        message: `Lägsta pris ${c.price.toLocaleString("sv-SE")} ≤ ditt mål ${w.target.toLocaleString("sv-SE")}`,
+      });
+    }
+  }
+  for (const k of Object.keys(st.notified)) if (now - st.notified[k] > 2 * 86400000) delete st.notified[k];
+  await chrome.storage.local.set({ notified: st.notified });
+}
+
+chrome.notifications.onClicked.addListener(() => chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") }));

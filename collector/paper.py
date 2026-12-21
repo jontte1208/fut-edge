@@ -87,8 +87,15 @@ def update_paper(paper: dict, h: dict, evaluated: dict, names: dict, now: int) -
     return {"trades": trades, "summary": summarize(trades), "updated": now}
 
 
-def backtest(h: dict, meta: dict, step: int = 2, min_hours: float = 24) -> dict:
-    """Kör motorn på historik avklippt vid varje tidpunkt (ingen framåtblick)."""
+def backtest(h: dict, meta: dict, step: int = 2, min_hours: float = 24, only: set | None = None,
+             time_budget: float | None = None) -> dict:
+    """Kör motorn på historik avklippt vid varje tidpunkt (ingen framåtblick).
+
+    only: begränsa till dessa kort-id (snabbare). Marknadsläget räknas ändå på alla kort.
+    time_budget: max sekunder; avbryts tidigt och markeras som ofullständigt.
+    """
+    import time as _t
+    t_start = _t.time()
     ts = h["ts"]
     if not ts or (ts[-1] - ts[0]) / 3600 < min_hours + 12:
         return {"status": "för lite historik",
@@ -97,13 +104,19 @@ def backtest(h: dict, meta: dict, step: int = 2, min_hours: float = 24) -> dict:
     trades = []
     start = next(i for i, t in enumerate(ts) if t - ts[0] >= min_hours * 3600)
     open_keys = {}
+    partial = False
     for i in range(start, len(ts), step):
+        if time_budget and _t.time() - t_start > time_budget:
+            partial = True
+            break
         now = ts[i]
         cut_ts = ts[: i + 1]
         stats = {k: series_stats(cut_ts, v[: i + 1], now) for k, v in h["prices"].items()}
         stats = {k: s for k, s in stats.items() if s}
         regime = market_regime(list(stats.values()))
         for cid, s in stats.items():
+            if only is not None and cid not in only:
+                continue
             ev = evaluate(s, regime=regime, known=cid in meta)
             for st in ev["strategies"]:
                 if st["signal"] in BUY_SIGNALS and st["valid"] and st.get("buy_now"):
@@ -113,7 +126,8 @@ def backtest(h: dict, meta: dict, step: int = 2, min_hours: float = 24) -> dict:
                     trades.append(open_trade(now, cid, st, st["score"], st["signal"], None))
     end = ts[-1]
     trades = [settle(t, ts, h["prices"].get(t["id"], []), end) for t in trades]
-    return {"status": "ok", "from": ts[start], "to": end, "summary": summarize(trades),
+    return {"status": "ofullständig (tidsgräns)" if partial else "ok", "from": ts[start], "to": end,
+            "summary": summarize(trades), "generated_at": int(_t.time()),
             "trades": trades[-200:],
             "caveats": ["Säljpris räknas som uppnått när lägsta BIN når det – din listning är inte garanterad att sälja.",
                         "Snipe-köp under marknad ingår inte.",

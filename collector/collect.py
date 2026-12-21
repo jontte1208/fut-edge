@@ -382,6 +382,7 @@ def main() -> int:
     ap.add_argument("--data-dir", default="data")
     ap.add_argument("--offline-blob")
     ap.add_argument("--offline-momentum")
+    ap.add_argument("--backtest", action="store_true", help="kör även backtest och skriv backtest.json")
     args = ap.parse_args()
     latest = run(Path(args.data_dir),
                  Path(args.offline_blob) if args.offline_blob else None,
@@ -390,6 +391,15 @@ def main() -> int:
           f"{latest['history_hours']} h historik")
     for e in latest["errors"]:
         print("OBS:", e)
+    if args.backtest:
+        from paper import backtest
+        d = Path(args.data_dir)
+        h = load_history(d / "history.json.gz")
+        meta = json.loads((d / "meta.json").read_text()).get("cards", {}) if (d / "meta.json").exists() else {}
+        named = {k for k, v in meta.items() if v.get("n")}
+        bt = backtest(h, meta, step=4, only=named, time_budget=150)
+        (d / "backtest.json").write_text(json.dumps(bt, ensure_ascii=False, separators=(",", ":")))
+        print("backtest:", bt["status"], bt.get("summary", ""))
     return 0
 
 

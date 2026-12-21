@@ -1,13 +1,17 @@
 {
   "manifest_version": 3,
-  "name": "FUT EDGE",
-  "version": "0.4.0",
-  "description": "Visar köp- och säljpriser enligt FUT EDGE-metoden när du är inne på fut.gg.",
+  "name": "FC27 Trading Radar",
+  "version": "0.5.0",
+  "description": "Beslutsstöd för manuell trading i FC 27 Ultimate Team (konsol). Läser FUT.GG- och FUTBIN-sidor du själv öppnar.",
   "permissions": [
-    "storage"
+    "storage",
+    "unlimitedStorage",
+    "alarms",
+    "notifications"
   ],
   "host_permissions": [
     "https://www.fut.gg/*",
+    "https://www.futbin.com/*",
     "https://api.github.com/*"
   ],
   "background": {
@@ -15,18 +19,20 @@
   },
   "content_scripts": [
     {
-      "matches": [
-        "https://www.fut.gg/*"
-      ],
-      "js": [
-        "analysis.js",
-        "content.js"
-      ],
+      "matches": ["https://www.fut.gg/*"],
+      "js": ["lib.js", "analysis.js", "content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.futbin.com/*"],
+      "js": ["lib.js", "store.js", "futbin-parse.js", "futbin.js"],
       "run_at": "document_idle"
     }
   ],
+  "icons": { "128": "icon128.png" },
   "action": {
-    "default_title": "FUT EDGE"
+    "default_title": "FC27 Trading Radar",
+    "default_icon": { "128": "icon128.png" }
   },
-  "options_page": "options.html"
+  "options_page": "dashboard.html"
 }
