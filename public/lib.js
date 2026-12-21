@@ -458,7 +458,18 @@
       if (c.trend != null && c.trend > 1) why.push(`stigande trend (+${c.trend} %)`);
       if ((c.touches || 0) >= 2) why.push(`har nått ${fmtK(hi)}-nivån ${c.touches} gånger`);
       why.push(act >= 0.7 ? "säljs ofta" : "säljs regelbundet");
-      const conf = (c.hours || 0) >= 48 && act >= 0.6 ? "HÖG" : (c.hours || 0) >= 24 ? "MEDEL" : "LÅG";
+      let conf = (c.hours || 0) >= 48 && act >= 0.6 ? "HÖG" : (c.hours || 0) >= 24 ? "MEDEL" : "LÅG";
+      // FUT.GG:s 3-dagarsgraf (läses när du öppnar kortet på FUT.GG) väger in.
+      const graph3 = pv && pv.verdict && /graf/.test(pv.basis || "") ? pv : null;
+      if (graph3) {
+        if (graph3.verdict === "KOP" || graph3.verdict === "BEVAKA") {
+          conf = conf === "LÅG" ? "MEDEL" : "HÖG";
+          why.unshift("FUT.GG:s 3-dagarsgraf bekräftar");
+        } else if (graph3.verdict === "AVSTA") {
+          conf = "LÅG";
+          why.unshift("FUT.GG:s 3-dagarsgraf avråder – var försiktig");
+        }
+      }
       const net = netProfit(buyNow ? m : buyMax, sell);
       out.push({ c, name, m, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG", buyMax, maxBid, sell, net,
         netBid: netProfit(maxBid, sell), roi: +(net / (buyNow ? m : buyMax) * 100).toFixed(1), buyNow, pos, act, why, conf, lo, hi,
