@@ -27,7 +27,7 @@ jobs:
       - name: Bygg mobilsidan från tillägget
         run: sh tools/build_web.sh
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: public
       - id: deploy
