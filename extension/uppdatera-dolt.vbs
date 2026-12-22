@@ -1,0 +1,4 @@
+' FC27 Trading Radar: kör uppdateringen utan att något fönster syns.
+Set sh = CreateObject("WScript.Shell")
+dir = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)
+sh.Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & dir & "\uppdatera.ps1""", 0, False
