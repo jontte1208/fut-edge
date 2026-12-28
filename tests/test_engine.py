@@ -71,6 +71,16 @@ class Stats(unittest.TestCase):
         self.assertEqual((s["low6"], s["n6"]), ([9_000] * 12 + [9_500], 13))   # bara senaste 6 h, lägst först
         self.assertEqual((s["med3"], s["hi24"]), (9_000, 10_000))   # normalpris 3 h, högsta nivå 24 h
 
+    def test_quick_sell_level(self):
+        # 5-minuterspriser: varje timme två mätningar i rad på 11 000, och en ensam topp på 20 000
+        prices = ([10_000] * 5 + [11_000] * 2 + [10_000] * 5) * 26
+        prices[-30] = 20_000
+        ts = [T0 - 300 * (len(prices) - 1 - i) for i in range(len(prices))]
+        self.assertEqual(series_stats(ts, prices, T0)["peak3h"], 11_000)
+        # Nivån har bara nåtts de senaste 4 timmarna: räknas inte som snabb försäljning
+        rare = [11_000 if i > len(prices) - 48 else 10_000 for i in range(len(prices))]
+        self.assertEqual(series_stats(ts, rare, T0)["peak3h"], 10_000)
+
     def test_single_spike_flagged(self):
         ts, p = series([60_000] * 30 + [16_500])
         s = series_stats(ts, p, T0)

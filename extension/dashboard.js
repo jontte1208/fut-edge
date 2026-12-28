@@ -492,22 +492,22 @@
   }
   function viewIdeas() {
     const sort = S.f.ideaSort === "hits" ? "hits" : "safe";
-    const rows = R.buyIdeas(S.data.cards, S.settings, { now: now(), nameOf, fbPrices: S.futbinPrices, genTs: S.data.generated_at, pageVerdicts: S.pageVerdicts, limit: 40, sort, planOnly: !!S.f.ideaPlan });
+    const rows = R.buyIdeas(S.data.cards, S.settings, { now: now(), nameOf, fbPrices: S.futbinPrices, genTs: S.data.generated_at, pageVerdicts: S.pageVerdicts, pop: S.pop, regime: regime().state, events: S.data.events, limit: 40, sort, planOnly: !!S.f.ideaPlan });
     const nowN = rows.filter(r => r.buyNow).length;
     let h = banners() + `<div class="card"><h2>Köpförslag ${rows.length ? `<span class="mut">${rows.length} kort · ${nowN} går att köpa direkt</span>` : ""}</h2>
-      <div class="note">Säkrast kort först. Radarn läser varje korts egen prisgraf och tar bort kort som rasar, rusar, är hackiga eller finns i packs. Säkra kort som fallit 5–16 % på 6 timmar är med: de har oftast studsat. Grön linje = köp ≤, blå = lista på. Uppdateras var 5:e minut (priser var 3:e).</div>
+      <div class="note"><b>Populära kort på 30–60k först</b> (★ = säljs ofta), sedan övriga populära och säkra, med minst ${fmt(S.settings.bidMinNet)} i vinst efter skatt per kort. Radarn läser varje korts egen prisgraf och tar bort kort som rasar, rusar, är hackiga eller finns i packs. Säkra kort som fallit 5–16 % på 6 timmar är med: de har oftast studsat. Grön linje = köp ≤, blå = lista på. Uppdateras var 5:e minut (priser var 3:e).</div>
       <div class="note" style="margin-top:6px;border-left:3px solid #22c55e;padding-left:8px"><b>Så får du faktiskt tag i korten:</b> Kort som listas under lägsta priset köps oftast av bottar inom sekunder, så Köp nu-snipes på 4–8 % under är sällsynta för hand. <b>Bud fungerar bättre:</b> sök spelaren, sätt <i>Max budpris</i> = Maxbud, och bjud på auktioner som slutar inom ~10 min. Lägg bud på 5–10 kort samtidigt – några går hem.</div>
       <div class="note" style="margin-top:6px;border-left:3px solid #60a5fa;padding-left:8px"><b>Fler träffar när du söker:</b> välj sorteringen <i>Flest träffar först</i>. <b>Träffar</b> visar hur ofta lägsta priset nådde din köpgräns senaste 6 timmarna. Hoppa över kort på 0 %. Öppna FUT.GG-länken innan du söker länge på ett kort: då visas också hur många som sålts per timme för köpgränsen eller mindre, och 10/h eller mer är bra.</div>
       <div class="form" style="margin-top:8px">
-        <label>Sortering<select id="id-sort"><option value="safe"${sort === "safe" ? " selected" : ""}>Säkrast först</option><option value="hits"${sort === "hits" ? " selected" : ""}>Flest träffar först (bland säkra kort)</option></select></label>
-        <label>Pris<select id="id-plan"><option value="">Alla</option><option value="1"${S.f.ideaPlan ? " selected" : ""}>30–100k (2–3k under, 2–5k över)</option></select></label>
+        <label>Sortering<select id="id-sort"><option value="safe"${sort === "safe" ? " selected" : ""}>Populära och säkra först</option><option value="hits"${sort === "hits" ? " selected" : ""}>Flest träffar först (bland populära och säkra)</option></select></label>
+        <label>Pris<select id="id-plan"><option value="">Alla</option><option value="1"${S.f.ideaPlan ? " selected" : ""}>30–100k (2–3k under, 1–5k över)</option></select></label>
         <label>Vinstkrav<select id="id-roi">${[2, 3, 4, 5, 6].map(v => `<option value="${v}"${(S.settings.ideaMinRoi ?? 4) === v ? " selected" : ""}>${v} % (köpgräns ${v < 4 ? "närmare" : v > 4 ? "längre från" : "–"} priset)</option>`).join("")}</select></label></div>
-      <div class="note" style="margin-top:6px"><b>Kort på 30–100k:</b> köp 2–3k under normalpriset (median senaste 3 h) och lista 2–5k över, efter hur högt kortet legat idag. Har det nått +5k räcker 2k under, annars krävs upp till 3k. Övriga priser följer vinstkravet.</div>
-      <div class="note" style="margin-top:6px"><b>Köp nu</b> = priset ligger redan under köpgränsen – kolla i spelet och köp. Lägre vinstkrav = lättare att få tag i, men mindre vinst per kort. Lista på "Lista på". Inte sålt på 6 timmar? Sänk så fort du går minst jämnt ut – det gav färre förlustköp i testet än att vänta.</div>
-      <div class="note" style="margin-top:6px">Säkerhet: 0–6 poäng för lagom sving, jämn graf, regelbunden försäljning, stabil trend, många tidigare toppar och pris 10–20k. HÖG = 5–6, MEDEL = 4, LÅG = 0–3 eller under 24 h graf. <b>Klicka på FUT.GG-länken</b> vid ett kort – då läser tillägget FUT.GG:s 3-dagarsgraf och höjer säkerheten ett steg om den bekräftar (eller sänker om den avråder). Radarns egen graf: ${S.data.history_hours} h.</div></div>`;
+      <div class="note" style="margin-top:6px"><b>Kort på 30–100k:</b> köp 2–3k under normalpriset (median senaste 3 h) och lista 1–5k över, på en nivå som kortet nått i minst 7 av 10 tretimmarsperioder senaste dygnet. Kort som inte når dit så ofta tas bort. Når det +5k räcker 2k under, annars krävs upp till 3k, eller 4k om skatten annars tar vinsten. Övriga priser följer vinstkravet.</div>
+      <div class="note" style="margin-top:6px"><b>Köp nu</b> = priset ligger redan under köpgränsen – kolla i spelet och köp. Lägre vinstkrav = lättare att få tag i, men mindre vinst per kort. Lista på "Lista på". <b>Inte sålt på 3 timmar?</b> Sänk till lägsta priset, men inte under det du går jämnt ut på. I testet var ca 6 av 10 kort sålda då. Att sälja med förlust efter exakt 3 timmar åt upp hela vinsten. Loggar du köpet med "Köpt" får du en påminnelse.</div>
+      <div class="note" style="margin-top:6px">Säkerhet: 0–6 poäng för lagom sving, jämn graf, regelbunden försäljning, stabil trend, många tidigare toppar och pris 10–20k. HÖG = 5–6, MEDEL = 4, LÅG = 0–3 eller under 24 h graf. <b>Svänger</b> = kort på 30–100k som byter pris ofta: de räknas som MEDEL även med färre poäng, men pausas när marknaden är volatil eller rasar, och från 24 timmar före ett känt släpp till 6 timmar efter. <b>Klicka på FUT.GG-länken</b> vid ett kort – då läser tillägget FUT.GG:s 3-dagarsgraf och höjer säkerheten ett steg om den bekräftar (eller sänker om den avråder). Radarns egen graf: ${S.data.history_hours} h.</div></div>`;
     if (!rows.length) return h + `<div class="card mut">Inga kort ligger i ett bra köpläge just nu. Titta igen om en stund – listan uppdateras automatiskt.</div>`;
     h += `<div class="tw"><table><thead><tr><th class="l">Spelare</th><th class="hide-m">Graf</th><th>Pris nu</th><th>Köp ≤</th><th>Avstånd</th><th>Träffar</th><th>Maxbud</th><th>Lista på</th><th>Netto</th><th>Säkerhet</th><th class="l hide-m">Varför</th><th></th></tr></thead><tbody>
-      ${rows.map((r, i) => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br><span class="mut">${esc(rar(r.c))}</span>${r.c.url ? ` · <a href="${esc(r.c.url)}" target="_blank" data-ext="1">FUT.GG</a>` : ""}</td>
+      ${rows.map((r, i) => `<tr data-id="${r.c.id}"><td class="l"><b>${esc(r.name)}</b> ${r.c.rating || ""}${r.popular ? ' <span style="color:#facc15" title="Populärt, säljs ofta">★</span>' : ""}<br><span class="mut">${esc(rar(r.c))}</span>${r.c.url ? ` · <a href="${esc(r.c.url)}" target="_blank" data-ext="1">FUT.GG</a>` : ""}</td>
         <td class="hide-m">${ideaSpark(r)}</td>
         <td>${fmt(r.m)}<br><span class="mut">${r.src}</span></td>
         <td><b data-copy="${r.buyMax}" style="cursor:pointer">${fmt(r.buyMax)}</b>${r.buyNow ? '<br><span class="pos">köp nu</span>' : ""}</td>
@@ -516,7 +516,7 @@
         <td data-copy="${r.maxBid}" style="cursor:pointer">${fmt(r.maxBid)}</td>
         <td data-copy="${r.sell}" style="cursor:pointer"><b>${fmt(r.sell)}</b></td>
         <td class="pos">${fmt(r.net)}<br><span class="mut">${r.roi} % · bud ${fmt(r.netBid)}</span></td>
-        <td><span class="r-${r.conf === "HÖG" ? "LÅG" : r.conf === "MEDEL" ? "MEDEL" : "HÖG"}">${r.conf}</span><br><span class="mut">${r.points}/6</span></td>
+        <td><span class="r-${r.conf === "HÖG" ? "LÅG" : r.conf === "MEDEL" ? "MEDEL" : "HÖG"}">${r.conf}</span><br><span class="mut">${r.swing ? "svänger" : r.points + "/6"}</span></td>
         <td class="l hide-m" style="white-space:normal;min-width:240px;max-width:320px"><span class="mut">${esc(r.why.join(" · "))}</span></td>
         <td><button class="btn sm" data-ilog="${i}">Köpt</button></td></tr>`).join("")}</tbody></table></div>
       <div class="note">Klicka på en siffra för att kopiera. "Köpt" loggar kortet i Portföljen med målpriset, så du får en notis när det är dags att sälja eller om något går fel.</div>`;
@@ -896,7 +896,7 @@
       ["maxPlayerPctStrong", "Max per spelare, STRONG BUY (%)"], ["maxTypePct", "Max per korttyp (%)"]]],
     ["Vinstkrav (räknas om i dashboarden)", [["safeMinNet", "SAFE: minsta netto"], ["safeMinRoi", "SAFE: minsta ROI (%)"], ["slowMinNet", "SLOW: minsta netto"], ["slowMinRoi", "SLOW: minsta ROI (%)"],
       ["reboundMinNet", "REBOUND: minsta netto"], ["reboundMinRoi", "REBOUND: minsta ROI (%)"]]],
-    ["Budlista", [["bidMinPrice", "Budlista: min pris"], ["bidMaxPrice", "Budlista: max pris"], ["bidMinNet", "Budlista: minsta netto"],
+    ["Budlista", [["bidMinPrice", "Budlista: min pris"], ["bidMaxPrice", "Budlista: max pris"], ["bidMinNet", "Minsta netto per kort (Köpförslag, FUT.GG, budlista, filter)"],
       ["bidMinRoi", "Budlista: minsta ROI (%)"], ["bidMinLiq", "Budlista: minsta aktivitet (0–1)"], ["bidMaxUnder", "Budlista: max % under dagens pris"]]],
     ["Data", [["staleMinutes", "Data räknas som gammal efter (min)"], ["popularMaxAgeH", "FUTBIN Popular giltig i (h)"], ["indexMaxAgeH", "FUTBIN-index giltigt i (h)"]]],
   ];

@@ -135,7 +135,7 @@ t("meta-betyg från motorn behålls utan FUTBIN-rang, och meta låser upp slow f
 });
 
 t("budlista: aktiva kort som inte faller, rätt max köp och maxbud", () => {
-  const s = R.withDefaults({ bidMinPrice: 3000, bidMinNet: 500, bidMinLiq: 0.35, bidMaxUnder: 12, bidPreset: 2 });
+  const s = R.withDefaults({ bidMinPrice: 3000, bidMinNet: 500, bidMinLiq: 0.35, bidMaxUnder: 12, bidPreset: 2, netPreset: 1 });
   const base = { name: "A", rating: 86, rarity: "Winter Wildcards", hours: 20, flags: [], ch: { "1h": 0, "6h": 1 }, trend: null, liq: 0.6 };
   const cards = [
     Object.assign({ id: 1, price: 20000, med24: 21000, p50: 21000, p80: 22000 }, base),
@@ -158,10 +158,10 @@ t("budlista: aktiva kort som inte faller, rätt max köp och maxbud", () => {
 
 t("rekommenderade budinställningar läggs på äldre sparade inställningar en gång", () => {
   const old = R.withDefaults({ budget: 1300000, bidMinNet: 500, bidMinPrice: 3000 });
-  assert.strictEqual(old.bidMinNet, 1000);
+  assert.strictEqual(old.bidMinNet, 2000);
   assert.strictEqual(old.bidSkipTotw, true);
   assert.strictEqual(old.budget, 1300000);
-  const mine = R.withDefaults({ bidPreset: 2, bidMinNet: 700 });
+  const mine = R.withDefaults({ bidPreset: 2, netPreset: 1, bidMinNet: 700 });
   assert.strictEqual(mine.bidMinNet, 700); // egna val efter förinställningen behålls
   const totw = { id: 9, name: "T", rarity: "Team of the week", price: 20000, med24: 21000, p50: 21000, p80: 22000, hours: 20, flags: [], ch: {}, liq: 0.9 };
   assert.strictEqual(R.bidList([totw], R.withDefaults({}), "STABLE", {}, null, Date.now()).rows.length, 0);
@@ -194,7 +194,7 @@ t("exit-varningar: mål nått, under exit, faller, innehåll nära", () => {
 });
 
 t("budlista i Markos läge: marknad + påslag, minsta netto 1 000", () => {
-  const s = R.withDefaults({ bidPreset: 2, bidSellMode: "markup", bidMinNet: 1000 });
+  const s = R.withDefaults({ bidPreset: 2, bidSellMode: "markup", netPreset: 1, bidMinNet: 1000 });
   const g = { id: 1, name: "Gervinho", rarity: "Hall of FUT", price: 62000, med24: 63500, p50: 63000, p80: 64000, p90: 65000,
     hours: 20, flags: [], ch: { "1h": 0, "6h": 0 }, liq: 0.8 };
   const r = R.bidList([g], s, "STABLE", {}, null, Date.now()).rows[0];
@@ -205,7 +205,7 @@ t("budlista i Markos läge: marknad + påslag, minsta netto 1 000", () => {
 });
 
 t("snipeCalc skalar historiken till priset du ser", () => {
-  const s = R.withDefaults({ bidPreset: 2, bidSellMode: "markup" });
+  const s = R.withDefaults({ bidPreset: 2, bidSellMode: "markup", netPreset: 1, bidMinNet: 1000 });
   const c = { price: 62000, med24: 62500, p50: 62500, p80: 64000, p90: 65000 };
   const k = R.snipeCalc(59500, c, s);
   assert.strictEqual(k.sell, 61500);
@@ -262,7 +262,7 @@ t("snipe-filter: min köp nu över billiga kort, max ger netto, minst två mål"
 });
 
 t("eget filter: position + liga ger fönster och mål", () => {
-  const s = R.withDefaults({ bidPreset: 2, bidSellMode: "markup", budget: 2000000 });
+  const s = R.withDefaults({ bidPreset: 2, bidSellMode: "markup", netPreset: 1, bidMinNet: 1000, budget: 2000000 });
   const mk = (id, price, pos) => ({ id, name: "K" + id, rating: 85, rarity: "Rare", quality: "GOLD", league: "Premier League", pos, nation: "England",
     price, med24: price, p50: price, p80: price * 1.04, p90: price * 1.08, hours: 30, flags: [], ch: { "1h": 0, "6h": 0 }, liq3: 0.8 });
   const cards = [mk(1, 20000, "ST"), mk(2, 21000, "ST"), mk(3, 20500, "CB")];
@@ -286,8 +286,10 @@ t("köpförslag: nedre delen av grafen, inte fallande, priser i rätt ordning", 
   assert.ok(r.net >= s.bidMinNet);
 });
 
+const LOW_NET = { bidPreset: 2, netPreset: 1, bidMinNet: 300 };   // billiga testkort når inte 2k netto
+
 t("köpförslag: säkrast först, och flest träffar bland säkra kort", () => {
-  const s = R.withDefaults({}), now = Date.now();
+  const s = R.withDefaults(LOW_NET), now = Date.now();
   const base = { hours: 100, flags: [], ch: { "1h": 0, "6h": 0 }, p10: 14000, low: 13900, med24: 15000, p50: 15000, p80: 15500, p90: 16000 };
   const safe = Object.assign({}, base, { id: 1, name: "Säker", price: 14500, liq3: 0.6, vol: 3, trend: 0, touches: 8 });
   const safe2 = Object.assign({}, safe, { id: 2, name: "Säker två" });
@@ -308,7 +310,7 @@ t("köpförslag: säkrast först, och flest träffar bland säkra kort", () => {
 });
 
 t("köpförslag: säkra fallande kort är med, osäkra och rasande får ett skäl", () => {
-  const s = R.withDefaults({}), safe = { id: 1, name: "Säker", hours: 100, flags: [], price: 14500, liq3: 0.6, vol: 3, trend: 0, touches: 8,
+  const s = R.withDefaults(LOW_NET), safe = { id: 1, name: "Säker", hours: 100, flags: [], price: 14500, liq3: 0.6, vol: 3, trend: 0, touches: 8,
     p10: 14000, low: 13900, med24: 15000, p50: 15000, p80: 15500, p90: 16000 };
   const at = (h6, h1, extra) => R.ideaFor(Object.assign({}, safe, { ch: { "1h": h1, "6h": h6 } }, extra), s);
   assert.strictEqual(at(-9, -4).idea.falling, true);
@@ -322,19 +324,108 @@ t("köpförslag: säkra fallande kort är med, osäkra och rasande får ett skä
 });
 
 t("30–100k: köp 2–3k under och lista 2–5k över efter dagens nivå", () => {
-  const strong = R.marketPlan(52000, 58000), weak = R.marketPlan(52000, 52500);
+  const strong = R.marketPlan(52000, 58000, 2000), weak = R.marketPlan(52000, 54000, 2000);
   assert.deepStrictEqual([strong.buyMax, strong.sell], [50000, 57000]);   // +5k idag: 2k under räcker
   assert.deepStrictEqual([weak.buyMax, weak.sell], [49000, 54000]);       // bara +2k: 3k under
-  assert.strictEqual(R.marketPlan(98000, 98000).worth, false);            // skatten äter upp vinsten
-  assert.strictEqual(R.marketPlan(25000, 30000), null);
-  assert.strictEqual(R.marketPlan(100000, 110000), null);
+  assert.strictEqual(R.marketPlan(98000, 100000, 2000).worth, false);           // skatten äter upp vinsten
+  assert.deepStrictEqual([R.marketPlan(52000, 52500, 2000).quick, R.marketPlan(52000, 52500, 2000).worth], [false, false]);
+  assert.strictEqual(R.marketPlan(25000, 30000, 2000), null);
+  assert.strictEqual(R.marketPlan(100000, 110000, 2000), null);
   const c = { id: 1, name: "Dyr", hours: 100, flags: [], ch: {}, price: 49500, liq3: 0.6, vol: 3, trend: 0, touches: 8,
     p10: 49000, low: 48000, med24: 52000, p50: 52000, p80: 54000, p90: 56000, med3: 52000, hi24: 57000 };
-  const s = R.withDefaults({ budget: 2000000 }), idea = R.ideaFor(c, s).idea;
+  const s = R.withDefaults({ budget: 2000000, bidPreset: 2, netPreset: 1 }), idea = R.ideaFor(c, s).idea;
   assert.deepStrictEqual([idea.buyMax, idea.sell, idea.buyNow], [50000, 57000, true]);
   assert.ok(/2k under, lista 5k över/.test(idea.why[0]), idea.why[0]);
   const cheap = Object.assign({}, c, { id: 2, price: 14500, p10: 14000, low: 13900, med24: 15000, p50: 15000, p80: 15500, p90: 16000, med3: 15000, hi24: 16000 });
   assert.deepStrictEqual(R.buyIdeas([c, cheap], s, { planOnly: true }).map(r => r.name + r.c.id), ["Dyr1"]);
+});
+
+t("minst 2k netto: köpgränsen sänks högst till 4k under, annars inget förslag", () => {
+  const p = R.marketPlan(60000, 62000, 2000);
+  assert.deepStrictEqual([p.sell, p.buyMax], [62000, 56500]);            // 3k under hade gett 1 900 netto
+  assert.ok(p.net >= 2000 && p.worth);
+  assert.strictEqual(R.marketPlan(90000, 92000, 2000).worth, false);     // 4k under räcker inte
+  const thin = { id: 1, name: "Tunn", hours: 100, flags: [], ch: {}, price: 14500, liq3: 0.6, vol: 3, trend: 0, touches: 8,
+    p10: 14000, low: 13900, med24: 15000, p50: 15000, p80: 15500, p90: 16000 };
+  assert.strictEqual(R.ideaFor(thin, R.withDefaults({})).skip, "för liten vinst");
+});
+
+t("populära kort: säljs ofta eller topp 50, och säkra populära först", () => {
+  assert.strictEqual(R.isPopular({ liq: 0.7 }, null, null), true);
+  assert.strictEqual(R.isPopular({ liq: 0.3 }, null, null), false);
+  assert.strictEqual(R.isPopular({ liq: 0.7 }, 4, null), false);         // riktiga försäljningar går före
+  assert.strictEqual(R.isPopular({ liq: 0.3 }, 20, null), true);
+  assert.strictEqual(R.isPopular({ liq: 0.3 }, null, 12), true);
+  const base = { hours: 100, flags: [], ch: {}, price: 49500, liq3: 0.6, vol: 3, trend: 0, touches: 8,
+    p10: 49000, low: 48000, med24: 52000, p50: 52000, p80: 54000, p90: 56000, med3: 52000, hi24: 57000 };
+  const quiet = { ...base, id: 1, name: "Säkrast", liq: 0.4 }, sells = { ...base, id: 2, name: "Populär", liq: 0.8, vol: 5 };
+  const risky = { ...sells, id: 3, name: "Osäker", hours: 20 };
+  const rows = R.buyIdeas([risky, quiet, sells], R.withDefaults({}));
+  assert.deepStrictEqual(rows.map(r => [r.name, r.popular]), [["Populär", true], ["Säkrast", false], ["Osäker", true]]);
+  assert.ok(rows.every(r => r.net >= 2000));
+  const top = R.ideaFor({ ...sells, price: 55500 }, R.withDefaults({}));
+  assert.deepStrictEqual([top.skip, top.wait], ["nära toppen", 50000]);  // köpgräns att vänta på
+});
+
+t("säljs inom 3 timmar: säljpriset följer peak3h, annars inget förslag", () => {
+  const s = R.withDefaults({});
+  const c = { id: 1, name: "Snabb", hours: 100, flags: [], ch: {}, price: 49500, liq: 0.8, liq3: 0.6, vol: 3, trend: 0, touches: 8,
+    p10: 49000, low: 48000, med24: 52000, p50: 52000, p80: 54000, p90: 56000, med3: 52000, hi24: 57000, peak3h: 54500 };
+  const idea = R.ideaFor(c, s).idea;
+  assert.strictEqual(idea.sell, 54500);                                  // inte dygnets topp på 57 000
+  assert.ok(idea.net >= 2000 && idea.why.some(w => /tretimmarsperioder/.test(w)));
+  assert.strictEqual(R.ideaFor({ ...c, peak3h: 52500 }, s).skip, "säljs för långsamt");
+  const dear = { ...c, price: 120000, p10: 118000, low: 117000, med24: 126000, p50: 126000, p80: 132000, p90: 136000, med3: 126000, hi24: 136000 };
+  assert.strictEqual(R.ideaFor({ ...dear, peak3h: 127000 }, s).idea.sell, 127000);
+  assert.ok(R.ideaFor({ ...dear, peak3h: undefined }, s).idea.sell > 127000);
+});
+
+t("påminnelse när ett köpt kort inte sålts på 3 timmar", () => {
+  const now = Date.now(), p = { buyPrice: 50000, qty: 1, targetSell: 57000, exitPrice: 47500, strategy: "idea", buyTs: now - 3.5 * 3600000 };
+  const at = (price, extra) => R.positionStatus({ ...p, ...extra }, { price, ch: {} }, [], "STABLE", now);
+  assert.deepStrictEqual([at(54000).level, /sänk till 54000/.test(at(54000).reasons[0])], ["VARNING", true]);
+  assert.ok(/sänk till 53000 \(går jämnt ut\)/.test(at(51000).reasons[0]), at(51000).reasons[0]);
+  assert.strictEqual(at(54000, { buyTs: now - 3600000 }).level, "HÅLL");
+  assert.strictEqual(at(54000, { strategy: "slow" }).level, "HÅLL");
+  assert.strictEqual(at(57000).level, "SÄLJ");
+});
+
+t("svängiga kort som byter pris ofta: med på 30–100k, pausade i orolig marknad", () => {
+  const s = R.withDefaults({});
+  const c = { id: 1, name: "Svänger", hours: 100, flags: [], ch: { "1h": 0, "6h": 0 }, price: 49500, liq: 0.8, liq3: 0.9, vol: 6, trend: 4, touches: 2,
+    p10: 45000, low: 44000, med24: 52000, p50: 52000, p80: 54000, p90: 57000, med3: 52000, hi24: 57000 };
+  const at = (extra, regime) => R.ideaFor({ ...c, ...extra }, s, { regime });
+  const r = at({}, "STABLE").idea;
+  assert.deepStrictEqual([r.conf, r.swing, r.buyMax, r.sell], ["MEDEL", true, 50000, 57000]);
+  assert.ok(r.points < 4 && /svänger/.test(r.why.join(" ")));
+  assert.ok(at({ ch: { "1h": -5, "6h": -1 } }, "STABLE").idea.buyNow);              // dyket är själva köpläget
+  assert.strictEqual(at({ ch: { "1h": -5, "6h": -1 } }, "VOLATILE").skip, "börjar falla");
+  assert.strictEqual(at({}, "MARKET CRASH").idea.conf, "LÅG");
+  assert.strictEqual(at({ liq: 0.4 }, "STABLE").idea.conf, "LÅG");                   // byter pris för sällan
+  assert.strictEqual(at({ vol: 9 }, "STABLE").skip, "hackig graf");
+  assert.strictEqual(at({ ch: { "1h": -5, "6h": -20 } }, "STABLE").skip, "rasar");
+  assert.strictEqual(at({ hours: 20 }, "STABLE").idea.conf, "LÅG");
+});
+
+t("svängiga kort pausas från 24 h före till 6 h efter ett släpp, säkra kort är kvar", () => {
+  const s = R.withDefaults({}), at = "2027-01-01T18:00:00Z", events = [{ at, label: "Running Riot" }], T = Date.parse(at), H = 3600000;
+  assert.deepStrictEqual([-25, -23, 0, 5, 7].map(h => R.nearRelease(events, T + h * H)), [false, true, true, true, false]);
+  assert.strictEqual(R.nearRelease(undefined, T), false);
+  const c = { id: 1, name: "Svänger", hours: 100, flags: [], ch: {}, price: 49500, liq: 0.8, liq3: 0.9, vol: 6, trend: 4, touches: 2,
+    p10: 45000, low: 44000, med24: 52000, p50: 52000, p80: 54000, p90: 57000, med3: 52000, hi24: 57000 };
+  const run = (card, h) => R.ideaFor(card, s, { regime: "STABLE", events, now: T + h * H });
+  assert.strictEqual(run(c, -30).idea.swing, true);
+  assert.strictEqual(run(c, -20).skip, "paus vid släpp");
+  assert.strictEqual(run(c, 3).skip, "paus vid släpp");
+  assert.ok(run({ ...c, p10: 49000, liq3: 0.6, vol: 3, trend: 0, touches: 8 }, -20).idea);
+});
+
+t("30–60k först bland populära kort, även före säkrare och dyrare", () => {
+  const mk = (id, m, extra) => ({ id, name: "K" + id, hours: 100, flags: [], ch: {}, price: m - 2500, liq: 0.8, liq3: 0.6, vol: 3, trend: 0, touches: 8,
+    p10: m * 0.94, low: m * 0.93, med24: m, p50: m, p80: m * 1.04, p90: m * 1.08, med3: m, hi24: m + 5000, ...extra });
+  const rows = R.buyIdeas([mk(1, 52000, { liq: 0.4 }), mk(2, 80000), mk(3, 52000, { vol: 6, liq3: 0.9, trend: 4 })], R.withDefaults({}), { regime: "STABLE" });
+  assert.deepStrictEqual(rows.map(r => [r.c.id, R.ideaRank(r)]), [[3, 3], [2, 2], [1, 1]]);
+  assert.strictEqual(R.ideaRank({ conf: "LÅG", popular: true, m: 50000 }), 0);
 });
 
 t("fodder: köpsignal när golvet ligger nära botten", () => {

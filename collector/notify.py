@@ -24,9 +24,12 @@ from engine import max_buy_for, net_profit, price_step, round_down  # noqa: E402
 
 BUDGET = int(os.environ.get("NOTIFY_BUDGET", "1400000"))
 MAX_PCT = float(os.environ.get("NOTIFY_MAX_PCT", "7.5"))
-MIN_NET = int(os.environ.get("NOTIFY_MIN_NET", "300"))
+MIN_NET = int(os.environ.get("NOTIFY_MIN_NET", "2000"))
 MIN_ROI = float(os.environ.get("NOTIFY_MIN_ROI", "4"))
-PLAN_MIN_NET = 1000            # minsta netto för kort på 30–100k (marketPlan i lib.js)
+POPULAR_LIQ = 0.6              # så ofta ändras lägsta priset på populära kort (isPopular i lib.js)
+MAX_VOL = 8
+RESTLESS = ("VOLATILE", "MARKET CRASH")
+RELEASE_BEFORE_H, RELEASE_AFTER_H = 24, 6     # paus för svängiga kort runt kända släpp (nearRelease i lib.js)
 QUIET = (0, 8)                 # ingen notis 00–08 svensk tid
 DEDUPE_S = 3 * 3600
 MAX_PER_RUN = 3
@@ -49,12 +52,27 @@ def market_plan(market: float, day_level: float) -> tuple[int, int] | None:
     """(köpgräns, säljpris) för kort på 30–100k, samma regel som marketPlan i lib.js."""
     if not 30_000 <= market < 100_000:
         return None
-    over = min(5000, max(2000, day_level - market))
-    under = 3000 - (over - 2000) / 3
-    return round_down(market - under), round_down(market + over)
+    over = min(5000, day_level - market)
+    if over < 1000:
+        return None                                     # når inte säljpriset inom 3 h
+    under = 3000 - max(0, over - 2000) / 3
+    sell = round_down(market + over)
+    # Räcker det inte till minsta netto sänks köpgränsen, högst till 4k under
+    return min(round_down(market - under), max(max_buy_for(sell, MIN_NET), round_down(market - 4000))), sell
 
 
-def buy_ideas(cards: list[dict]) -> list[dict]:
+def is_swinger(c: dict, market: float, regime: str | None) -> bool:
+    """Svängigt kort på 30–100k som byter pris ofta, samma regel som isSwinger i lib.js."""
+    return (30_000 <= market < 100_000 and (c.get("liq") or 0) >= POPULAR_LIQ and (c.get("vol") or 0) <= MAX_VOL
+            and regime not in RESTLESS)
+
+
+def near_release(events: list[dict] | None, now: float) -> bool:
+    left = [(datetime.fromisoformat(e["at"].replace("Z", "+00:00")).timestamp() - now) / 3600 for e in events or []]
+    return any(-RELEASE_AFTER_H <= h <= RELEASE_BEFORE_H for h in left)
+
+
+def buy_ideas(cards: list[dict], regime: str | None = None, release: bool = False) -> list[dict]:
     max_price = BUDGET * MAX_PCT / 100
     out = []
     for c in cards:
@@ -66,7 +84,8 @@ def buy_ideas(cards: list[dict]) -> list[dict]:
         ch = c.get("ch") or {}
         ch6, ch1 = ch.get("6h") or 0, ch.get("1h") or 0
         # Säkra kort som fallit 5–16 % på 6 h är med: de studsade oftast (se FALL_6H i lib.js)
-        if ch6 <= -16 or (ch1 < -2 and ch6 > -5) or ch1 >= 8:
+        swings = not release and is_swinger(c, c.get("med3") or m, regime)
+        if ch6 <= -16 or (ch1 < -2 and ch6 > -5 and not swings) or ch1 >= 8:
             continue
         if c.get("trend") is not None and c["trend"] < -6:
             continue
@@ -79,18 +98,22 @@ def buy_ideas(cards: list[dict]) -> list[dict]:
         p80 = c.get("p80") or hi
         if not lo or not hi or not med or hi <= lo or hi / lo - 1 < 0.04:
             continue
-        if hi / lo - 1 > 0.3 or (c.get("vol") or 0) > 8:
+        if hi / lo - 1 > 0.3 or (c.get("vol") or 0) > MAX_VOL:
             continue                                    # hackig graf – ingen notis
         pos = max(0.0, min(1.0, (m - lo) / (hi - lo)))
         if pos > 0.8:
             continue
-        plan = market_plan(c.get("med3") or m, c.get("hi24") or hi)
+        market, peak = c.get("med3") or m, c.get("peak3h")
+        plan = market_plan(market, peak or c.get("hi24") or hi)
+        if 30_000 <= market < 100_000 and not plan:
+            continue
         if plan:
             buy_max, sell = plan
-            if net_profit(buy_max, sell) < PLAN_MIN_NET:
+            if net_profit(buy_max, sell) < MIN_NET:
                 continue
         else:
-            sell = round_down(max((med + p80) / 2, m + price_step(m) * 2))
+            wanted = max((med + p80) / 2, m + price_step(m) * 2)
+            sell = round_down(min(wanted, peak or wanted))
             if sell > hi:
                 continue
             buy_max = max_buy_for(sell, max(MIN_NET, sell * MIN_ROI / 100))
@@ -100,13 +123,14 @@ def buy_ideas(cards: list[dict]) -> list[dict]:
             continue                                    # bara kort som går att köpa nu
         net = net_profit(m, sell)
         points = safety_points(c, m, hi / lo - 1)
-        if points < 4 or (c.get("hours") or 0) < 24:
-            continue                                    # bara säkra kort som notis
+        if (points < 4 and not swings) or (c.get("hours") or 0) < 24:
+            continue                                    # bara säkra kort och populära svängiga som notis
         conf = "HÖG" if points >= 5 else "MEDEL"
         out.append({"id": c["id"], "name": name, "rating": c.get("rating"), "rarity": c.get("rarity"), "url": c.get("url"),
                     "price": m, "buy_max": buy_max,
-                    "sell": sell, "net": net, "conf": conf, "points": points})
-    out.sort(key=lambda r: (-r["points"], -r["net"]))
+                    "sell": sell, "net": net, "conf": conf, "points": points, "popular": (c.get("liq") or 0) >= POPULAR_LIQ})
+    # Populära kort på 30–60k först, sedan övriga populära (ideaRank i lib.js)
+    out.sort(key=lambda r: (-(r["popular"] and 30_000 <= r["price"] < 60_000), -r["popular"], -r["points"], -r["net"]))
     return out
 
 
@@ -143,7 +167,8 @@ def main(data_dir: str = "data") -> int:
     state = json.loads(state_path.read_text()) if state_path.exists() else {}
     state = {k: v for k, v in state.items() if now - v < 2 * 86400}
     sent = 0
-    for r in buy_ideas(cards.get("cards", [])):
+    for r in buy_ideas(cards.get("cards", []), (cards.get("regime") or {}).get("state"),
+                       near_release(cards.get("events"), now)):
         key = f"idea:{r['id']}"
         if sent >= MAX_PER_RUN or now - state.get(key, 0) < DEDUPE_S:
             continue

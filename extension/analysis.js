@@ -152,8 +152,8 @@
   }
 
   // ---------------------------------------------------------- beslut
-  // in: { current, graph, sales, listings[], rarity, addedDaysAgo, own, market, radar }
-  // radar: { risk, conf, points, touches, plan } från radarns prishistorik (ideaFor och marketPlan i lib.js)
+  // in: { current, graph, sales, listings[], rarity, addedDaysAgo, own, market, radar, minNet }
+  // radar: { risk, conf, points, swing, touches, plan } från radarns prishistorik (ideaFor och marketPlan i lib.js)
   function verdict(inp) {
     const g = inp.graph, s = inp.sales, checks = [];
     const add = (status, label, text) => checks.push({ status, label, text });
@@ -201,7 +201,8 @@
     }
 
     // 3. marginal
-    if (roi >= 5) add("pass", "Marginal", `+${fmt(net)} (${roi.toFixed(1)} %) efter skatt.`);
+    if (net < (inp.minNet || 0)) add("fail", "Marginal", `För liten vinst: +${fmt(net)} efter skatt, du vill ha minst ${fmt(inp.minNet)}.`);
+    else if (roi >= 5) add("pass", "Marginal", `+${fmt(net)} (${roi.toFixed(1)} %) efter skatt.`);
     else if (roi >= 3 || (plan && plan.worth)) add("warn", "Marginal", `Bara +${fmt(net)} (${roi.toFixed(1)} %).`);
     else add("fail", "Marginal", `För liten vinst (+${fmt(net)}).`);
 
@@ -257,7 +258,7 @@
     // 9. säkerhet enligt radarns prishistorik
     const risk = inp.radar ? inp.radar.risk : null;
     if (risk) add("warn", "Säkerhet", `Radarn varnar: ${risk}.`);
-    else if (inp.radar && inp.radar.conf) add("pass", "Säkerhet", `${inp.radar.conf} (${inp.radar.points} av 6).`);
+    else if (inp.radar && inp.radar.conf) add("pass", "Säkerhet", `${inp.radar.conf} (${inp.radar.swing ? "byter pris ofta och svänger" : `${inp.radar.points} av 6`}).`);
 
     const fails = checks.filter(c => c.status === "fail");
     const hard = fails.find(c => ["Trend", "Spik", "Korttyp", "Egen data", "Marginal", "Marknad"].includes(c.label));

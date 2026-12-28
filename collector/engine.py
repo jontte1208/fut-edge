@@ -62,6 +62,8 @@ WEIGHTS = {"popularity": 20, "trend": 15, "recovery": 15, "liquidity": 15,
 HORIZONS = {"30m": 0.5, "1h": 1, "3h": 3, "6h": 6, "12h": 12, "24h": 24, "7d": 168}
 WINDOW_H = 72
 LOW6_POINTS = 15             # så många av de lägsta priserna senaste 6 h sparas per kort
+SELL_HOURS = 3               # korten ska säljas inom så här många timmar
+SELL_SHARE = 0.7             # så stor andel av dygnets tretimmarsperioder ska ha nått säljpriset
 
 SIGNALS = [(90, "STRONG BUY"), (80, "BUY"), (70, "WATCH"), (60, "HOLD/WAIT"), (0, "AVOID")]
 BUY_SIGNALS = ("STRONG BUY", "BUY")
@@ -111,6 +113,21 @@ def _value_near(pts, t, tol):
     return best[1] if best else None
 
 
+def quick_sell_level(pts: list[tuple[int, int]], now: int) -> int | None:
+    """Högsta pris som nåtts i minst SELL_SHARE av de rullande tretimmarsperioderna senaste dygnet.
+
+    Priset ska ha legat kvar i två mätningar i rad, så att enstaka toppar inte räknas.
+    """
+    hourly: dict[int, int] = {}
+    for (_, a), (t, b) in zip(pts, pts[1:]):
+        h = int((now - t) // 3600)
+        if h < 24:
+            hourly[h] = max(hourly.get(h, 0), min(a, b))
+    windows = [[hourly[h] for h in range(start, start + SELL_HOURS) if h in hourly] for start in range(24 - SELL_HOURS + 1)]
+    peaks = sorted(max(w) for w in windows if w)
+    return peaks[int((len(peaks) - 1) * (1 - SELL_SHARE))] if len(peaks) >= 4 else None
+
+
 def series_stats(ts: list[int], prices: list, now: int) -> dict | None:
     pts = [(t, p) for t, p in zip(ts, prices) if p]
     if not pts:
@@ -153,6 +170,7 @@ def series_stats(ts: list[int], prices: list, now: int) -> dict | None:
     # Normalpris senaste 3 h och hur högt kortet legat det senaste dygnet (marketPlan i lib.js)
     out["med3"] = round(median(last3))
     out["hi24"] = round(percentile(last24, 90))
+    out["peak3h"] = quick_sell_level(pts, cur_ts)   # nivå där kortet brukar säljas inom 3 h
 
     # Lägsta priserna senaste 6 h: visar hur ofta kortet nått ner till en köpgräns (dipShare i lib.js)
     last6 = [p for t, p in pts if t >= cur_ts - 6 * 3600]

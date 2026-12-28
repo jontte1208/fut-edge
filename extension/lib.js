@@ -26,9 +26,9 @@
   // ------------------------------------------------------------ inställningar
   const DEFAULT_SETTINGS = {
     budget: 2000000, reservePct: 25, maxPlayerPct: 5, maxPlayerPctStrong: 7.5, maxTypePct: 30,
-    safeMinNet: 500, safeMinRoi: 5, slowMinNet: 1000, slowMinRoi: 1.5, reboundMinNet: 1000, reboundMinRoi: 5,
-    bidMinPrice: 5000, bidMaxPrice: 65000, bidMinNet: 1000, bidMinRoi: 5, bidMinLiq: 0.5, bidMaxUnder: 10,
-    bidSkipTotw: true, bidPreset: 2, bidSellMode: "median", liveMaxMin: 30, markupMinRoi: 1.5, lazyPct: 8, lazyMinPrice: 2000, lazyFodder: false, ideaMinRoi: 4, ideaNotify: true,
+    safeMinNet: 2000, safeMinRoi: 5, slowMinNet: 2000, slowMinRoi: 1.5, reboundMinNet: 2000, reboundMinRoi: 5,
+    bidMinPrice: 5000, bidMaxPrice: 65000, bidMinNet: 2000, bidMinRoi: 5, bidMinLiq: 0.5, bidMaxUnder: 10,
+    bidSkipTotw: true, bidPreset: 2, netPreset: 1, bidSellMode: "median", liveMaxMin: 30, markupMinRoi: 1.5, lazyPct: 8, lazyMinPrice: 2000, lazyFodder: false, ideaMinRoi: 4, ideaNotify: true,
     notify: true, notifyMin: "BUY", positionAlerts: true, planAlerts: true, staleMinutes: 75, popularMaxAgeH: 24, indexMaxAgeH: 3,
   };
   // Rekommenderade budinställningar (se README). Skrivs över en gång för äldre sparade inställningar.
@@ -37,8 +37,12 @@
   const withDefaults = s => {
     const out = Object.assign({}, DEFAULT_SETTINGS, s || {});
     const stored = s && Object.keys(s).length ? (s.bidPreset || 0) : 2;
-    return stored < 2 ? Object.assign(out, BID_PRESET) : out;
+    const withBid = stored < 2 ? Object.assign(out, BID_PRESET) : out;
+    return s && Object.keys(s).length && !s.netPreset ? raiseMinNet(withBid) : withBid;
   };
+  // Minst 2 000 netto per kort överallt. Höjer äldre sparade inställningar en gång; egna val därefter behålls.
+  const NET_KEYS = ["safeMinNet", "slowMinNet", "reboundMinNet", "bidMinNet"];
+  const raiseMinNet = s => NET_KEYS.reduce((o, k) => ({ ...o, [k]: Math.max(o[k], DEFAULT_SETTINGS[k]) }), { ...s, netPreset: 1 });
 
   // ------------------------------------------------------------ score & signal
   const WEIGHTS = { popularity: 20, trend: 15, recovery: 15, liquidity: 15, net: 15, stability: 10, market: 10 };
@@ -435,7 +439,6 @@
     ].filter(([ok]) => ok).map(([, text]) => text);
     return { points: why.length, why };
   }
-  const IDEA_MIN_NET = 300;         // minsta netto per kort i Köpförslag (vinstkravet i % gäller också)
   const IDEA_GOOD_HITS = 10;        // sålda/h under köpgränsen som räknas som bra träffchans
   const DIP_MIN_SAMPLES = 5;
 
@@ -452,20 +455,59 @@
   // mot +1,0 % och 17 % för övriga säkra kort. Osäkra kort som föll gick back, så de sorteras bort.
   const FALL_6H = -5, CRASH_6H = -16, DROP_1H = -2, RUSH_1H = 8;
 
-  // Kort på 30–100k: köp 2–3k under normalpriset (median senaste 3 h) och lista 2–5k över, efter hur högt
-  // kortet legat eller sålts för idag. Når det +5k räcker 2k under, når det bara +2k krävs 3k under.
+  // Kort på 30–100k: köp 2–3k under normalpriset (median senaste 3 h) och lista 1–5k över, på en nivå som nås inom
+  // 3 timmar (peak3h från insamlaren, eller sålda priser). Når det +5k räcker 2k under, vid +2k eller lägre krävs 3k under.
+  // Omspelning 27–28 dec 2026 mot dygnets högsta nivå (hi24): 65 % sålda inom ca 3 h mot 56 %, 1 % förlustköp mot 4 %
+  // och 2 500 netto per köp mot 1 800, men 44 köp per dag mot 95.
   // Prishistorik 22–28 dec 2026, säkra kort på 30–100k: 4,5 kort åt gången mot 1,8 med procentregeln, men
   // +0,8 % per köp mot +1,8 % (utan prisraset på juldagen +2,3 % mot +2,9 %). Högre minsta netto hjälpte inte.
   // Under 30k nås 2–3k under nästan aldrig, och över 100k äter skatten upp vinsten: där gäller procentregeln.
-  const PLAN_MIN_PRICE = 30000, PLAN_MAX_PRICE = 100000, PLAN_MIN_NET = 1000;
-  const PLAN_OVER_MIN = 2000, PLAN_OVER_MAX = 5000, PLAN_UNDER_MIN = 2000, PLAN_UNDER_MAX = 3000;
-  function marketPlan(market, dayLevel) {
+  // Räcker det inte till minsta netto efter skatt sänks köpgränsen, högst till 4k under.
+  const PLAN_MIN_PRICE = 30000, PLAN_MAX_PRICE = 100000;
+  const PLAN_OVER_MIN = 1000, PLAN_OVER_LOW = 2000, PLAN_OVER_MAX = 5000, PLAN_UNDER_MIN = 2000, PLAN_UNDER_MAX = 3000, PLAN_UNDER_LIMIT = 4000;
+  function marketPlan(market, dayLevel, minNet) {
     if (!(market >= PLAN_MIN_PRICE && market < PLAN_MAX_PRICE) || !dayLevel) return null;
-    const over = Math.min(PLAN_OVER_MAX, Math.max(PLAN_OVER_MIN, dayLevel - market));
-    const strength = (over - PLAN_OVER_MIN) / (PLAN_OVER_MAX - PLAN_OVER_MIN);
-    const sell = roundDown(market + over), buyMax = roundDown(market - PLAN_UNDER_MAX + strength * (PLAN_UNDER_MAX - PLAN_UNDER_MIN));
+    const over = Math.min(PLAN_OVER_MAX, dayLevel - market), quick = over >= PLAN_OVER_MIN;
+    const strength = Math.max(0, (over - PLAN_OVER_LOW) / (PLAN_OVER_MAX - PLAN_OVER_LOW));
+    const sell = roundDown(market + over), wanted = roundDown(market - PLAN_UNDER_MAX + strength * (PLAN_UNDER_MAX - PLAN_UNDER_MIN));
+    const buyMax = Math.min(wanted, Math.max(maxBuyFor(sell, minNet), roundDown(market - PLAN_UNDER_LIMIT)));
     const net = netProfit(buyMax, sell);
-    return { market, sell, buyMax, net, worth: net >= PLAN_MIN_NET };
+    return { market, sell, buyMax, net, quick, worth: quick && net >= minNet };
+  }
+
+  // Populärt kort = säljs ofta. Sålda/h från FUT.GG när kortet är öppnat, annars hur ofta lägsta priset ändras
+  // (0,6 = de ca 40 % mest aktiva på 20–150k), eller topp 50 på FUTBIN Popular. Prishistorik 22–28 dec 2026, minst
+  // 2k netto: säkra populära kort +2,2 % per köp och 8 % förluster, alla säkra +0,6 % och 13 % (36 och 98 köp).
+  const POPULAR_LIQ = 0.6, POPULAR_SPH = 15, POPULAR_RANK = 50;
+  const sellsOften = (c, sph) => (sph != null ? sph >= POPULAR_SPH : (c.liq ?? 0) >= POPULAR_LIQ);
+  const isPopular = (c, sph, rank) => (rank != null && rank <= POPULAR_RANK) || sellsOften(c, sph);
+
+  // Svängiga kort på 30–100k som byter pris ofta räknas som köpbara (MEDEL) även med få säkerhetspoäng, och även
+  // när de dykt sista timmen: det är då köpgränsen nås. Omspelning var 20:e minut 27–28 dec 2026 (5-min-priser):
+  // 100 köp/dag mot 77 utan dem, med samma vinst per köp (ca 2 100). Marknaden steg då, så räkna lägre framåt.
+  // Juldagens prisras gav ca −5 000 per köp, så de pausas när marknaden inte är lugn och vid kända släpp.
+  const MAX_VOL = 8, RESTLESS = ["VOLATILE", "MARKET CRASH"];
+  function isSwinger(c, market, sph, regimeState) {
+    return market >= PLAN_MIN_PRICE && market < PLAN_MAX_PRICE && sellsOften(c, sph) && (c.vol ?? 0) <= MAX_VOL && !RESTLESS.includes(regimeState);
+  }
+
+  // Raset på juldagen kom vid släppet kl 19, och köp redan kvällen innan gick back. Pausen håller i några timmar
+  // efter släppet, tills marknadsläget hunnit slå om.
+  const RELEASE_BEFORE_H = 24, RELEASE_AFTER_H = 6;
+  function nearRelease(events, now) {
+    return (events || []).some(e => {
+      const hoursLeft = (Date.parse(e.at) - now) / 3600000;
+      return hoursLeft <= RELEASE_BEFORE_H && hoursLeft >= -RELEASE_AFTER_H;
+    });
+  }
+
+  // Ordning i listorna: 3 = populärt på 30–60k, 2 = populärt, 1 = säkert, 0 = osäkert.
+  // 30–60k gav dubbelt så mycket per insatt mynt som 60–100k i samma omspelning (35 och 58 köp av populära kort).
+  const FIRST_MAX_PRICE = 60000;
+  function ideaRank(r) {
+    if (r.conf === "LÅG") return 0;
+    if (!r.popular) return 1;
+    return r.m >= PLAN_MIN_PRICE && r.m < FIRST_MAX_PRICE ? 3 : 2;
   }
 
   // Läser ett korts egen prisgraf och ger konkreta priser: köp ≤, maxbud, lista på – med skäl i klartext
@@ -487,10 +529,12 @@
     if (c.holo) return skip("holografisk");
     const ch6 = (c.ch || {})["6h"] ?? 0, ch1 = (c.ch || {})["1h"] ?? 0, falling = ch6 <= FALL_6H;
     if (ch6 <= CRASH_6H) return skip("rasar");
-    if (ch1 < DROP_1H && !falling) return skip("börjar falla");
+    const pv = opts.pageVerdicts && opts.pageVerdicts[c.id] && now - opts.pageVerdicts[c.id].ts < 12 * 3600000 ? opts.pageVerdicts[c.id] : null;
+    const swinger = isSwinger(c, c.med3 ?? m, pv && pv.sph, opts.regime), paused = swinger && nearRelease(opts.events, now);
+    const swings = swinger && !paused;
+    if (ch1 < DROP_1H && !falling && !swings) return skip("börjar falla");
     if (ch1 >= RUSH_1H) return skip("rusar");
     if (c.trend != null && c.trend < -6) return skip("fallande trend");
-    const pv = opts.pageVerdicts && opts.pageVerdicts[c.id] && now - opts.pageVerdicts[c.id].ts < 12 * 3600000 ? opts.pageVerdicts[c.id] : null;
     const act = pv && pv.sph != null ? Math.min(1, pv.sph / 20) : (c.liq3 ?? c.liq ?? 0);
     if (act < 0.3) return skip("säljs sällan");
     const ref = c.radar_price ?? c.price, k = ref ? m / ref : 1;
@@ -499,22 +543,28 @@
     const range = hi / lo - 1;
     if (range < 0.04) return skip("för liten sving");
     const pos = Math.max(0, Math.min(1, (m - lo) / (hi - lo)));      // 0 = botten, 1 = toppen
-    if (pos > 0.8) return skip("nära toppen");
-    if (range > 0.3 || (c.vol ?? 0) > 8) return skip("hackig graf");   // toppar är inga riktiga försäljningar
+    const popular = isPopular(c, pv && pv.sph, opts.pop ? popularityFor(c.id, opts.pop, s, now) : null);
+    const plan = marketPlan(c.med3 ?? m, c.peak3h ?? c.hi24 ?? hi, s.bidMinNet);
+    if (pos > 0.8) return { skip: "nära toppen", wait: popular && plan && plan.worth ? plan.buyMax : null };
+    if (range > 0.3 || (c.vol ?? 0) > MAX_VOL) return skip("hackig graf");   // toppar är inga riktiga försäljningar
     const safe = safetyPoints(c, m, range);
-    let conf = (c.hours || 0) < 24 ? "LÅG" : safe.points >= SAFE_HIGH ? "HÖG" : safe.points >= SAFE_MEDIUM ? "MEDEL" : "LÅG";
+    let conf = (c.hours || 0) < 24 ? "LÅG" : safe.points >= SAFE_HIGH ? "HÖG" : safe.points >= SAFE_MEDIUM || swings ? "MEDEL" : "LÅG";
+    const swing = swings && conf === "MEDEL" && safe.points < SAFE_MEDIUM;   // med tack vare svängen, inte poängen
+    if (paused && safe.points < SAFE_MEDIUM) return skip("paus vid släpp");
     if (falling && conf === "LÅG") return skip("faller");
-    const plan = marketPlan(c.med3 ?? m, c.hi24 ?? hi);
-    if (plan && !plan.worth) return skip("för liten vinst");
-    const sell = plan ? plan.sell : roundDown(Math.max((med + p80) / 2, m + priceStep(m) * 2));
+    if (plan && !plan.worth) return skip(plan.quick ? "för liten vinst" : "säljs för långsamt");
+    const wanted = Math.max((med + p80) / 2, m + priceStep(m) * 2);
+    const sell = plan ? plan.sell : roundDown(Math.min(wanted, c.peak3h ?? wanted));
     if (!plan && sell > hi) return skip("för liten vinst");
-    const buyMax = plan ? plan.buyMax : maxBuyFor(sell, Math.max(IDEA_MIN_NET, sell * (s.ideaMinRoi ?? 4) / 100));
+    const buyMax = plan ? plan.buyMax : maxBuyFor(sell, Math.max(s.bidMinNet, sell * (s.ideaMinRoi ?? 4) / 100));
     if (!plan && (!buyMax || buyMax < lo * 0.97)) return skip("för liten vinst");  // kräver ett pris under grafens botten
     const maxBid = roundDown(buyMax * 0.97);
     const buyNow = m <= buyMax;
     const why = [...safe.why, `prisspann ${fmtK(lo)}–${fmtK(hi)}`];
     if (plan) why.unshift(`normalpris ${fmtK(plan.market)}: köp ${fmtK(plan.market - buyMax)} under, lista ${fmtK(sell - plan.market)} över`);
-    if (falling) why.unshift(`fallit ${String(Math.abs(ch6)).replace(".", ",")} % på 6 h, säkra kort har oftast studsat`);
+    if (c.peak3h) why.push("säljpriset har nåtts i minst 7 av 10 tretimmarsperioder senaste dygnet");
+    if (popular) why.unshift(swing ? "populärt, säljs ofta och svänger" : "populärt, säljs ofta");
+    if (falling) why.unshift(`fallit ${String(Math.abs(ch6)).replace(".", ",")} % på 6 h, ${swing ? "populära" : "säkra"} kort har oftast studsat`);
     // Riktig träffchans: hur många som sålts per timme för köpgränsen eller mindre (läses när du öppnar kortet på FUT.GG).
     const hits = pv && pv.sold && pv.soldHours ? Math.round(pv.sold.filter(p => p <= buyMax).length / pv.soldHours) : null;
     // FUT.GG:s 3-dagarsgraf (läses när du öppnar kortet på FUT.GG) väger in.
@@ -530,19 +580,20 @@
     }
     const net = netProfit(buyNow ? m : buyMax, sell);
     return { idea: { c, name, m, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG", buyMax, maxBid, sell, net, gap: +Math.max(0, (1 - buyMax / m) * 100).toFixed(1),
-      netBid: netProfit(maxBid, sell), roi: +(net / (buyNow ? m : buyMax) * 100).toFixed(1), buyNow, pos, act, why, conf, lo, hi, falling,
+      netBid: netProfit(maxBid, sell), roi: +(net / (buyNow ? m : buyMax) * 100).toFixed(1), buyNow, pos, act, why, conf, lo, hi, falling, popular, swing,
       points: safe.points, hits, dip: dipShare(c, buyMax, k) } };
   }
 
-  // Alla köpförslag, säkrast först eller med opts.sort "hits" flest träffar först.
+  // Alla köpförslag: populära kort på 30–60k först (ideaRank), sedan säkrast eller med opts.sort "hits" flest träffar.
   function buyIdeas(cards, s, opts = {}) {
     const inBand = r => !opts.planOnly || (r.m >= PLAN_MIN_PRICE && r.m < PLAN_MAX_PRICE);
     const out = (cards || []).map(c => ideaFor(c, s, opts).idea).filter(r => r && inBand(r));
     const confRank = r => ({ "HÖG": 2, "MEDEL": 1 }[r.conf] || 0);
     const hitRank = r => (r.hits == null ? 1 : r.hits >= IDEA_GOOD_HITS ? 2 : 0);   // okänt hamnar mellan bra och dåligt
     const byDip = (a, b) => (b.dip ?? 0) - (a.dip ?? 0) || a.gap - b.gap || b.net - a.net;
-    const safest = (a, b) => confRank(b) - confRank(a) || b.points - a.points || byDip(a, b);
-    const mostHits = (a, b) => (confRank(b) > 0) - (confRank(a) > 0) || hitRank(b) - hitRank(a) || byDip(a, b);
+    const points = r => (r.swing ? SAFE_MEDIUM : r.points);
+    const safest = (a, b) => ideaRank(b) - ideaRank(a) || confRank(b) - confRank(a) || points(b) - points(a) || byDip(a, b);
+    const mostHits = (a, b) => ideaRank(b) - ideaRank(a) || hitRank(b) - hitRank(a) || byDip(a, b);
     return [...out].sort(opts.sort === "hits" ? mostHits : safest).slice(0, opts.limit || 40);
   }
   function fmtK(n) { return n >= 1000 ? (Math.round(n / 100) / 10).toLocaleString("sv-SE") + "k" : String(Math.round(n)); }
@@ -829,6 +880,7 @@
 
   // ------------------------------------------------------------ exit-varningar för positioner
   // level: SÄLJ (gör något nu) | VARNING | HÅLL
+  const SELL_WITHIN_H = 3;   // kort från Köpförslag ska vara sålda inom så här många timmar
   function positionStatus(p, card, events, regimeState, now) {
     if (p.sellPrice) return null;
     const out = [];
@@ -841,6 +893,10 @@
     const ev = nextEvent(events, now);
     if (ev && ev.ts - now <= 3 * 3600000) out.push(["SÄLJ", `${ev.label} släpps om ${Math.max(0, Math.round((ev.ts - now) / 60000))} min – sälj eller sänk priset`]);
     if (regimeState === "MARKET CRASH") out.push(["VARNING", "Marknadskrasch – överväg att sälja"]);
+    if (price && p.strategy === "idea" && now - p.buyTs >= SELL_WITHIN_H * 3600000 && !out.length) {
+      const zero = roundUp(p.buyPrice / 0.95);
+      out.push(["VARNING", price >= zero ? `Inte sålt på ${SELL_WITHIN_H} h – sänk till ${price}` : `Inte sålt på ${SELL_WITHIN_H} h – sänk till ${zero} (går jämnt ut)`]);
+    }
     if (!card) out.push(["VARNING", "Inget aktuellt pris för kortet"]);
     if (!out.length) return { level: "HÅLL", reasons: ["Inget att göra – låt listningen ligga"] };
     const level = out.some(x => x[0] === "SÄLJ") ? "SÄLJ" : "VARNING";
@@ -879,7 +935,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, ideaFor, dipShare, marketPlan, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, ideaFor, dipShare, marketPlan, isPopular, ideaRank, nearRelease, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

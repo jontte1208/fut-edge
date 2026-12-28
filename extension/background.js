@@ -142,7 +142,7 @@ async function checkSignals() {
   }
   // Köpförslag från grafen där priset redan ligger under köpgränsen
   if (s.ideaNotify !== false) {
-    const ideas = Radar.buyIdeas(data.cards, s, { now, limit: Infinity }).filter(r => r.buyNow && r.conf !== "LÅG");
+    const ideas = Radar.buyIdeas(data.cards, s, { now, regime, events: data.events, pop: st.futbinPopular, limit: Infinity }).filter(r => r.buyNow && r.conf !== "LÅG");
     let sent = 0;
     for (const r of ideas) {
       const key = `idea:${r.c.id}`;

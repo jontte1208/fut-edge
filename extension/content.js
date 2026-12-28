@@ -181,16 +181,17 @@
 
   // Köpförslag per kort från cards.json: samma logik och priser som fliken Köpförslag
   const DATA_MAX_MS = 5 * 60000, SEEN_MAX_MS = 2 * 3600000, GOOD_DIP = 0.05;
-  let cards = null, rset = null, cardsErr = null, cardsAt = 0, fbPrices = {}, pageVerdicts = {}, ideas = new Map();
+  let cards = null, rset = null, cardsErr = null, cardsAt = 0, fbPrices = {}, pop = null, pageVerdicts = {}, ideas = new Map();
   async function loadCards() {
     cardsAt = Date.now();
     const r = await chrome.runtime.sendMessage({ type: "getFile", file: "cards.json" }).catch(e => ({ error: String(e) }));
     if (r && r.data) { cards = r.data; cardsErr = null; } else cardsErr = (r && r.error) || "ingen data";
-    const st = await chrome.storage.local.get({ settings: {}, futbinPrices: {}, pageVerdicts: {} });
-    rset = self.Radar.withDefaults(st.settings); fbPrices = st.futbinPrices; pageVerdicts = st.pageVerdicts;
+    const st = await chrome.storage.local.get({ settings: {}, futbinPrices: {}, futbinPopular: null, pageVerdicts: {} });
+    rset = self.Radar.withDefaults(st.settings); fbPrices = st.futbinPrices; pop = st.futbinPopular; pageVerdicts = st.pageVerdicts;
     if (cards) ideas = new Map(cards.cards.map(c => [String(c.id), { c, ...self.Radar.ideaFor(c, rset, ideaOpts()) }]));
   }
-  const ideaOpts = () => ({ fbPrices, genTs: cards.generated_at, pageVerdicts });
+  const regimeState = () => cards.regime && cards.regime.state;
+  const ideaOpts = () => ({ fbPrices, genTs: cards.generated_at, regime: regimeState(), events: cards.events, pageVerdicts, pop });
 
   // Det som visas om ett kort, lika på korten och i listorna. Har du öppnat kortet de senaste
   // timmarna gäller priserna från försäljningarna på sidan, annars radarns egna.
@@ -199,25 +200,25 @@
     const { c, idea } = e, pv = pageVerdicts[id];
     const seen = pv && pv.verdict && pv.buyMax && Date.now() - pv.ts < SEEN_MAX_MS ? pv : null;
     if (seen && seen.verdict === "AVSTA") return { c, skip: "avstå" };
-    if (!idea && !(seen && seen.verdict === "KOP")) return { c, skip: e.skip };
-    if (!seen && idea.conf === "LÅG") return { c, skip: "osäkert" };
+    if (!idea && !(seen && seen.verdict === "KOP")) return { c, skip: e.skip, wait: e.wait };
+    if (!seen && idea.conf === "LÅG") return { c, skip: "osäkert", wait: idea.popular ? idea.buyMax : null };
     const src = seen || idea, price = idea ? idea.m : c.price;
     return { c, price, buyMax: src.buyMax, sell: src.sell, net: src.net, conf: idea ? idea.conf : null,
-      points: idea ? idea.points : 0, now: price <= src.buyMax && (!seen || seen.verdict === "KOP"),
+      rank: idea ? self.Radar.ideaRank(idea) : 0, points: idea ? idea.points : 0, popular: !!idea && idea.popular, now: price <= src.buyMax && (!seen || seen.verdict === "KOP"),
       dip: self.Radar.dipShare(c, src.buyMax, 1) };
   }
 
   // Radarns syn på kortet du tittar på, utan budgetgräns och utan sidans eget besked
   // (annars skulle beskedet bekräfta sig självt).
-  const RISKS = ["ovanligt pris", "stort prisfall", "finns i packs", "rasar", "börjar falla", "rusar", "fallande trend", "faller", "hackig graf"];
+  const RISKS = ["ovanligt pris", "stort prisfall", "finns i packs", "rasar", "börjar falla", "rusar", "fallande trend", "faller", "hackig graf", "paus vid släpp"];
   const MIN_SALES = 20;   // så många Köp nu-sälj på sidan krävs för att de ska styra säljpriset
   function radarFor(id, sa) {
     const e = ideas.get(String(id)); if (!e) return null;
     const fromSales = !!sa && sa.bin.length >= MIN_SALES;
-    const plan = self.Radar.marketPlan(e.c.med3 ?? e.c.price, fromSales ? sa.ceiling : e.c.hi24 ?? e.c.p90);
-    const { idea, skip } = self.Radar.ideaFor(e.c, { ...rset, budget: Infinity }, { fbPrices, genTs: cards.generated_at });
+    const plan = self.Radar.marketPlan(e.c.med3 ?? e.c.price, fromSales ? sa.ceiling : e.c.peak3h ?? e.c.hi24 ?? e.c.p90, rset.bidMinNet);
+    const { idea, skip } = self.Radar.ideaFor(e.c, { ...rset, budget: Infinity }, { fbPrices, genTs: cards.generated_at, regime: regimeState(), events: cards.events });
     const risk = RISKS.includes(skip) ? skip : idea && idea.conf === "LÅG" ? `bara ${idea.points} av 6 säkerhetspoäng` : null;
-    return { risk, conf: idea ? idea.conf : null, points: idea ? idea.points : null, touches: e.c.touches,
+    return { risk, conf: idea ? idea.conf : null, points: idea ? idea.points : null, swing: !!idea && idea.swing, touches: e.c.touches,
       plan: plan && { ...plan, fromSales } };
   }
   const dipText = d => d == null ? "" : d >= 0.2 ? "över 20 %" : Math.round(d * 100) + " %";
@@ -248,6 +249,7 @@
       own: own(id),
       market: data && data.market,
       radar: radarFor(id, sa),
+      minNet: rset && rset.bidMinNet,
     });
     saveGraphVerdict(id, r, sa);
     const [vt, vc, vb] = V[r.verdict] || V.OKAND;
@@ -305,7 +307,7 @@
   // ---------------------------------------------------------- köplägen på sidan och köpförslag
   function rowHtml(v) {
     const [label, color] = v.now ? ["KÖP NU", "#22c55e"] : v.dip >= GOOD_DIP ? ["SÖK", "#4ade80"] : ["SÄLLAN", "#eab308"];
-    return `<div class="row"><div><a href="${esc(v.c.url || "#")}">${esc(v.c.name)} ${esc(v.c.rating)}</a>
+    return `<div class="row"><div><a href="${esc(v.c.url || "#")}">${esc(v.c.name)} ${esc(v.c.rating)}</a>${v.popular ? ` <span style="color:#facc15" title="Populärt, säljs ofta">★</span>` : ""}
       <div class="p">köp ≤ <b style="color:#22c55e">${fmt(v.buyMax)}</b> · lista på <b>${fmt(v.sell)}</b> · +${fmt(v.net)}</div>
       <div class="p">nu ${fmt(v.price)}${v.dip == null ? "" : ` · träffar ${dipText(v.dip)}`}${v.conf ? ` · säkerhet ${v.conf}` : ""}</div></div>
       <span class="badge" style="color:${color};background:#1e293b">${label}</span></div>`;
@@ -317,14 +319,14 @@
   function renderPage() {
     const el = root.querySelector("#page"), ids = [...new Set(tiles().map(t => t.id))];
     if (!cards || itemId() || !ids.length) { el.hidden = true; return; }
-    const good = ids.map(view).filter(v => v && !v.skip).sort((x, y) => y.now - x.now || y.points - x.points || (y.dip ?? 0) - (x.dip ?? 0));
+    const good = ids.map(view).filter(v => v && !v.skip).sort((x, y) => y.now - x.now || y.rank - x.rank || y.points - x.points || (y.dip ?? 0) - (x.dip ?? 0));
     const html = `<h3>Köplägen på den här sidan · ${good.length} av ${ids.length} kort</h3>` +
       (good.map(rowHtml).join("") || `<div class="muted">Inget kort på sidan är ett säkert köp just nu. Ta ett från Köpförslag nedan.</div>`);
     el.hidden = false;
     if (html !== pageHtml) { pageHtml = html; el.innerHTML = html; }
   }
 
-  const SORTS = [["safe", "Säkrast först"], ["hits", "Flest träffar först"]];
+  const SORTS = [["safe", "Populära och säkra"], ["hits", "Flest träffar"]];
   async function renderCands() {
     const el = root.querySelector("#cands");
     await loadCards();
@@ -335,7 +337,7 @@
       .map(r => view(r.c.id)).filter(v => v && !v.skip).slice(0, 10);
     el.innerHTML = `<h3>Köpförslag · marknad ${esc(cards.regime.state)} · data ${age} min</h3>
       <div class="sort">${SORTS.map(([k, t]) => `<button class="btn ${k === panelSort ? "on" : ""}" data-sort="${k}">${t}</button>`).join("")}
-        <button class="btn ${panelPlan ? "on" : ""}" id="plan" title="Köp 2–3k under marknaden, lista 2–5k över">Bara 30–100k</button></div>` +
+        <button class="btn ${panelPlan ? "on" : ""}" id="plan" title="Köp 2–3k under marknaden, lista 1–5k över">Bara 30–100k</button></div>` +
       (list.map(rowHtml).join("") || `<div class="muted">Inga säkra köplägen just nu. Att inte köpa är också ett svar.</div>`) +
       `<button class="btn" id="dash2">Alla i dashboarden</button>`;
     root.querySelector("#dash2").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#ideas" });
@@ -344,12 +346,14 @@
   }
 
   // ---------------------------------------------------------- etiketter på korten i FUT.GG:s listor
-  // Fylld grön = köp nu, grön ram = priset når ofta dit, gul ram = når sällan dit, grå = skälet att låta bli.
+  // Fylld grön = köp nu, grön ram = priset når ofta dit, gul ram = når sällan dit, ★ = populärt kort.
+  // Grå = skälet att låta bli, för populära kort med priset där det kan bli intressant.
   function tagOf(v) {
-    if (v.skip) return [v.skip, "color:#94a3b8;background:#0b0f14;border-color:#33415588"];
-    if (v.now) return [`KÖP NU ≤ ${fmt(v.buyMax)}`, "color:#052e16;background:#22c55e;border-color:#22c55e"];
+    const star = v.popular ? "★ " : "";
+    if (v.skip) return [v.wait ? `★ ${v.skip} ≤ ${fmt(v.wait)}` : v.skip, "color:#94a3b8;background:#0b0f14;border-color:#33415588"];
+    if (v.now) return [`${star}KÖP NU ≤ ${fmt(v.buyMax)}`, "color:#052e16;background:#22c55e;border-color:#22c55e"];
     const c = v.dip >= GOOD_DIP ? "#4ade80" : "#eab308";
-    return [`KÖP ≤ ${fmt(v.buyMax)}`, `color:${c};background:#0b0f14;border-color:${c}`];
+    return [`${star}KÖP ≤ ${fmt(v.buyMax)}`, `color:${c};background:#0b0f14;border-color:${c}`];
   }
   function markTiles() {
     if (!cards) return;

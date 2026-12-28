@@ -122,6 +122,15 @@ assert.deepStrictEqual([planned.verdict, planned.buyMax, planned.sell], ["KOP", 
 assert.ok(/försäljningar/.test(planned.basis));
 assert.strictEqual(FE.verdict({ current: 54000, sales: gs, listings: [], rarity: "Team of the week" }).verdict, "AVSTA");
 
+assert.ok(FE.verdict({ ...cheapGuarin, radar: { risk: null, conf: "MEDEL", points: 2, swing: true, touches: 3 } }).checks.some(c => c.label === "Säkerhet" && /svänger/.test(c.text)));
+
+// 12d. Minsta vinst per kort: samma kort är inget köp om vinsten är lägre än du vill ha
+const netFail = c => c.label === "Marginal" && c.status === "fail";
+const thin = FE.verdict({ ...cheapGuarin, minNet: 50000 });
+assert.notStrictEqual(thin.verdict, "KOP");
+assert.ok(thin.checks.some(c => netFail(c) && /du vill ha minst/.test(c.text)));
+assert.ok(!FE.verdict({ ...cheapGuarin, minNet: 100 }).checks.some(netFail));
+
 // 13. Få sälj per timme: 10 %-regeln gäller fortfarande
 r = FE.verdict({ current: 54000, sales: FE.analyseSales(guarin.map(x => ({ ...x, minutesAgo: x.minutesAgo * 10 }))), listings: [] });
 assert.strictEqual(r.sell, p80);
