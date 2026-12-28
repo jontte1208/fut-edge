@@ -321,6 +321,22 @@ t("köpförslag: säkra fallande kort är med, osäkra och rasande får ett skä
   assert.strictEqual(at(0, 0, { price: 500000 }).skip, "över din prisgräns");
 });
 
+t("30–100k: köp 2–3k under och lista 2–5k över efter dagens nivå", () => {
+  const strong = R.marketPlan(52000, 58000), weak = R.marketPlan(52000, 52500);
+  assert.deepStrictEqual([strong.buyMax, strong.sell], [50000, 57000]);   // +5k idag: 2k under räcker
+  assert.deepStrictEqual([weak.buyMax, weak.sell], [49000, 54000]);       // bara +2k: 3k under
+  assert.strictEqual(R.marketPlan(98000, 98000).worth, false);            // skatten äter upp vinsten
+  assert.strictEqual(R.marketPlan(25000, 30000), null);
+  assert.strictEqual(R.marketPlan(100000, 110000), null);
+  const c = { id: 1, name: "Dyr", hours: 100, flags: [], ch: {}, price: 49500, liq3: 0.6, vol: 3, trend: 0, touches: 8,
+    p10: 49000, low: 48000, med24: 52000, p50: 52000, p80: 54000, p90: 56000, med3: 52000, hi24: 57000 };
+  const s = R.withDefaults({ budget: 2000000 }), idea = R.ideaFor(c, s).idea;
+  assert.deepStrictEqual([idea.buyMax, idea.sell, idea.buyNow], [50000, 57000, true]);
+  assert.ok(/2k under, lista 5k över/.test(idea.why[0]), idea.why[0]);
+  const cheap = Object.assign({}, c, { id: 2, price: 14500, p10: 14000, low: 13900, med24: 15000, p50: 15000, p80: 15500, p90: 16000, med3: 15000, hi24: 16000 });
+  assert.deepStrictEqual(R.buyIdeas([c, cheap], s, { planOnly: true }).map(r => r.name + r.c.id), ["Dyr1"]);
+});
+
 t("fodder: köpsignal när golvet ligger nära botten", () => {
   const mk = (id, price) => ({ id, name: "F" + id, rating: 86, rarity: "Rare", price, p10: 3000, low: 2950, p80: 3700, p90: 3800, med24: 3400, p50: 3400, hours: 20, flags: [], ch: { "6h": -2 } });
   const b = R.fodderBoard([mk(1, 3000), mk(2, 3050), mk(3, 3100), mk(4, 3300)], R.withDefaults({}));

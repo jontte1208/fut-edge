@@ -492,7 +492,7 @@
   }
   function viewIdeas() {
     const sort = S.f.ideaSort === "hits" ? "hits" : "safe";
-    const rows = R.buyIdeas(S.data.cards, S.settings, { now: now(), nameOf, fbPrices: S.futbinPrices, genTs: S.data.generated_at, pageVerdicts: S.pageVerdicts, limit: 40, sort });
+    const rows = R.buyIdeas(S.data.cards, S.settings, { now: now(), nameOf, fbPrices: S.futbinPrices, genTs: S.data.generated_at, pageVerdicts: S.pageVerdicts, limit: 40, sort, planOnly: !!S.f.ideaPlan });
     const nowN = rows.filter(r => r.buyNow).length;
     let h = banners() + `<div class="card"><h2>Köpförslag ${rows.length ? `<span class="mut">${rows.length} kort · ${nowN} går att köpa direkt</span>` : ""}</h2>
       <div class="note">Säkrast kort först. Radarn läser varje korts egen prisgraf och tar bort kort som rasar, rusar, är hackiga eller finns i packs. Säkra kort som fallit 5–16 % på 6 timmar är med: de har oftast studsat. Grön linje = köp ≤, blå = lista på. Uppdateras var 5:e minut (priser var 3:e).</div>
@@ -500,7 +500,9 @@
       <div class="note" style="margin-top:6px;border-left:3px solid #60a5fa;padding-left:8px"><b>Fler träffar när du söker:</b> välj sorteringen <i>Flest träffar först</i>. <b>Träffar</b> visar hur ofta lägsta priset nådde din köpgräns senaste 6 timmarna. Hoppa över kort på 0 %. Öppna FUT.GG-länken innan du söker länge på ett kort: då visas också hur många som sålts per timme för köpgränsen eller mindre, och 10/h eller mer är bra.</div>
       <div class="form" style="margin-top:8px">
         <label>Sortering<select id="id-sort"><option value="safe"${sort === "safe" ? " selected" : ""}>Säkrast först</option><option value="hits"${sort === "hits" ? " selected" : ""}>Flest träffar först (bland säkra kort)</option></select></label>
+        <label>Pris<select id="id-plan"><option value="">Alla</option><option value="1"${S.f.ideaPlan ? " selected" : ""}>30–100k (2–3k under, 2–5k över)</option></select></label>
         <label>Vinstkrav<select id="id-roi">${[2, 3, 4, 5, 6].map(v => `<option value="${v}"${(S.settings.ideaMinRoi ?? 4) === v ? " selected" : ""}>${v} % (köpgräns ${v < 4 ? "närmare" : v > 4 ? "längre från" : "–"} priset)</option>`).join("")}</select></label></div>
+      <div class="note" style="margin-top:6px"><b>Kort på 30–100k:</b> köp 2–3k under normalpriset (median senaste 3 h) och lista 2–5k över, efter hur högt kortet legat idag. Har det nått +5k räcker 2k under, annars krävs upp till 3k. Övriga priser följer vinstkravet.</div>
       <div class="note" style="margin-top:6px"><b>Köp nu</b> = priset ligger redan under köpgränsen – kolla i spelet och köp. Lägre vinstkrav = lättare att få tag i, men mindre vinst per kort. Lista på "Lista på". Inte sålt på 6 timmar? Sänk så fort du går minst jämnt ut – det gav färre förlustköp i testet än att vänta.</div>
       <div class="note" style="margin-top:6px">Säkerhet: 0–6 poäng för lagom sving, jämn graf, regelbunden försäljning, stabil trend, många tidigare toppar och pris 10–20k. HÖG = 5–6, MEDEL = 4, LÅG = 0–3 eller under 24 h graf. <b>Klicka på FUT.GG-länken</b> vid ett kort – då läser tillägget FUT.GG:s 3-dagarsgraf och höjer säkerheten ett steg om den bekräftar (eller sänker om den avråder). Radarns egen graf: ${S.data.history_hours} h.</div></div>`;
     if (!rows.length) return h + `<div class="card mut">Inga kort ligger i ett bra köpläge just nu. Titta igen om en stund – listan uppdateras automatiskt.</div>`;
@@ -524,6 +526,7 @@
   function bindIdeas() {
     const so = $("#id-sort"), ro = $("#id-roi");
     if (so) so.onchange = () => { S.f.ideaSort = so.value; save("filters", S.f); render(); };
+    const pl = $("#id-plan"); if (pl) pl.onchange = () => { S.f.ideaPlan = !!pl.value; save("filters", S.f); render(); };
     if (ro) ro.onchange = async () => { S.settings = Object.assign({}, S.settings, { ideaMinRoi: +ro.value }); await save("settings", S.settings); render(); };
     document.querySelectorAll("[data-copy]").forEach(el => el.onclick = e => { e.stopPropagation(); navigator.clipboard.writeText(el.dataset.copy); el.style.color = "#22c55e"; });
     document.querySelectorAll("[data-ilog]").forEach(el => el.onclick = async e => {

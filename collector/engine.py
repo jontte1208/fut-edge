@@ -150,6 +150,10 @@ def series_stats(ts: list[int], prices: list, now: int) -> dict | None:
     pairs3 = list(zip(last3, last3[1:]))
     out["liq3"] = round(sum(1 for a, b in pairs3 if a != b) / len(pairs3), 2) if len(pairs3) >= 5 else None
 
+    # Normalpris senaste 3 h och hur högt kortet legat det senaste dygnet (marketPlan i lib.js)
+    out["med3"] = round(median(last3))
+    out["hi24"] = round(percentile(last24, 90))
+
     # Lägsta priserna senaste 6 h: visar hur ofta kortet nått ner till en köpgräns (dipShare i lib.js)
     last6 = [p for t, p in pts if t >= cur_ts - 6 * 3600]
     out["low6"], out["n6"] = sorted(last6)[:LOW6_POINTS], len(last6)

@@ -47,7 +47,7 @@
     .row .p{font-size:12px;color:#8b98a5;font-variant-numeric:tabular-nums}
     .badge{font-weight:800;font-size:11px;padding:3px 7px;border-radius:7px;white-space:nowrap}
     .info{background:#121821;border-radius:10px;padding:8px 10px;margin-bottom:8px}
-    .sort{display:flex;gap:6px;margin-bottom:4px}
+    .sort{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}
     .sort .btn{margin:0}.sort .on{border-color:#22c55e;color:#22c55e}
   </style>
   <button class="fab" title="FC27 Trading Radar">RADAR</button>
@@ -210,11 +210,15 @@
   // Radarns syn på kortet du tittar på, utan budgetgräns och utan sidans eget besked
   // (annars skulle beskedet bekräfta sig självt).
   const RISKS = ["ovanligt pris", "stort prisfall", "finns i packs", "rasar", "börjar falla", "rusar", "fallande trend", "faller", "hackig graf"];
-  function radarFor(id) {
+  const MIN_SALES = 20;   // så många Köp nu-sälj på sidan krävs för att de ska styra säljpriset
+  function radarFor(id, sa) {
     const e = ideas.get(String(id)); if (!e) return null;
+    const fromSales = !!sa && sa.bin.length >= MIN_SALES;
+    const plan = self.Radar.marketPlan(e.c.med3 ?? e.c.price, fromSales ? sa.ceiling : e.c.hi24 ?? e.c.p90);
     const { idea, skip } = self.Radar.ideaFor(e.c, { ...rset, budget: Infinity }, { fbPrices, genTs: cards.generated_at });
     const risk = RISKS.includes(skip) ? skip : idea && idea.conf === "LÅG" ? `bara ${idea.points} av 6 säkerhetspoäng` : null;
-    return { risk, conf: idea ? idea.conf : null, points: idea ? idea.points : null, touches: e.c.touches };
+    return { risk, conf: idea ? idea.conf : null, points: idea ? idea.points : null, touches: e.c.touches,
+      plan: plan && { ...plan, fromSales } };
   }
   const dipText = d => d == null ? "" : d >= 0.2 ? "över 20 %" : Math.round(d * 100) + " %";
   function hitsHtml(id, buyMax, sa) {
@@ -243,7 +247,7 @@
       addedDaysAgo: Number.isFinite(addedMs) ? (Date.now() - addedMs) / 864e5 : null,
       own: own(id),
       market: data && data.market,
-      radar: radarFor(id),
+      radar: radarFor(id, sa),
     });
     saveGraphVerdict(id, r, sa);
     const [vt, vc, vb] = V[r.verdict] || V.OKAND;
@@ -257,6 +261,7 @@
         <div><small>Lista på</small><b>${fmt(r.sell)}</b></div>
         <div><small>Vinst efter skatt</small><b style="font-size:16px">+${fmt(r.net)}</b> <span class="muted">${String(r.roi).replace(".", ",")} %</span></div>
         <div><small>Lägsta pris nu</small><b style="font-size:16px">${fmt(Number.isFinite(lowest) ? lowest : null)}</b></div></div>
+        ${r.plan ? `<div class="info"><span class="muted">Marknad ${fmt(r.plan.market)}:</span> köp <b>${fmt(r.plan.market - r.buyMax)}</b> under, lista <b>${fmt(r.sell - r.plan.market)}</b> över ${r.plan.fromSales ? "efter de senaste försäljningarna" : "efter dagens priser"}.</div>` : ""}
         ${hitsHtml(id, r.buyMax, sa)}
         <ul class="list">${shown.map(c => `<li><span class="m" style="color:${MARK[c.status][1]}">${MARK[c.status][0]}</span>
           <span class="l">${esc(c.label)}</span><span>${esc(c.text)}</span></li>`).join("")}</ul>`;
@@ -324,15 +329,17 @@
     const el = root.querySelector("#cands");
     await loadCards();
     if (!cards) { el.innerHTML = `<h3>Köpförslag</h3><div class="err">${esc(cardsErr)}</div>`; return; }
-    const { panelSort } = await chrome.storage.local.get({ panelSort: "safe" });
+    const { panelSort, panelPlan } = await chrome.storage.local.get({ panelSort: "safe", panelPlan: false });
     const age = Math.round((Date.now() / 1000 - cards.last_snapshot) / 60);
-    const list = self.Radar.buyIdeas(cards.cards, rset, { ...ideaOpts(), sort: panelSort, limit: 20 })
+    const list = self.Radar.buyIdeas(cards.cards, rset, { ...ideaOpts(), sort: panelSort, planOnly: panelPlan, limit: 20 })
       .map(r => view(r.c.id)).filter(v => v && !v.skip).slice(0, 10);
     el.innerHTML = `<h3>Köpförslag · marknad ${esc(cards.regime.state)} · data ${age} min</h3>
-      <div class="sort">${SORTS.map(([k, t]) => `<button class="btn ${k === panelSort ? "on" : ""}" data-sort="${k}">${t}</button>`).join("")}</div>` +
+      <div class="sort">${SORTS.map(([k, t]) => `<button class="btn ${k === panelSort ? "on" : ""}" data-sort="${k}">${t}</button>`).join("")}
+        <button class="btn ${panelPlan ? "on" : ""}" id="plan" title="Köp 2–3k under marknaden, lista 2–5k över">Bara 30–100k</button></div>` +
       (list.map(rowHtml).join("") || `<div class="muted">Inga säkra köplägen just nu. Att inte köpa är också ett svar.</div>`) +
       `<button class="btn" id="dash2">Alla i dashboarden</button>`;
     root.querySelector("#dash2").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#ideas" });
+    root.querySelector("#plan").onclick = async () => { await chrome.storage.local.set({ panelPlan: !panelPlan }); renderCands(); };
     el.querySelectorAll("[data-sort]").forEach(b => b.onclick = async () => { await chrome.storage.local.set({ panelSort: b.dataset.sort }); renderCands(); });
   }
 

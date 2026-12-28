@@ -37,6 +37,13 @@ class Notify(unittest.TestCase):
         ideas = notify.buy_ideas([card(1, 26000, ch=fall), card(2, 26000, ch=fall, vol=6, touches=1, trend=5)])
         self.assertEqual([r["id"] for r in ideas], [1])
 
+    def test_market_plan_30_to_100k(self):
+        self.assertEqual(notify.market_plan(52_000, 58_000), (50_000, 57_000))
+        self.assertEqual(notify.market_plan(52_000, 52_500), (49_000, 54_000))
+        self.assertIsNone(notify.market_plan(100_000, 110_000))
+        c = card(1, 49_500, p10=49_000, low=48_000, med24=52_000, p50=52_000, p80=54_000, p90=56_000, med3=52_000, hi24=57_000)
+        self.assertEqual([(r["buy_max"], r["sell"]) for r in notify.buy_ideas([c])], [(50_000, 57_000)])
+
     def test_no_topic_no_send(self):
         self.assertEqual(notify.main("/nonexistent"), 0)
 

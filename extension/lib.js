@@ -452,6 +452,22 @@
   // mot +1,0 % och 17 % för övriga säkra kort. Osäkra kort som föll gick back, så de sorteras bort.
   const FALL_6H = -5, CRASH_6H = -16, DROP_1H = -2, RUSH_1H = 8;
 
+  // Kort på 30–100k: köp 2–3k under normalpriset (median senaste 3 h) och lista 2–5k över, efter hur högt
+  // kortet legat eller sålts för idag. Når det +5k räcker 2k under, når det bara +2k krävs 3k under.
+  // Prishistorik 22–28 dec 2026, säkra kort på 30–100k: 4,5 kort åt gången mot 1,8 med procentregeln, men
+  // +0,8 % per köp mot +1,8 % (utan prisraset på juldagen +2,3 % mot +2,9 %). Högre minsta netto hjälpte inte.
+  // Under 30k nås 2–3k under nästan aldrig, och över 100k äter skatten upp vinsten: där gäller procentregeln.
+  const PLAN_MIN_PRICE = 30000, PLAN_MAX_PRICE = 100000, PLAN_MIN_NET = 1000;
+  const PLAN_OVER_MIN = 2000, PLAN_OVER_MAX = 5000, PLAN_UNDER_MIN = 2000, PLAN_UNDER_MAX = 3000;
+  function marketPlan(market, dayLevel) {
+    if (!(market >= PLAN_MIN_PRICE && market < PLAN_MAX_PRICE) || !dayLevel) return null;
+    const over = Math.min(PLAN_OVER_MAX, Math.max(PLAN_OVER_MIN, dayLevel - market));
+    const strength = (over - PLAN_OVER_MIN) / (PLAN_OVER_MAX - PLAN_OVER_MIN);
+    const sell = roundDown(market + over), buyMax = roundDown(market - PLAN_UNDER_MAX + strength * (PLAN_UNDER_MAX - PLAN_UNDER_MIN));
+    const net = netProfit(buyMax, sell);
+    return { market, sell, buyMax, net, worth: net >= PLAN_MIN_NET };
+  }
+
   // Läser ett korts egen prisgraf och ger konkreta priser: köp ≤, maxbud, lista på – med skäl i klartext
   // och säkerhet. Svarar { idea } eller { skip: "skäl" } när kortet inte är ett köpläge.
   function ideaFor(c, s, opts = {}) {
@@ -488,14 +504,16 @@
     const safe = safetyPoints(c, m, range);
     let conf = (c.hours || 0) < 24 ? "LÅG" : safe.points >= SAFE_HIGH ? "HÖG" : safe.points >= SAFE_MEDIUM ? "MEDEL" : "LÅG";
     if (falling && conf === "LÅG") return skip("faller");
-    const sell = roundDown(Math.max((med + p80) / 2, m + priceStep(m) * 2));
-    if (sell > hi) return skip("för liten vinst");
-    const need = Math.max(IDEA_MIN_NET, sell * (s.ideaMinRoi ?? 4) / 100);
-    const buyMax = maxBuyFor(sell, need);
-    if (!buyMax || buyMax < lo * 0.97) return skip("för liten vinst");  // kräver ett pris under grafens botten
+    const plan = marketPlan(c.med3 ?? m, c.hi24 ?? hi);
+    if (plan && !plan.worth) return skip("för liten vinst");
+    const sell = plan ? plan.sell : roundDown(Math.max((med + p80) / 2, m + priceStep(m) * 2));
+    if (!plan && sell > hi) return skip("för liten vinst");
+    const buyMax = plan ? plan.buyMax : maxBuyFor(sell, Math.max(IDEA_MIN_NET, sell * (s.ideaMinRoi ?? 4) / 100));
+    if (!plan && (!buyMax || buyMax < lo * 0.97)) return skip("för liten vinst");  // kräver ett pris under grafens botten
     const maxBid = roundDown(buyMax * 0.97);
     const buyNow = m <= buyMax;
     const why = [...safe.why, `prisspann ${fmtK(lo)}–${fmtK(hi)}`];
+    if (plan) why.unshift(`normalpris ${fmtK(plan.market)}: köp ${fmtK(plan.market - buyMax)} under, lista ${fmtK(sell - plan.market)} över`);
     if (falling) why.unshift(`fallit ${String(Math.abs(ch6)).replace(".", ",")} % på 6 h, säkra kort har oftast studsat`);
     // Riktig träffchans: hur många som sålts per timme för köpgränsen eller mindre (läses när du öppnar kortet på FUT.GG).
     const hits = pv && pv.sold && pv.soldHours ? Math.round(pv.sold.filter(p => p <= buyMax).length / pv.soldHours) : null;
@@ -518,7 +536,8 @@
 
   // Alla köpförslag, säkrast först eller med opts.sort "hits" flest träffar först.
   function buyIdeas(cards, s, opts = {}) {
-    const out = (cards || []).map(c => ideaFor(c, s, opts).idea).filter(Boolean);
+    const inBand = r => !opts.planOnly || (r.m >= PLAN_MIN_PRICE && r.m < PLAN_MAX_PRICE);
+    const out = (cards || []).map(c => ideaFor(c, s, opts).idea).filter(r => r && inBand(r));
     const confRank = r => ({ "HÖG": 2, "MEDEL": 1 }[r.conf] || 0);
     const hitRank = r => (r.hits == null ? 1 : r.hits >= IDEA_GOOD_HITS ? 2 : 0);   // okänt hamnar mellan bra och dåligt
     const byDip = (a, b) => (b.dip ?? 0) - (a.dip ?? 0) || a.gap - b.gap || b.net - a.net;
@@ -860,7 +879,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, ideaFor, dipShare, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, ideaFor, dipShare, marketPlan, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

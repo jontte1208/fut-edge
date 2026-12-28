@@ -153,15 +153,16 @@
 
   // ---------------------------------------------------------- beslut
   // in: { current, graph, sales, listings[], rarity, addedDaysAgo, own, market, radar }
-  // radar: { risk, conf, points, touches } från radarns prishistorik (ideaFor i lib.js)
+  // radar: { risk, conf, points, touches, plan } från radarns prishistorik (ideaFor och marketPlan i lib.js)
   function verdict(inp) {
     const g = inp.graph, s = inp.sales, checks = [];
     const add = (status, label, text) => checks.push({ status, label, text });
 
     // säljmål: grafens tak, men aldrig över vad kortet faktiskt säljer för
     let ceiling = null, basis = null;
-    const liquid = liquidPrices(g, s);
-    if (liquid) { ceiling = liquid.ceiling; basis = g ? "graf + försäljningar" : "försäljningar"; }
+    const liquid = liquidPrices(g, s), plan = inp.radar ? inp.radar.plan : null;
+    if (plan) { ceiling = plan.sell; basis = `${g ? "graf + " : ""}marknadspris + ${plan.fromSales ? "försäljningar" : "dagens priser"}`; }
+    else if (liquid) { ceiling = liquid.ceiling; basis = g ? "graf + försäljningar" : "försäljningar"; }
     else if (g && s && s.count >= 5) { ceiling = Math.min(g.ceiling, s.ceiling); basis = "graf + försäljningar"; }
     else if (g) { ceiling = g.ceiling; basis = "graf"; }
     else if (s && s.count >= 5) { ceiling = s.ceiling; basis = "försäljningar"; }
@@ -169,11 +170,11 @@
     if (!ceiling) return { verdict: "OKAND", reason: "Hittar varken graf eller försäljningar på sidan än.", checks };
 
     const sell = roundDown(ceiling);
-    const buyMax = liquid ? liquid.buyMax : roundDown(sell * (1 - BUY_DISCOUNT));
+    const buyMax = plan ? plan.buyMax : liquid ? liquid.buyMax : roundDown(sell * (1 - BUY_DISCOUNT));
     const net = netAfterTax(sell) - buyMax;
     const roi = buyMax ? net / buyMax * 100 : 0;
     const supply = s ? s.prices.filter(p => p <= buyMax).length / s.hours : null;
-    const mid = liquid ? s.median : g ? g.median : s ? s.median : sell;
+    const mid = plan ? plan.market : liquid ? s.median : g ? g.median : s ? s.median : sell;
     const quick = Math.min(sell, Math.max(roundDown((mid + ceiling) / 2), buyMax + priceStep(buyMax)));
     const lazy = Math.max(sell, roundDown(Math.max(g ? g.lazyLevel : 0, s ? s.lazyLevel : 0)));
     const listings = (inp.listings || []).filter(p => p > 0);
@@ -201,7 +202,7 @@
 
     // 3. marginal
     if (roi >= 5) add("pass", "Marginal", `+${fmt(net)} (${roi.toFixed(1)} %) efter skatt.`);
-    else if (roi >= 3) add("warn", "Marginal", `Bara +${fmt(net)} (${roi.toFixed(1)} %).`);
+    else if (roi >= 3 || (plan && plan.worth)) add("warn", "Marginal", `Bara +${fmt(net)} (${roi.toFixed(1)} %).`);
     else add("fail", "Marginal", `För liten vinst (+${fmt(net)}).`);
 
     // 4. likviditet
@@ -230,7 +231,9 @@
     }
 
     // 6. korttyp
-    if (/team of the week/i.test(inp.rarity || "")) add("fail", "Korttyp", "TOTW: videon undviker dessa.");
+    // TOTW som radarn bedömer som säkra gav +2,3 % per köp (22–28 dec 2026), så de stoppas bara utan radardata.
+    const safeByRadar = inp.radar && inp.radar.conf && !inp.radar.risk;
+    if (/team of the week/i.test(inp.rarity || "") && !safeByRadar) add("fail", "Korttyp", "TOTW: videon undviker dessa.");
     else if (inp.addedDaysAgo != null && inp.addedDaysAgo < 4) add("warn", "Korttyp", `Släppt för ${Math.round(inp.addedDaysAgo)} dagar sedan. Kan vara i packs.`);
 
     // 7. marknaden: faller hela gruppen, eller släpps nytt innehåll snart?
@@ -271,7 +274,7 @@
     } else { v = "AVSTA"; reason = fails[0].text; }
 
     return { verdict: v, reason, basis, checks, sell, buyMax, quick, lazy, net, roi: Math.round(roi * 10) / 10,
-      breakEven: breakEven(buyMax), cheapest, under, current };
+      plan, breakEven: breakEven(buyMax), cheapest, under, current };
   }
 
   function fmt(n) { return n == null || Number.isNaN(n) ? "–" : Math.round(n).toLocaleString("sv-SE"); }

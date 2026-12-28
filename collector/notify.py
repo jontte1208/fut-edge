@@ -26,6 +26,7 @@ BUDGET = int(os.environ.get("NOTIFY_BUDGET", "1400000"))
 MAX_PCT = float(os.environ.get("NOTIFY_MAX_PCT", "7.5"))
 MIN_NET = int(os.environ.get("NOTIFY_MIN_NET", "300"))
 MIN_ROI = float(os.environ.get("NOTIFY_MIN_ROI", "4"))
+PLAN_MIN_NET = 1000            # minsta netto för kort på 30–100k (marketPlan i lib.js)
 QUIET = (0, 8)                 # ingen notis 00–08 svensk tid
 DEDUPE_S = 3 * 3600
 MAX_PER_RUN = 3
@@ -42,6 +43,15 @@ def safety_points(c: dict, price: int, rng: float) -> int:
     trend = c.get("trend")
     return sum((0.08 <= rng < 0.18, 2 <= (c.get("vol") or 0) < 4, 0.4 <= act < 0.8,
                 trend is not None and -6 <= trend < 2, (c.get("touches") or 0) >= 5, 10_000 <= price < 20_000))
+
+
+def market_plan(market: float, day_level: float) -> tuple[int, int] | None:
+    """(köpgräns, säljpris) för kort på 30–100k, samma regel som marketPlan i lib.js."""
+    if not 30_000 <= market < 100_000:
+        return None
+    over = min(5000, max(2000, day_level - market))
+    under = 3000 - (over - 2000) / 3
+    return round_down(market - under), round_down(market + over)
 
 
 def buy_ideas(cards: list[dict]) -> list[dict]:
@@ -74,12 +84,19 @@ def buy_ideas(cards: list[dict]) -> list[dict]:
         pos = max(0.0, min(1.0, (m - lo) / (hi - lo)))
         if pos > 0.8:
             continue
-        sell = round_down(max((med + p80) / 2, m + price_step(m) * 2))
-        if sell > hi:
-            continue
-        need = max(MIN_NET, sell * MIN_ROI / 100)
-        buy_max = max_buy_for(sell, need)
-        if not buy_max or buy_max < lo * 0.97 or m > buy_max:
+        plan = market_plan(c.get("med3") or m, c.get("hi24") or hi)
+        if plan:
+            buy_max, sell = plan
+            if net_profit(buy_max, sell) < PLAN_MIN_NET:
+                continue
+        else:
+            sell = round_down(max((med + p80) / 2, m + price_step(m) * 2))
+            if sell > hi:
+                continue
+            buy_max = max_buy_for(sell, max(MIN_NET, sell * MIN_ROI / 100))
+            if not buy_max or buy_max < lo * 0.97:
+                continue
+        if m > buy_max:
             continue                                    # bara kort som går att köpa nu
         net = net_profit(m, sell)
         points = safety_points(c, m, hi / lo - 1)
