@@ -307,6 +307,20 @@ t("köpförslag: säkrast först, och flest träffar bland säkra kort", () => {
   assert.deepStrictEqual(dips.map(r => [r.name, r.dip]), [["Säker två", 0.125], ["Säker", null], ["Osäker", 15 / 72]]);
 });
 
+t("köpförslag: säkra fallande kort är med, osäkra och rasande får ett skäl", () => {
+  const s = R.withDefaults({}), safe = { id: 1, name: "Säker", hours: 100, flags: [], price: 14500, liq3: 0.6, vol: 3, trend: 0, touches: 8,
+    p10: 14000, low: 13900, med24: 15000, p50: 15000, p80: 15500, p90: 16000 };
+  const at = (h6, h1, extra) => R.ideaFor(Object.assign({}, safe, { ch: { "1h": h1, "6h": h6 } }, extra), s);
+  assert.strictEqual(at(-9, -4).idea.falling, true);
+  assert.ok(/fallit 9 %/.test(at(-9, -4).idea.why[0]));
+  assert.strictEqual(at(-9, -4, { vol: 6, touches: 1, trend: 5 }).skip, "faller");
+  assert.strictEqual(at(-20, -4).skip, "rasar");
+  assert.strictEqual(at(-2, -4).skip, "börjar falla");
+  assert.strictEqual(at(0, 0, { in_packs: true }).skip, "finns i packs");
+  assert.strictEqual(at(-9, -4, { med24: 17000 }).skip, "stort prisfall");
+  assert.strictEqual(at(0, 0, { price: 500000 }).skip, "över din prisgräns");
+});
+
 t("fodder: köpsignal när golvet ligger nära botten", () => {
   const mk = (id, price) => ({ id, name: "F" + id, rating: 86, rarity: "Rare", price, p10: 3000, low: 2950, p80: 3700, p90: 3800, med24: 3400, p50: 3400, hours: 20, flags: [], ch: { "6h": -2 } });
   const b = R.fodderBoard([mk(1, 3000), mk(2, 3050), mk(3, 3100), mk(4, 3300)], R.withDefaults({}));

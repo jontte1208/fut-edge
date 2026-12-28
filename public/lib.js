@@ -448,61 +448,77 @@
   }
 
   // ------------------------------------------------------------ köpförslag (graf + aktivitet)
-  // Läser kortets egen prisgraf och ger konkreta priser: köp ≤, maxbud, lista på – med skäl i
-  // klartext och säkerhet. Sorteras säkrast först, eller med opts.sort "hits" flest träffar först.
-  function buyIdeas(cards, s, opts = {}) {
+  // Fallande kort: på 22–27 dec 2026 gav säkra kort som fallit 5–16 % på 6 h +2,1 % per köp och 11 % förluster,
+  // mot +1,0 % och 17 % för övriga säkra kort. Osäkra kort som föll gick back, så de sorteras bort.
+  const FALL_6H = -5, CRASH_6H = -16, DROP_1H = -2, RUSH_1H = 8;
+
+  // Läser ett korts egen prisgraf och ger konkreta priser: köp ≤, maxbud, lista på – med skäl i klartext
+  // och säkerhet. Svarar { idea } eller { skip: "skäl" } när kortet inte är ett köpläge.
+  function ideaFor(c, s, opts = {}) {
     const now = opts.now || Date.now();
-    const maxPrice = s.budget * s.maxPlayerPctStrong / 100;
-    const out = [];
-    for (const c of cards || []) {
-      const name = opts.nameOf ? opts.nameOf(c) : c.name;
-      if (!name || /^Kort #/.test(name)) continue;
-      const live = opts.fbPrices ? liveFor(c, opts.fbPrices, now, s.liveMaxMin, opts.genTs) : null;
-      const m = live ? live.price : c.price;
-      if (!m || m < 3000 || m > maxPrice) continue;
-      if ((c.hours || 0) < 12 || (c.flags || []).length || c.in_packs || c.holo || oddPrice(c, m)) continue;
-      const ch = c.ch || {};
-      if ((ch["6h"] ?? 0) <= -5 || (ch["1h"] ?? 0) < -2 || (ch["1h"] ?? 0) >= 8) continue;   // faller eller rusar
-      if (c.trend != null && c.trend < -6) continue;
-      const pv = opts.pageVerdicts && opts.pageVerdicts[c.id] && now - opts.pageVerdicts[c.id].ts < 12 * 3600000 ? opts.pageVerdicts[c.id] : null;
-      const act = pv && pv.sph != null ? Math.min(1, pv.sph / 20) : (c.liq3 ?? c.liq ?? 0);
-      if (act < 0.3) continue;                                         // säljs för sällan
-      const ref = c.radar_price ?? c.price, k = ref ? m / ref : 1;
-      const lo = (c.p10 ?? c.low) * k, hi = (c.p90 ?? c.high) * k, med = (c.med24 ?? c.p50) * k, p80 = (c.p80 ?? hi) * k;
-      if (!lo || !hi || hi <= lo) continue;
-      const range = hi / lo - 1;
-      if (range < 0.04) continue;                                      // för platt graf – ingen marginal
-      const pos = Math.max(0, Math.min(1, (m - lo) / (hi - lo)));      // 0 = botten, 1 = toppen
-      if (pos > 0.8) continue;                                         // nära toppen
-      if (range > 0.3 || (c.vol ?? 0) > 8) continue;                   // hackig graf: toppar är inga riktiga försäljningar
-      const sell = roundDown(Math.max((med + p80) / 2, m + priceStep(m) * 2));
-      if (sell > hi) continue;
-      const need = Math.max(IDEA_MIN_NET, sell * (s.ideaMinRoi ?? 4) / 100);
-      const buyMax = maxBuyFor(sell, need);
-      if (!buyMax || buyMax < lo * 0.97) continue;                     // kräver ett pris under grafens botten
-      const maxBid = roundDown(buyMax * 0.97);
-      const buyNow = m <= buyMax;
-      const safe = safetyPoints(c, m, range);
-      const why = [...safe.why, `prisspann ${fmtK(lo)}–${fmtK(hi)}`];
-      let conf = (c.hours || 0) < 24 ? "LÅG" : safe.points >= SAFE_HIGH ? "HÖG" : safe.points >= SAFE_MEDIUM ? "MEDEL" : "LÅG";
-      // Riktig träffchans: hur många som sålts per timme för köpgränsen eller mindre (läses när du öppnar kortet på FUT.GG).
-      const hits = pv && pv.sold && pv.soldHours ? Math.round(pv.sold.filter(p => p <= buyMax).length / pv.soldHours) : null;
-      // FUT.GG:s 3-dagarsgraf (läses när du öppnar kortet på FUT.GG) väger in.
-      const graph3 = pv && pv.verdict && /graf/.test(pv.basis || "") ? pv : null;
-      if (graph3) {
-        if (graph3.verdict === "KOP" || graph3.verdict === "BEVAKA") {
-          conf = conf === "LÅG" ? "MEDEL" : "HÖG";
-          why.unshift("FUT.GG:s 3-dagarsgraf bekräftar");
-        } else if (graph3.verdict === "AVSTA") {
-          conf = "LÅG";
-          why.unshift("FUT.GG:s 3-dagarsgraf avråder – var försiktig");
-        }
+    const skip = reason => ({ skip: reason });
+    const name = opts.nameOf ? opts.nameOf(c) : c.name;
+    if (!name || /^Kort #/.test(name)) return skip("okänt kort");
+    const live = opts.fbPrices ? liveFor(c, opts.fbPrices, now, s.liveMaxMin, opts.genTs) : null;
+    const m = live ? live.price : c.price;
+    if (!m || m < 3000) return skip("för billigt");
+    if (m > s.budget * s.maxPlayerPctStrong / 100) return skip("över din prisgräns");
+    if ((c.hours || 0) < 12) return skip("för lite historik");
+    const odd = oddPrice(c, m);
+    if ((c.flags || []).length || odd === "far") return skip("ovanligt pris");
+    if (odd === "low") return skip("stort prisfall");   // över 12 % under dygnets median: 32 % av köpen gick back (mot 15 %)
+    if (c.in_packs) return skip("finns i packs");
+    if (c.holo) return skip("holografisk");
+    const ch6 = (c.ch || {})["6h"] ?? 0, ch1 = (c.ch || {})["1h"] ?? 0, falling = ch6 <= FALL_6H;
+    if (ch6 <= CRASH_6H) return skip("rasar");
+    if (ch1 < DROP_1H && !falling) return skip("börjar falla");
+    if (ch1 >= RUSH_1H) return skip("rusar");
+    if (c.trend != null && c.trend < -6) return skip("fallande trend");
+    const pv = opts.pageVerdicts && opts.pageVerdicts[c.id] && now - opts.pageVerdicts[c.id].ts < 12 * 3600000 ? opts.pageVerdicts[c.id] : null;
+    const act = pv && pv.sph != null ? Math.min(1, pv.sph / 20) : (c.liq3 ?? c.liq ?? 0);
+    if (act < 0.3) return skip("säljs sällan");
+    const ref = c.radar_price ?? c.price, k = ref ? m / ref : 1;
+    const lo = (c.p10 ?? c.low) * k, hi = (c.p90 ?? c.high) * k, med = (c.med24 ?? c.p50) * k, p80 = (c.p80 ?? hi) * k;
+    if (!lo || !hi || hi <= lo) return skip("för lite historik");
+    const range = hi / lo - 1;
+    if (range < 0.04) return skip("för liten sving");
+    const pos = Math.max(0, Math.min(1, (m - lo) / (hi - lo)));      // 0 = botten, 1 = toppen
+    if (pos > 0.8) return skip("nära toppen");
+    if (range > 0.3 || (c.vol ?? 0) > 8) return skip("hackig graf");   // toppar är inga riktiga försäljningar
+    const safe = safetyPoints(c, m, range);
+    let conf = (c.hours || 0) < 24 ? "LÅG" : safe.points >= SAFE_HIGH ? "HÖG" : safe.points >= SAFE_MEDIUM ? "MEDEL" : "LÅG";
+    if (falling && conf === "LÅG") return skip("faller");
+    const sell = roundDown(Math.max((med + p80) / 2, m + priceStep(m) * 2));
+    if (sell > hi) return skip("för liten vinst");
+    const need = Math.max(IDEA_MIN_NET, sell * (s.ideaMinRoi ?? 4) / 100);
+    const buyMax = maxBuyFor(sell, need);
+    if (!buyMax || buyMax < lo * 0.97) return skip("för liten vinst");  // kräver ett pris under grafens botten
+    const maxBid = roundDown(buyMax * 0.97);
+    const buyNow = m <= buyMax;
+    const why = [...safe.why, `prisspann ${fmtK(lo)}–${fmtK(hi)}`];
+    if (falling) why.unshift(`fallit ${String(Math.abs(ch6)).replace(".", ",")} % på 6 h, säkra kort har oftast studsat`);
+    // Riktig träffchans: hur många som sålts per timme för köpgränsen eller mindre (läses när du öppnar kortet på FUT.GG).
+    const hits = pv && pv.sold && pv.soldHours ? Math.round(pv.sold.filter(p => p <= buyMax).length / pv.soldHours) : null;
+    // FUT.GG:s 3-dagarsgraf (läses när du öppnar kortet på FUT.GG) väger in.
+    const graph3 = pv && pv.verdict && /graf/.test(pv.basis || "") ? pv : null;
+    if (graph3) {
+      if (graph3.verdict === "KOP" || graph3.verdict === "BEVAKA") {
+        conf = conf === "LÅG" ? "MEDEL" : "HÖG";
+        why.unshift("FUT.GG:s 3-dagarsgraf bekräftar");
+      } else if (graph3.verdict === "AVSTA") {
+        conf = "LÅG";
+        why.unshift("FUT.GG:s 3-dagarsgraf avråder – var försiktig");
       }
-      const net = netProfit(buyNow ? m : buyMax, sell);
-      out.push({ c, name, m, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG", buyMax, maxBid, sell, net, gap: +Math.max(0, (1 - buyMax / m) * 100).toFixed(1),
-        netBid: netProfit(maxBid, sell), roi: +(net / (buyNow ? m : buyMax) * 100).toFixed(1), buyNow, pos, act, why, conf, lo, hi,
-        points: safe.points, hits, dip: dipShare(c, buyMax, k) });
     }
+    const net = netProfit(buyNow ? m : buyMax, sell);
+    return { idea: { c, name, m, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG", buyMax, maxBid, sell, net, gap: +Math.max(0, (1 - buyMax / m) * 100).toFixed(1),
+      netBid: netProfit(maxBid, sell), roi: +(net / (buyNow ? m : buyMax) * 100).toFixed(1), buyNow, pos, act, why, conf, lo, hi, falling,
+      points: safe.points, hits, dip: dipShare(c, buyMax, k) } };
+  }
+
+  // Alla köpförslag, säkrast först eller med opts.sort "hits" flest träffar först.
+  function buyIdeas(cards, s, opts = {}) {
+    const out = (cards || []).map(c => ideaFor(c, s, opts).idea).filter(Boolean);
     const confRank = r => ({ "HÖG": 2, "MEDEL": 1 }[r.conf] || 0);
     const hitRank = r => (r.hits == null ? 1 : r.hits >= IDEA_GOOD_HITS ? 2 : 0);   // okänt hamnar mellan bra och dåligt
     const byDip = (a, b) => (b.dip ?? 0) - (a.dip ?? 0) || a.gap - b.gap || b.net - a.net;
@@ -844,7 +860,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, ideaFor, dipShare, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

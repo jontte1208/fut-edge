@@ -152,7 +152,8 @@
   }
 
   // ---------------------------------------------------------- beslut
-  // in: { current, graph, sales, listings[], rarity, addedDaysAgo, own, market }
+  // in: { current, graph, sales, listings[], rarity, addedDaysAgo, own, market, radar }
+  // radar: { risk, conf, points, touches } från radarns prishistorik (ideaFor i lib.js)
   function verdict(inp) {
     const g = inp.graph, s = inp.sales, checks = [];
     const add = (status, label, text) => checks.push({ status, label, text });
@@ -187,7 +188,8 @@
       else if (g.touches >= 2 && !g.narrow) add("pass", "Mönster", `Taket nått ${g.touches} gånger i grafen.`);
       else if (g.narrow) add("warn", "Mönster", "Golv och tak ligger nära varandra.");
       else add("warn", "Mönster", "Taket nått bara en gång. Svagt mönster.");
-    } else add("warn", "Mönster", "Ingen graf avläst. Välj 3 Days i grafen.");
+    } else if (inp.radar && inp.radar.touches >= 2) add("pass", "Mönster", `Taket nått ${inp.radar.touches} gånger på 3 dagar (radarns historik).`);
+    else add("warn", "Mönster", "Ingen graf avläst. Välj 3 Days i grafen.");
 
     // 2. läge
     if (current) {
@@ -220,7 +222,7 @@
     if (listings.length && liquid) {
       const queueMin = Math.round(under / s.binPerHour * 60);
       add(queueMin <= QUEUE_OK_MIN ? "pass" : queueMin <= QUEUE_WARN_MIN ? "warn" : "fail", "Konkurrens",
-        `${under} listade under ditt säljpris (säljs på ca ${queueMin} min).`);
+        under ? `${under} listade under ditt säljpris (säljs på ca ${queueMin} min).` : "Ingen listad under ditt säljpris.");
     } else if (listings.length) {
       if (under <= 3) add("pass", "Konkurrens", `${under} listade under ditt säljpris.`);
       else if (under <= 8) add("warn", "Konkurrens", `${under} listade under ditt säljpris.`);
@@ -249,13 +251,19 @@
       else if (inp.own.basis === "graf") add("pass", "Egen data", `Egen ${Math.round(inp.own.history_hours)} h-historik stödjer intervallet.`);
     }
 
+    // 9. säkerhet enligt radarns prishistorik
+    const risk = inp.radar ? inp.radar.risk : null;
+    if (risk) add("warn", "Säkerhet", `Radarn varnar: ${risk}.`);
+    else if (inp.radar && inp.radar.conf) add("pass", "Säkerhet", `${inp.radar.conf} (${inp.radar.points} av 6).`);
+
     const fails = checks.filter(c => c.status === "fail");
     const hard = fails.find(c => ["Trend", "Spik", "Korttyp", "Egen data", "Marginal", "Marknad"].includes(c.label));
     const lage = checks.find(c => c.label === "Läge");
     let v, reason;
     if (hard) { v = "AVSTA"; reason = hard.text; }
     else if (fails.length > 1) { v = "AVSTA"; reason = fails.map(c => c.label.toLowerCase()).join(" och ") + " talar emot."; }
-    else if (lage && lage.status === "pass" && !fails.length && !timingWait) { v = "KOP"; reason = `Köp under ${fmt(buyMax)}, lista på ${fmt(sell)}.`; }
+    else if (lage && lage.status === "pass" && !fails.length && !timingWait && risk) { v = "BEVAKA"; reason = `Priset är rätt, men kortet är osäkert: ${risk}.`; }
+    else if (lage && lage.status === "pass" && !fails.length && !timingWait) { v = "KOP"; reason = `Köp för högst ${fmt(buyMax)}, lista på ${fmt(sell)}.`; }
     else if (!fails.length || (fails.length === 1 && fails[0].label === "Läge")) {
       const rareSupply = liquid && supply < SALES_PER_HOUR;
       v = "BEVAKA"; reason = rareSupply ? `Säljs sällan för ${fmt(buyMax)} eller lägre. Välj hellre ett kort med fler sälj där.`

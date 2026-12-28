@@ -17,7 +17,7 @@ def card(i, price, **kw):
 class Notify(unittest.TestCase):
     def test_only_buyable_bottom_cards(self):
         ideas = notify.buy_ideas([card(1, 26000), card(2, 30500), card(3, 26000, in_packs=True),
-                                  card(4, 26000, ch={"1h": -3, "6h": -6})])
+                                  card(4, 26000, ch={"1h": -3, "6h": -2}), card(5, 26000, ch={"1h": -3, "6h": -18})])
         self.assertEqual([r["id"] for r in ideas], [1])
         r = ideas[0]
         self.assertLessEqual(r["price"], r["buy_max"])
@@ -31,6 +31,11 @@ class Notify(unittest.TestCase):
         risky = {"liq3": 0.95, "vol": 6, "trend": 5, "touches": 1}
         ideas = notify.buy_ideas([card(1, 26000, **risky), card(2, 26000, hours=20), card(3, 26000, touches=2), card(4, 26000)])
         self.assertEqual([(r["id"], r["conf"]) for r in ideas], [(4, "HÖG"), (3, "MEDEL")])
+
+    def test_safe_falling_cards_allowed(self):
+        fall = {"1h": -3, "6h": -9}
+        ideas = notify.buy_ideas([card(1, 26000, ch=fall), card(2, 26000, ch=fall, vol=6, touches=1, trend=5)])
+        self.assertEqual([r["id"] for r in ideas], [1])
 
     def test_no_topic_no_send(self):
         self.assertEqual(notify.main("/nonexistent"), 0)

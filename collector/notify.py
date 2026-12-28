@@ -1,6 +1,6 @@
 """Pushnotiser till mobilen via ntfy (https://ntfy.sh) efter varje mätning.
 
-Samma köplogik som fliken Köpförslag i tillägget (buyIdeas i lib.js): kort som inte faller,
+Samma köplogik som fliken Köpförslag i tillägget (ideaFor i lib.js): kort som inte rasar,
 inte finns i packs och säljs regelbundet, säkrast först – och där priset redan ligger på eller
 under köpgränsen. Bara säkerhet HÖG eller MEDEL. Skickar bara när ämnet (NTFY_TOPIC) finns som hemlighet i GitHub,
 bara 08–24 svensk tid, max 3 per körning och samma kort högst var 3:e timme.
@@ -54,7 +54,9 @@ def buy_ideas(cards: list[dict]) -> list[dict]:
         if (c.get("hours") or 0) < 12 or c.get("flags") or c.get("in_packs") or c.get("holo") or odd(c, m):
             continue
         ch = c.get("ch") or {}
-        if (ch.get("6h") or 0) <= -5 or (ch.get("1h") or 0) < -2 or (ch.get("1h") or 0) >= 8:
+        ch6, ch1 = ch.get("6h") or 0, ch.get("1h") or 0
+        # Säkra kort som fallit 5–16 % på 6 h är med: de studsade oftast (se FALL_6H i lib.js)
+        if ch6 <= -16 or (ch1 < -2 and ch6 > -5) or ch1 >= 8:
             continue
         if c.get("trend") is not None and c["trend"] < -6:
             continue

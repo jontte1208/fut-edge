@@ -46,11 +46,15 @@
     .row a{color:#e6edf3;text-decoration:none;font-weight:600}
     .row .p{font-size:12px;color:#8b98a5;font-variant-numeric:tabular-nums}
     .badge{font-weight:800;font-size:11px;padding:3px 7px;border-radius:7px;white-space:nowrap}
+    .info{background:#121821;border-radius:10px;padding:8px 10px;margin-bottom:8px}
+    .sort{display:flex;gap:6px;margin-bottom:4px}
+    .sort .btn{margin:0}.sort .on{border-color:#22c55e;color:#22c55e}
   </style>
   <button class="fab" title="FC27 Trading Radar">RADAR</button>
   <div class="panel"><div class="hd"><b>FC27 <span>Radar</span></b><span><button class="btn" id="dashTop" style="margin:0 6px 0 0">Dashboard</button><button class="x" title="Stäng">×</button></span></div>
     <section id="card" hidden></section>
-    <section id="cands"><h3>Kandidater</h3><div class="muted">Laddar…</div></section></div>`;
+    <section id="page" hidden></section>
+    <section id="cands"><h3>Köpförslag</h3><div class="muted">Laddar…</div></section></div>`;
   document.documentElement.appendChild(host);
   const panel = root.querySelector(".panel");
   const isOpen = () => panel.classList.contains("open");
@@ -59,7 +63,6 @@
   root.querySelector(".x").onclick = () => toggle(false);
   root.querySelector("#dashTop").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard" });
   chrome.runtime.onMessage.addListener(m => { if (m.type === "toggle") toggle(); });
-  const badge = a => { const [t, c, b] = V[a] || [a, "#94a3b8", "#1e293b"]; return `<span class="badge" style="color:${c};background:${b}">${t}</span>`; };
 
   // ---------------------------------------------------------- läs sidan
   const headings = () => [...document.querySelectorAll("h1,h2,h3,h4")];
@@ -176,28 +179,54 @@
   }
   const own = id => data && (data.candidates || []).find(c => String(c.id) === String(id));
 
-  // Radarns besked (tre strategier, score, pålitlighet) från cards.json
-  let cards = null, rset = null, rpop = null, cardsErr = null;
+  // Köpförslag per kort från cards.json: samma logik och priser som fliken Köpförslag
+  const DATA_MAX_MS = 5 * 60000, SEEN_MAX_MS = 2 * 3600000, GOOD_DIP = 0.05;
+  let cards = null, rset = null, cardsErr = null, cardsAt = 0, fbPrices = {}, pageVerdicts = {}, ideas = new Map();
   async function loadCards() {
+    cardsAt = Date.now();
     const r = await chrome.runtime.sendMessage({ type: "getFile", file: "cards.json" }).catch(e => ({ error: String(e) }));
     if (r && r.data) { cards = r.data; cardsErr = null; } else cardsErr = (r && r.error) || "ingen data";
-    const st = await chrome.storage.local.get({ settings: {}, futbinPopular: null });
-    rset = self.Radar.withDefaults(st.settings); rpop = st.futbinPopular;
+    const st = await chrome.storage.local.get({ settings: {}, futbinPrices: {}, pageVerdicts: {} });
+    rset = self.Radar.withDefaults(st.settings); fbPrices = st.futbinPrices; pageVerdicts = st.pageVerdicts;
+    if (cards) ideas = new Map(cards.cards.map(c => [String(c.id), { c, ...self.Radar.ideaFor(c, rset, ideaOpts()) }]));
   }
-  const SC = { "STRONG BUY": "#22c55e", BUY: "#4ade80", WATCH: "#eab308", "HOLD/WAIT": "#94a3b8", AVOID: "#ef4444" };
-  function radarHtml(id) {
-    if (!cards) return "";
-    const c = cards.cards.find(x => String(x.id) === String(id));
-    if (!c) return `<div class="muted" style="margin-bottom:8px">Radar: kortet finns inte i din egen prishistorik.</div>`;
-    const { best } = self.Radar.bestFor(c, cards.texts, rset, rpop, cards.regime.state, Date.now());
-    const name = { safe: "SAFE FLIP", slow: "SLOW FLIP", rebound: "REBOUND" }[best.key];
-    return `<div style="background:#121821;border-radius:10px;padding:8px 10px;margin-bottom:10px">
-      <div><b style="color:${SC[best.signal]}">Radar: ${best.signal}</b> <span class="muted">${name} · score ${best.score} · data ${c.rel_label}</span></div>
-      <div class="p" style="margin-top:3px">Max köp ${fmt(best.max_buy)} · sälj ${fmt(best.sell)} · netto ${fmt(best.net)}</div>
-      <button class="btn" id="dash" data-id="${c.id}">Mer i dashboarden</button></div>`;
+  const ideaOpts = () => ({ fbPrices, genTs: cards.generated_at, pageVerdicts });
+
+  // Det som visas om ett kort, lika på korten och i listorna. Har du öppnat kortet de senaste
+  // timmarna gäller priserna från försäljningarna på sidan, annars radarns egna.
+  function view(id) {
+    const e = ideas.get(String(id)); if (!e) return null;
+    const { c, idea } = e, pv = pageVerdicts[id];
+    const seen = pv && pv.verdict && pv.buyMax && Date.now() - pv.ts < SEEN_MAX_MS ? pv : null;
+    if (seen && seen.verdict === "AVSTA") return { c, skip: "avstå" };
+    if (!idea && !(seen && seen.verdict === "KOP")) return { c, skip: e.skip };
+    if (!seen && idea.conf === "LÅG") return { c, skip: "osäkert" };
+    const src = seen || idea, price = idea ? idea.m : c.price;
+    return { c, price, buyMax: src.buyMax, sell: src.sell, net: src.net, conf: idea ? idea.conf : null,
+      points: idea ? idea.points : 0, now: price <= src.buyMax && (!seen || seen.verdict === "KOP"),
+      dip: self.Radar.dipShare(c, src.buyMax, 1) };
+  }
+
+  // Radarns syn på kortet du tittar på, utan budgetgräns och utan sidans eget besked
+  // (annars skulle beskedet bekräfta sig självt).
+  const RISKS = ["ovanligt pris", "stort prisfall", "finns i packs", "rasar", "börjar falla", "rusar", "fallande trend", "faller", "hackig graf"];
+  function radarFor(id) {
+    const e = ideas.get(String(id)); if (!e) return null;
+    const { idea, skip } = self.Radar.ideaFor(e.c, { ...rset, budget: Infinity }, { fbPrices, genTs: cards.generated_at });
+    const risk = RISKS.includes(skip) ? skip : idea && idea.conf === "LÅG" ? `bara ${idea.points} av 6 säkerhetspoäng` : null;
+    return { risk, conf: idea ? idea.conf : null, points: idea ? idea.points : null, touches: e.c.touches };
+  }
+  const dipText = d => d == null ? "" : d >= 0.2 ? "över 20 %" : Math.round(d * 100) + " %";
+  function hitsHtml(id, buyMax, sa) {
+    const e = ideas.get(String(id)), dip = e ? self.Radar.dipShare(e.c, buyMax, 1) : null;
+    const sold = sa && sa.count >= 5 ? Math.round(sa.prices.filter(p => p <= buyMax).length / sa.hours) : null;
+    const parts = [sold == null ? "" : `<b>${sold} sålda/h</b> för ${fmt(buyMax)} eller mindre`,
+      dip == null ? "" : `lägsta pris nådde dit i <b>${dipText(dip)}</b> av mätningarna senaste 6 h`].filter(Boolean);
+    return parts.length ? `<div class="info"><span class="muted">Träffar:</span> ${parts.join(", ")}.</div>` : "";
   }
 
   // ---------------------------------------------------------- kortet du tittar på
+  let showAll = false, lastHtml = "";
   function renderCard() {
     const el = root.querySelector("#card"), id = itemId();
     if (!id) { el.hidden = true; return; }
@@ -214,34 +243,43 @@
       addedDaysAgo: Number.isFinite(addedMs) ? (Date.now() - addedMs) / 864e5 : null,
       own: own(id),
       market: data && data.market,
+      radar: radarFor(id),
     });
     saveGraphVerdict(id, r, sa);
     const [vt, vc, vb] = V[r.verdict] || V.OKAND;
-    const shortHist = cards && cards.history_hours < 24 && /graf/.test(r.basis || "");
-    let html = radarHtml(id) + (shortHist ? `<div class="muted" style="margin-bottom:6px">Radarns egen historik är bara ${Math.round(cards.history_hours)} h – grafbeskedet nedan bygger på FUT.GG:s graf och väger tyngst just nu.</div>` : "") + `<div class="verdict" style="background:${vb};border:1px solid ${vc}55">
+    let html = `<div class="verdict" style="background:${vb};border:1px solid ${vc}55">
       <div class="v" style="color:${vc}">${vt}</div><div class="r">${esc(r.reason)}</div></div>`;
     if (r.sell) {
+      const lowest = Math.min(...[r.cheapest, r.current].filter(Boolean));
+      const shown = showAll ? r.checks : r.checks.filter(c => c.status !== "pass"), okCount = r.checks.filter(c => c.status === "pass").length;
       html += `<div class="nums">
-        <div><small>Max köp (snipe)</small><b style="color:#22c55e">${fmt(r.buyMax)}</b></div>
-        <div><small>Lista på</small><b>${fmt(r.sell)}</b></div></div>
-        <ul class="list">${r.checks.map(c => `<li><span class="m" style="color:${MARK[c.status][1]}">${MARK[c.status][0]}</span>
-          <span class="l">${esc(c.label)}</span><span>${esc(c.text)}</span></li>`).join("")}</ul>
-        <div class="more">
+        <div><small>Köp för högst</small><b style="color:${r.verdict === "AVSTA" ? "#8b98a5" : "#22c55e"}">${fmt(r.buyMax)}</b></div>
+        <div><small>Lista på</small><b>${fmt(r.sell)}</b></div>
+        <div><small>Vinst efter skatt</small><b style="font-size:16px">+${fmt(r.net)}</b> <span class="muted">${String(r.roi).replace(".", ",")} %</span></div>
+        <div><small>Lägsta pris nu</small><b style="font-size:16px">${fmt(Number.isFinite(lowest) ? lowest : null)}</b></div></div>
+        ${hitsHtml(id, r.buyMax, sa)}
+        <ul class="list">${shown.map(c => `<li><span class="m" style="color:${MARK[c.status][1]}">${MARK[c.status][0]}</span>
+          <span class="l">${esc(c.label)}</span><span>${esc(c.text)}</span></li>`).join("")}</ul>`;
+      if (showAll) html += `<div class="more">
           <div><span>Snabbsälj</span><b>${fmt(r.quick)}</b></div><div><span>Lazy list</span><b>${fmt(r.lazy)}</b></div>
-          <div><span>Netto</span><b style="color:#22c55e">+${fmt(r.net)}</b></div><div><span>ROI</span><b>${String(r.roi).replace(".", ",")} %</b></div>
-          <div><span>Break-even</span><b>${fmt(r.breakEven)}</b></div><div><span>Billigast listad</span><b>${fmt(r.cheapest)}</b></div>
+          <div><span>Break-even</span><b>${fmt(r.breakEven)}</b></div>
         </div>
         <div class="muted" style="margin-top:8px">Grund: ${esc(r.basis)}. Sök på marknaden med maxpris ${fmt(r.sell)} för att se vad som ligger under (videon 5:57).</div>`;
+      html += `<button class="btn" id="all">${showAll ? "Visa mindre" : `Visa allt (${okCount} av ${r.checks.length} kontroller ok)`}</button> `;
     }
+    html += `<button class="btn" id="d3">Visa 3 Days-grafen</button> <button class="btn" id="dash">Mer i dashboarden</button>`;
     if (r.verdict === "KOP" || r.verdict === "BEVAKA") html += bidTips(r.buyMax);
-    html += `<button class="btn" id="d3">Visa 3 Days-grafen</button>`;
+    if (html === lastHtml) return;      // rita inte om i onödan: då tappas klick på knapparna
+    lastHtml = html;
     el.innerHTML = html;
-    const b = root.querySelector("#d3"); if (b) b.onclick = clickThreeDays;
-    const d = root.querySelector("#dash"); if (d) d.onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#card=" + d.dataset.id });
+    root.querySelector("#d3").onclick = clickThreeDays;
+    root.querySelector("#dash").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#card=" + id });
+    const all = root.querySelector("#all"); if (all) all.onclick = () => { showAll = !showAll; renderCard(); };
   }
 
   // Sparar beskedet från sidans graf så att dashboarden kan visa det.
   let lastSaved = "";
+  const setSeen = v => { pageVerdicts = v; };
   function saveGraphVerdict(id, r, sa) {
     const hasVerdict = r && r.sell && /graf|försälj/.test(r.basis || "");
     if (!hasVerdict && !(sa && sa.count >= 5)) return;
@@ -253,67 +291,95 @@
       pageVerdicts[id] = Object.assign(prev, { ts: Date.now() },
         hasVerdict ? { verdict: r.verdict, buyMax: r.buyMax, sell: r.sell, net: r.net, roi: r.roi, basis: r.basis, reason: r.reason } : {},
         sa && sa.count >= 5 ? { sph: sa.perHour, salesMedian: sa.median, salesCount: sa.count, sold: sa.prices, soldHours: sa.hours } : {});
+      setSeen(pageVerdicts);
       for (const k of Object.keys(pageVerdicts)) if (Date.now() - pageVerdicts[k].ts > 2 * 86400000) delete pageVerdicts[k];
       chrome.storage.local.set({ pageVerdicts });
     });
   }
 
-  // ---------------------------------------------------------- radarns topplista
-  function radarRows() {
-    if (!cards) return [];
-    const now = Date.now();
-    return cards.cards.filter(c => c.name).map(c => ({ c, best: self.Radar.bestFor(c, cards.texts, rset, rpop, cards.regime.state, now).best }))
-      .sort((x, y) => (self.Radar.SIG_RANK[y.best.signal] - self.Radar.SIG_RANK[x.best.signal]) || (y.best.score - x.best.score));
+  // ---------------------------------------------------------- köplägen på sidan och köpförslag
+  function rowHtml(v) {
+    const [label, color] = v.now ? ["KÖP NU", "#22c55e"] : v.dip >= GOOD_DIP ? ["SÖK", "#4ade80"] : ["SÄLLAN", "#eab308"];
+    return `<div class="row"><div><a href="${esc(v.c.url || "#")}">${esc(v.c.name)} ${esc(v.c.rating)}</a>
+      <div class="p">köp ≤ <b style="color:#22c55e">${fmt(v.buyMax)}</b> · lista på <b>${fmt(v.sell)}</b> · +${fmt(v.net)}</div>
+      <div class="p">nu ${fmt(v.price)}${v.dip == null ? "" : ` · träffar ${dipText(v.dip)}`}${v.conf ? ` · säkerhet ${v.conf}` : ""}</div></div>
+      <span class="badge" style="color:${color};background:#1e293b">${label}</span></div>`;
   }
+  const tiles = () => [...document.querySelectorAll('a[href*="/players/"]')]
+    .map(a => ({ a, id: (a.getAttribute("href").match(/\/27-(\d+)\//) || [])[1] })).filter(t => t.id && t.a.querySelector("img"));
+
+  let pageHtml = "";
+  function renderPage() {
+    const el = root.querySelector("#page"), ids = [...new Set(tiles().map(t => t.id))];
+    if (!cards || itemId() || !ids.length) { el.hidden = true; return; }
+    const good = ids.map(view).filter(v => v && !v.skip).sort((x, y) => y.now - x.now || y.points - x.points || (y.dip ?? 0) - (x.dip ?? 0));
+    const html = `<h3>Köplägen på den här sidan · ${good.length} av ${ids.length} kort</h3>` +
+      (good.map(rowHtml).join("") || `<div class="muted">Inget kort på sidan är ett säkert köp just nu. Ta ett från Köpförslag nedan.</div>`);
+    el.hidden = false;
+    if (html !== pageHtml) { pageHtml = html; el.innerHTML = html; }
+  }
+
+  const SORTS = [["safe", "Säkrast först"], ["hits", "Flest träffar först"]];
   async function renderCands() {
     const el = root.querySelector("#cands");
     await loadCards();
-    if (!cards) { el.innerHTML = `<h3>Radar</h3><div class="err">${esc(cardsErr)}</div>`; return; }
+    if (!cards) { el.innerHTML = `<h3>Köpförslag</h3><div class="err">${esc(cardsErr)}</div>`; return; }
+    const { panelSort } = await chrome.storage.local.get({ panelSort: "safe" });
     const age = Math.round((Date.now() / 1000 - cards.last_snapshot) / 60);
-    const list = radarRows().filter(r => self.Radar.SIG_RANK[r.best.signal] >= self.Radar.SIG_RANK.WATCH).slice(0, 10);
-    el.innerHTML = `<h3>Radar · ${esc(cards.regime.state)} · data ${age} min · historik ${fmt(cards.history_hours)} h</h3>` +
-      (list.length ? list.map(({ c, best }) => `<div class="row"><div><a href="${esc(c.url || "#")}#prices">${esc(c.name)} ${esc(c.rating)}</a>
-        <div class="p">${fmt(c.price)} · max köp ${fmt(best.max_buy)} · sälj ${fmt(best.sell)} · score ${best.score}</div></div>
-        <span class="badge" style="color:${SC[best.signal]};background:#1e293b">${best.signal}</span></div>`).join("")
-        : `<div class="muted">Inga kort når WATCH eller bättre just nu. Att inte köpa är också ett svar.</div>`) +
-      `<button class="btn" id="dash2">Öppna dashboard</button>`;
-    root.querySelector("#dash2").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard" });
+    const list = self.Radar.buyIdeas(cards.cards, rset, { ...ideaOpts(), sort: panelSort, limit: 20 })
+      .map(r => view(r.c.id)).filter(v => v && !v.skip).slice(0, 10);
+    el.innerHTML = `<h3>Köpförslag · marknad ${esc(cards.regime.state)} · data ${age} min</h3>
+      <div class="sort">${SORTS.map(([k, t]) => `<button class="btn ${k === panelSort ? "on" : ""}" data-sort="${k}">${t}</button>`).join("")}</div>` +
+      (list.map(rowHtml).join("") || `<div class="muted">Inga säkra köplägen just nu. Att inte köpa är också ett svar.</div>`) +
+      `<button class="btn" id="dash2">Alla i dashboarden</button>`;
+    root.querySelector("#dash2").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#ideas" });
+    el.querySelectorAll("[data-sort]").forEach(b => b.onclick = async () => { await chrome.storage.local.set({ panelSort: b.dataset.sort }); renderCands(); });
   }
 
-  // ---------------------------------------------------------- etiketter på Momentum-sidan
-  let tagMap = null;
+  // ---------------------------------------------------------- etiketter på korten i FUT.GG:s listor
+  // Fylld grön = köp nu, grön ram = priset når ofta dit, gul ram = når sällan dit, grå = skälet att låta bli.
+  function tagOf(v) {
+    if (v.skip) return [v.skip, "color:#94a3b8;background:#0b0f14;border-color:#33415588"];
+    if (v.now) return [`KÖP NU ≤ ${fmt(v.buyMax)}`, "color:#052e16;background:#22c55e;border-color:#22c55e"];
+    const c = v.dip >= GOOD_DIP ? "#4ade80" : "#eab308";
+    return [`KÖP ≤ ${fmt(v.buyMax)}`, `color:${c};background:#0b0f14;border-color:${c}`];
+  }
   function markTiles() {
     if (!cards) return;
-    if (!tagMap) tagMap = new Map(radarRows().map(r => [String(r.c.id), r.best]));
-    for (const a of document.querySelectorAll('a[href*="/players/"]')) {
-      const m = a.getAttribute("href").match(/\/27-(\d+)\//); if (!m) continue;
-      const b = tagMap.get(m[1]); if (!b || a.querySelector(".fe-tag")) continue;
-      const tag = document.createElement("span");
-      tag.className = "fe-tag";
-      tag.textContent = b.signal + " " + b.score;
-      tag.style.cssText = `position:absolute;top:4px;left:4px;z-index:5;font:800 10px/1 sans-serif;padding:3px 5px;border-radius:5px;color:${SC[b.signal]};background:#0b0f14;border:1px solid ${SC[b.signal]}66;pointer-events:none`;
-      if (getComputedStyle(a).position === "static") a.style.position = "relative";
-      a.appendChild(tag);
+    for (const { a, id } of tiles()) {
+      const v = view(id); if (!v) continue;
+      const [text, style] = tagOf(v);
+      let tag = a.querySelector(".fe-tag");
+      if (tag && tag.dataset.v === text + style) continue;
+      if (!tag) {
+        tag = document.createElement("span"); tag.className = "fe-tag";
+        if (getComputedStyle(a).position === "static") a.style.position = "relative";
+        a.appendChild(tag);
+      }
+      tag.textContent = text; tag.dataset.v = text + style;
+      tag.style.cssText = `position:absolute;top:4px;left:4px;z-index:5;font:800 11px/1 sans-serif;padding:3px 6px;border-radius:5px;border:1px solid;pointer-events:none;white-space:nowrap;${style}`;
     }
   }
 
-  async function refresh() { await Promise.all([renderCands(), loadData()]); tagMap = null; renderCard(); markTiles(); }
+  function draw() { renderCard(); renderPage(); markTiles(); }
+  async function refresh() { await Promise.all([renderCands(), loadData()]); draw(); }
 
   // fut.gg byter sida utan omladdning: följ adressen, läs om när innehållet laddats
   let lastPath = location.pathname;
   chrome.storage.sync.get({ autoOpen: true }).then(({ autoOpen }) => {
-    Promise.all([loadData(), loadCards()]).then(markTiles);
+    Promise.all([loadData(), loadCards()]).then(draw);
     if (autoOpen && itemId()) toggle(true);
   });
   const timer = setInterval(() => {
     if (!alive()) { clearInterval(timer); host.remove(); return; }
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
+      lastHtml = "";
       if (isOpen()) refresh(); else markTiles();
       chrome.storage.sync.get({ autoOpen: true }).then(({ autoOpen }) => { if (autoOpen && itemId() && !isOpen()) toggle(true); });
     } else {
-      if (isOpen() && itemId()) renderCard();
-      markTiles();
+      if (Date.now() - cardsAt > DATA_MAX_MS) { if (isOpen()) refresh(); else loadCards().then(markTiles); }
+      if (isOpen()) draw(); else markTiles();
     }
   }, 2000);
 })();
