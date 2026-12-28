@@ -90,4 +90,33 @@ assert.strictEqual(r.verdict, "BEVAKA", r.reason);
 // 11. Inget att gå på
 assert.strictEqual(FE.verdict({}).verdict, "OKAND");
 
+// 12. Kort som säljs ofta (riktiga sälj, Guarín 88, 28 dec 2026): priset följer försäljningarna, inte fasta 10 %
+const row = (minutesAgo, k, type = "Buy Now") => ({ minutesAgo, type, price: k * 1000 });
+const guarin = [row(3, 53), row(3, 57), row(4, 52, "Bid"), row(4, 57.5), row(6, 55.5), row(7, 53, "Bid"), row(8, 53, "Bid"),
+  row(9, 57), row(9, 57), row(9, 60), row(9, 57), row(11, 56.5), row(12, 56), row(12, 57), row(13, 56), row(14, 58.5), row(14, 57),
+  row(14, 58), row(15, 57), row(18, 55), row(19, 53, "Bid"), row(19, 54, "Bid"), row(19, 57), row(21, 56.5), row(21, 55.5),
+  row(24, 56, "Bid"), row(24, 58.5, "Bid"), row(24, 57.5), row(24, 61.5), row(26, 57.5), row(26, 57), row(29, 58), row(29, 59),
+  row(29, 56, "Bid"), row(29, 55, "Bid"), row(29, 55.5, "Bid"), row(29, 55.5), row(29, 58), row(29, 58), row(31, 57.5), row(32, 59.5),
+  row(33, 58), row(34, 60), row(34, 57), row(34, 58.5), row(34, 55), row(34, 58.5), row(34, 59.5), row(34, 59.5), row(34, 60.5)];
+const gs = FE.analyseSales(guarin), p80 = FE.roundDown(gs.ceiling), oldBuy = FE.roundDown(p80 * 0.9);
+r = FE.verdict({ current: 54000, sales: gs, listings: [57500, 57500, 58000, 59500, 60000, 65000] });
+assert.ok(r.sell > p80 && r.sell <= gs.median * 1.08, `sälj ${r.sell}`);
+assert.ok(r.buyMax > oldBuy, `max köp ${r.buyMax} ska ligga över ${oldBuy}`);
+assert.ok(r.roi >= 5 && r.buyMax % FE.priceStep(r.buyMax) === 0, `roi ${r.roi}`);
+assert.ok(r.checks.some(c => c.label === "Tillgång" && c.status === "pass"));
+
+// 13. Få sälj per timme: 10 %-regeln gäller fortfarande
+r = FE.verdict({ current: 54000, sales: FE.analyseSales(guarin.map(x => ({ ...x, minutesAgo: x.minutesAgo * 10 }))), listings: [] });
+assert.strictEqual(r.sell, p80);
+assert.strictEqual(r.buyMax, oldBuy);
+
+// 14. Enstaka överbetalda kort drar inte upp säljpriset
+r = FE.verdict({ current: 54000, sales: FE.analyseSales(guarin.map((x, i) => (i % 5 ? x : { ...x, price: 90000 }))), listings: [] });
+assert.ok(r.sell <= 58000 * 1.08, `sälj ${r.sell}`);
+
+// 15. Säljs ofta men nästan aldrig så billigt som max köp -> säg det i beskedet
+r = FE.verdict({ current: 104000, sales: FE.analyseSales(Array.from({ length: 50 }, (_, i) => row(i + 1, 104 + i % 5))), listings: [107000] });
+assert.strictEqual(r.verdict, "BEVAKA", r.reason);
+assert.ok(/Säljs sällan/.test(r.reason), r.reason);
+
 console.log("extension: alla tester OK");

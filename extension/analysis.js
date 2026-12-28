@@ -1,4 +1,5 @@
-// FUT EDGE - beslutsmotor för tillägget. Samma regler som collector/analysis.py.
+// FUT EDGE - beslutsmotor för tillägget. Samma regler som collector/analysis.py,
+// utom för kort som säljs ofta: där sätts priserna efter försäljningarna (liquidPrices).
 // Inga nätverksanrop: bara räkning på det som redan visas för dig på fut.gg.
 // Trösklarna är startvärden från videons metod, inte bevisat optimala.
 (function (root) {
@@ -7,6 +8,16 @@
   const FALLING_TREND = -8;         // % sista tredjedelen mot första
   const RISE_THEN_DROP = 12;        // % tak över grafens början = spik
   const NARROW = 1.06;              // tak/golv
+
+  // Kort som säljs ofta. Testat på 8 dygns prishistorik (dec 2026, 1 088 lägen): köpet fylldes i
+  // 36 % av lägena mot 27 % med 10 %-regeln, med samma vinst per köp.
+  const LIQUID_MIN_SALES = 20;      // minsta antal Köp nu-sälj för att lita på fördelningen
+  const LIQUID_PER_HOUR = 15;       // Köp nu-sälj per timme
+  const SALES_PER_HOUR = 3;         // så många sälj/h ska finnas på säljpriset eller högre
+  const SELL_PCT_MIN = 80, SELL_PCT_MAX = 90;
+  const MAX_ABOVE_MEDIAN = 1.08;    // skydd mot enstaka överbetalda kort
+  const LIQUID_MIN_ROI = 0.05;
+  const QUEUE_OK_MIN = 15, QUEUE_WARN_MIN = 60;  // minuter att sälja slut på de billigare listningarna
 
   // ---------------------------------------------------------- priser
   function priceStep(p) {
@@ -111,10 +122,11 @@
     if (!sales || !sales.length) return null;
     const bin = sales.filter(s => /buy/i.test(s.type)).map(s => s.price);
     const use = bin.length >= 5 ? bin : sales.map(s => s.price);
-    const span = Math.max(...sales.map(s => s.minutesAgo), 1);
+    const hours = Math.max(...sales.map(s => s.minutesAgo), 1) / 60;
     return {
       count: sales.length,
-      perHour: Math.round(sales.length / (span / 60) * 10) / 10,
+      perHour: Math.round(sales.length / hours * 10) / 10,
+      hours, bin, binPerHour: bin.length / hours, prices: sales.map(s => s.price),
       floor: percentile(use, 20), ceiling: percentile(use, 80),
       median: median(use), lazyLevel: percentile(use, 95),
     };
@@ -128,6 +140,16 @@
     return "Promokort";
   }
 
+  // Säljpris och max köp för kort som säljs ofta: sälj så högt som efterfrågan räcker till och
+  // köp så att minst 5 % blir kvar efter skatt. null = för få sälj, använd 10 %-regeln.
+  function liquidPrices(g, s) {
+    if (!s || s.bin.length < LIQUID_MIN_SALES || s.binPerHour < LIQUID_PER_HOUR) return null;
+    const pct = Math.min(SELL_PCT_MAX, Math.max(SELL_PCT_MIN, 100 * (1 - SALES_PER_HOUR / s.binPerHour)));
+    const ceiling = Math.min(percentile(s.bin, pct), s.median * MAX_ABOVE_MEDIAN, g ? g.lazyLevel : Infinity);
+    const buyMax = roundDown(Math.min(netAfterTax(roundDown(ceiling)) / (1 + LIQUID_MIN_ROI), percentile(s.bin, 10)));
+    return { ceiling, buyMax };
+  }
+
   // ---------------------------------------------------------- beslut
   // in: { current, graph, sales, listings[], rarity, addedDaysAgo, own, market }
   function verdict(inp) {
@@ -136,17 +158,19 @@
 
     // säljmål: grafens tak, men aldrig över vad kortet faktiskt säljer för
     let ceiling = null, basis = null;
-    if (g && s && s.count >= 5) { ceiling = Math.min(g.ceiling, s.ceiling); basis = "graf + försäljningar"; }
+    const liquid = liquidPrices(g, s);
+    if (liquid) { ceiling = liquid.ceiling; basis = g ? "graf + försäljningar" : "försäljningar"; }
+    else if (g && s && s.count >= 5) { ceiling = Math.min(g.ceiling, s.ceiling); basis = "graf + försäljningar"; }
     else if (g) { ceiling = g.ceiling; basis = "graf"; }
     else if (s && s.count >= 5) { ceiling = s.ceiling; basis = "försäljningar"; }
     else if (inp.own && inp.own.sell) { ceiling = inp.own.sell; basis = "egen data"; }
     if (!ceiling) return { verdict: "OKAND", reason: "Hittar varken graf eller försäljningar på sidan än.", checks };
 
     const sell = roundDown(ceiling);
-    const buyMax = roundDown(sell * (1 - BUY_DISCOUNT));
+    const buyMax = liquid ? liquid.buyMax : roundDown(sell * (1 - BUY_DISCOUNT));
     const net = netAfterTax(sell) - buyMax;
     const roi = buyMax ? net / buyMax * 100 : 0;
-    const mid = g ? g.median : s ? s.median : sell;
+    const mid = liquid ? s.median : g ? g.median : s ? s.median : sell;
     const quick = Math.min(sell, Math.max(roundDown((mid + ceiling) / 2), buyMax + priceStep(buyMax)));
     const lazy = Math.max(sell, roundDown(Math.max(g ? g.lazyLevel : 0, s ? s.lazyLevel : 0)));
     const listings = (inp.listings || []).filter(p => p > 0);
@@ -183,8 +207,19 @@
       else add("fail", "Säljer", `${s.perHour} försäljningar/h. Risk att fastna.`);
     }
 
+    // tillgång: hur ofta kortet faktiskt säljs för max köp eller mindre
+    if (s && s.count >= 5) {
+      const perHour = s.prices.filter(p => p <= buyMax).length / s.hours;
+      if (!perHour) add("warn", "Tillgång", `Inget av de ${s.count} senaste sälj låg på ${fmt(buyMax)} eller lägre.`);
+      else add(perHour >= SALES_PER_HOUR ? "pass" : "warn", "Tillgång", `Ca ${Math.max(1, Math.round(perHour))} sålda/h för ${fmt(buyMax)} eller lägre.`);
+    }
+
     // 5. konkurrens
-    if (listings.length) {
+    if (listings.length && liquid) {
+      const queueMin = Math.round(under / s.binPerHour * 60);
+      add(queueMin <= QUEUE_OK_MIN ? "pass" : queueMin <= QUEUE_WARN_MIN ? "warn" : "fail", "Konkurrens",
+        `${under} listade under ditt säljpris (säljs på ca ${queueMin} min).`);
+    } else if (listings.length) {
       if (under <= 3) add("pass", "Konkurrens", `${under} listade under ditt säljpris.`);
       else if (under <= 8) add("warn", "Konkurrens", `${under} listade under ditt säljpris.`);
       else add("fail", "Konkurrens", `${under} listade under ditt säljpris.`);
@@ -220,7 +255,9 @@
     else if (fails.length > 1) { v = "AVSTA"; reason = fails.map(c => c.label.toLowerCase()).join(" och ") + " talar emot."; }
     else if (lage && lage.status === "pass" && !fails.length && !timingWait) { v = "KOP"; reason = `Köp under ${fmt(buyMax)}, lista på ${fmt(sell)}.`; }
     else if (!fails.length || (fails.length === 1 && fails[0].label === "Läge")) {
-      v = "BEVAKA"; reason = `Bra kort, men vänta på pris under ${fmt(buyMax)}.`;
+      const rareSupply = liquid && checks.some(c => c.label === "Tillgång" && c.status === "warn");
+      v = "BEVAKA"; reason = rareSupply ? `Säljs sällan för ${fmt(buyMax)} eller lägre. Välj hellre ett kort med fler sälj där.`
+        : `Bra kort, men vänta på pris under ${fmt(buyMax)}.`;
     } else { v = "AVSTA"; reason = fails[0].text; }
 
     return { verdict: v, reason, basis, checks, sell, buyMax, quick, lazy, net, roi: Math.round(roi * 10) / 10,
