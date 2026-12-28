@@ -1,8 +1,8 @@
 """Pushnotiser till mobilen via ntfy (https://ntfy.sh) efter varje mätning.
 
-Samma köplogik som fliken Köpförslag i tillägget: kort i nedre delen av sin prisgraf,
-som inte faller, inte finns i packs och säljs ofta – och där priset redan ligger på eller
-under köpgränsen. Skickar bara när ämnet (NTFY_TOPIC) finns som hemlighet i GitHub,
+Samma köplogik som fliken Köpförslag i tillägget (buyIdeas i lib.js): kort som inte faller,
+inte finns i packs och säljs regelbundet, säkrast först – och där priset redan ligger på eller
+under köpgränsen. Bara säkerhet HÖG eller MEDEL. Skickar bara när ämnet (NTFY_TOPIC) finns som hemlighet i GitHub,
 bara 08–24 svensk tid, max 3 per körning och samma kort högst var 3:e timme.
 
 Ingenting här interagerar med EA – notisen är bara information för manuell handel.
@@ -24,7 +24,7 @@ from engine import max_buy_for, net_profit, price_step, round_down  # noqa: E402
 
 BUDGET = int(os.environ.get("NOTIFY_BUDGET", "1400000"))
 MAX_PCT = float(os.environ.get("NOTIFY_MAX_PCT", "7.5"))
-MIN_NET = int(os.environ.get("NOTIFY_MIN_NET", "1000"))
+MIN_NET = int(os.environ.get("NOTIFY_MIN_NET", "300"))
 MIN_ROI = float(os.environ.get("NOTIFY_MIN_ROI", "4"))
 QUIET = (0, 8)                 # ingen notis 00–08 svensk tid
 DEDUPE_S = 3 * 3600
@@ -34,6 +34,14 @@ MAX_PER_RUN = 3
 def odd(c: dict, m: int) -> bool:
     base = c.get("med24") or c.get("p50")
     return bool(base) and not (0.7 <= m / base <= 1.3)
+
+
+def safety_points(c: dict, price: int, rng: float) -> int:
+    """Säkerhetspoäng 0–6, samma regler som safetyPoints i lib.js."""
+    act = c.get("liq3") if c.get("liq3") is not None else (c.get("liq") or 0)
+    trend = c.get("trend")
+    return sum((0.08 <= rng < 0.18, 2 <= (c.get("vol") or 0) < 4, 0.4 <= act < 0.8,
+                trend is not None and -6 <= trend < 2, (c.get("touches") or 0) >= 5, 10_000 <= price < 20_000))
 
 
 def buy_ideas(cards: list[dict]) -> list[dict]:
@@ -51,7 +59,7 @@ def buy_ideas(cards: list[dict]) -> list[dict]:
         if c.get("trend") is not None and c["trend"] < -6:
             continue
         act = c.get("liq3") if c.get("liq3") is not None else (c.get("liq") or 0)
-        if act < 0.4:
+        if act < 0.3:
             continue
         lo = c.get("p10") or c.get("low")
         hi = c.get("p90") or c.get("high")
@@ -62,7 +70,7 @@ def buy_ideas(cards: list[dict]) -> list[dict]:
         if hi / lo - 1 > 0.3 or (c.get("vol") or 0) > 8:
             continue                                    # hackig graf – ingen notis
         pos = max(0.0, min(1.0, (m - lo) / (hi - lo)))
-        if pos > 0.45:
+        if pos > 0.8:
             continue
         sell = round_down(max((med + p80) / 2, m + price_step(m) * 2))
         if sell > hi:
@@ -72,11 +80,14 @@ def buy_ideas(cards: list[dict]) -> list[dict]:
         if not buy_max or buy_max < lo * 0.97 or m > buy_max:
             continue                                    # bara kort som går att köpa nu
         net = net_profit(m, sell)
-        conf = "HÖG" if (c.get("hours") or 0) >= 48 and act >= 0.6 else "MEDEL" if (c.get("hours") or 0) >= 24 else "LÅG"
+        points = safety_points(c, m, hi / lo - 1)
+        if points < 4 or (c.get("hours") or 0) < 24:
+            continue                                    # bara säkra kort som notis
+        conf = "HÖG" if points >= 5 else "MEDEL"
         out.append({"id": c["id"], "name": name, "rating": c.get("rating"), "rarity": c.get("rarity"), "url": c.get("url"),
                     "price": m, "buy_max": buy_max,
-                    "sell": sell, "net": net, "conf": conf, "rank": net * act * (1.2 - pos)})
-    out.sort(key=lambda r: -r["rank"])
+                    "sell": sell, "net": net, "conf": conf, "points": points})
+    out.sort(key=lambda r: (-r["points"], -r["net"]))
     return out
 
 

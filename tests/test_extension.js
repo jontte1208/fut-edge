@@ -103,7 +103,7 @@ r = FE.verdict({ current: 54000, sales: gs, listings: [57500, 57500, 58000, 5950
 assert.ok(r.sell > p80 && r.sell <= gs.median * 1.08, `sälj ${r.sell}`);
 assert.ok(r.buyMax > oldBuy, `max köp ${r.buyMax} ska ligga över ${oldBuy}`);
 assert.ok(r.roi >= 5 && r.buyMax % FE.priceStep(r.buyMax) === 0, `roi ${r.roi}`);
-assert.ok(r.checks.some(c => c.label === "Tillgång" && c.status === "pass"));
+assert.ok(r.checks.some(c => c.label === "Tillgång" && /9 sålda\/h/.test(c.text)));   // 5 av 50 sälj på 34 min
 
 // 13. Få sälj per timme: 10 %-regeln gäller fortfarande
 r = FE.verdict({ current: 54000, sales: FE.analyseSales(guarin.map(x => ({ ...x, minutesAgo: x.minutesAgo * 10 }))), listings: [] });

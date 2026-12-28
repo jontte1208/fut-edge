@@ -252,7 +252,7 @@
       const prev = pageVerdicts[id] || {};
       pageVerdicts[id] = Object.assign(prev, { ts: Date.now() },
         hasVerdict ? { verdict: r.verdict, buyMax: r.buyMax, sell: r.sell, net: r.net, roi: r.roi, basis: r.basis, reason: r.reason } : {},
-        sa && sa.count >= 5 ? { sph: sa.perHour, salesMedian: sa.median, salesCount: sa.count } : {});
+        sa && sa.count >= 5 ? { sph: sa.perHour, salesMedian: sa.median, salesCount: sa.count, sold: sa.prices, soldHours: sa.hours } : {});
       for (const k of Object.keys(pageVerdicts)) if (Date.now() - pageVerdicts[k].ts > 2 * 86400000) delete pageVerdicts[k];
       chrome.storage.local.set({ pageVerdicts });
     });

@@ -61,6 +61,7 @@ WEIGHTS = {"popularity": 20, "trend": 15, "recovery": 15, "liquidity": 15,
 
 HORIZONS = {"30m": 0.5, "1h": 1, "3h": 3, "6h": 6, "12h": 12, "24h": 24, "7d": 168}
 WINDOW_H = 72
+LOW6_POINTS = 15             # så många av de lägsta priserna senaste 6 h sparas per kort
 
 SIGNALS = [(90, "STRONG BUY"), (80, "BUY"), (70, "WATCH"), (60, "HOLD/WAIT"), (0, "AVOID")]
 BUY_SIGNALS = ("STRONG BUY", "BUY")
@@ -148,6 +149,10 @@ def series_stats(ts: list[int], prices: list, now: int) -> dict | None:
     last3 = [p for t, p in pts if t >= cur_ts - 3 * 3600]
     pairs3 = list(zip(last3, last3[1:]))
     out["liq3"] = round(sum(1 for a, b in pairs3 if a != b) / len(pairs3), 2) if len(pairs3) >= 5 else None
+
+    # Lägsta priserna senaste 6 h: visar hur ofta kortet nått ner till en köpgräns (dipShare i lib.js)
+    last6 = [p for t, p in pts if t >= cur_ts - 6 * 3600]
+    out["low6"], out["n6"] = sorted(last6)[:LOW6_POINTS], len(last6)
 
     # Trend: median senaste 24 h mot median 24-72 h bakåt
     older = [p for t, p in pts if cur_ts - WINDOW_H * 3600 <= t < cur_ts - 24 * 3600]

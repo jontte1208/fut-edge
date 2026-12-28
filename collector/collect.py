@@ -53,6 +53,7 @@ FULL_RES_HOURS = 48          # äldre än så glesas ut till en mätning per tim
 MAX_CANDIDATES = 40
 SPARK_POINTS = 48
 CARDS_SPARK = 30             # punkter per kort i cards.json
+IDEA_MIN_PRICE = 3000        # Köpförslag (buyIdeas i lib.js) tar inte med billigare kort
 TOP_N = 10
 
 
@@ -301,6 +302,7 @@ def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_
             "low": s["low"], "high": s["high"], "p10": s["p10"], "p50": s["p50"], "p80": s["p80"],
             "p90": s["p90"], "med24": s["med24"], "n24": s["n24"], "vol": s["vol"], "range_pct": s["range_pct"], "liq": s["liq"], "liq3": s.get("liq3"),
             "trend": s["trend"], "touches": s["touches"], "flags": s["flags"],
+            **({"low6": s["low6"], "n6": s["n6"]} if mc.get("n") and s["cur"] >= IDEA_MIN_PRICE else {}),
             "score": ev["score"], "signal": ev["signal"], "best": ev["best"],
             "reliability": ev["reliability"], "rel_label": ev["rel_label"],
             "max_qty": max_quantity(best.get("rec_buy") or 0, {}, ev["signal"], regime["state"]),

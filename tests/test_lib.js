@@ -286,6 +286,27 @@ t("köpförslag: nedre delen av grafen, inte fallande, priser i rätt ordning", 
   assert.ok(r.net >= s.bidMinNet);
 });
 
+t("köpförslag: säkrast först, och flest träffar bland säkra kort", () => {
+  const s = R.withDefaults({}), now = Date.now();
+  const base = { hours: 100, flags: [], ch: { "1h": 0, "6h": 0 }, p10: 14000, low: 13900, med24: 15000, p50: 15000, p80: 15500, p90: 16000 };
+  const safe = Object.assign({}, base, { id: 1, name: "Säker", price: 14500, liq3: 0.6, vol: 3, trend: 0, touches: 8 });
+  const safe2 = Object.assign({}, safe, { id: 2, name: "Säker två" });
+  const risky = Object.assign({}, base, { id: 3, name: "Osäker", price: 14500, liq3: 0.95, vol: 6, trend: 5, touches: 1 });
+  const rows = R.buyIdeas([risky, safe, safe2], s, { now });
+  assert.deepStrictEqual(rows.map(r => r.conf), ["HÖG", "HÖG", "LÅG"]);
+  assert.strictEqual(rows[2].name, "Osäker");
+  assert.ok(rows.every(r => r.hits === null));
+  // 50 sälj på en halvtimme, varav 10 på köpgränsen eller lägre -> 20/h
+  const buyMax = rows[0].buyMax, sold = n => Array.from({ length: 50 }, (_, i) => (i < n ? buyMax : buyMax + 1000));
+  const pv = { 2: { ts: now, sold: sold(10), soldHours: 0.5 }, 3: { ts: now, sold: sold(50), soldHours: 0.5 } };
+  const hits = R.buyIdeas([risky, safe, safe2], s, { now, pageVerdicts: pv, sort: "hits" });
+  assert.deepStrictEqual(hits.map(r => [r.name, r.hits]), [["Säker två", 20], ["Säker", null], ["Osäker", 100]]);
+  // utan FUT.GG-data: kortet vars pris oftast nått köpgränsen senaste 6 h först, okänt och osäkert sist
+  const low6 = n => ({ n6: 72, low6: Array.from({ length: 15 }, (_, i) => (i < n ? buyMax : buyMax + 500)) });
+  const dips = R.buyIdeas([Object.assign({}, risky, low6(15)), safe, Object.assign({}, safe2, low6(9))], s, { now, sort: "hits" });
+  assert.deepStrictEqual(dips.map(r => [r.name, r.dip]), [["Säker två", 0.125], ["Säker", null], ["Osäker", 15 / 72]]);
+});
+
 t("fodder: köpsignal när golvet ligger nära botten", () => {
   const mk = (id, price) => ({ id, name: "F" + id, rating: 86, rarity: "Rare", price, p10: 3000, low: 2950, p80: 3700, p90: 3800, med24: 3400, p50: 3400, hours: 20, flags: [], ch: { "6h": -2 } });
   const b = R.fodderBoard([mk(1, 3000), mk(2, 3050), mk(3, 3100), mk(4, 3300)], R.withDefaults({}));

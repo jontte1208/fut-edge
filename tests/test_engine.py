@@ -68,6 +68,7 @@ class Stats(unittest.TestCase):
         self.assertAlmostEqual(s["ch"]["12h"], -5.0, 1)  # 12 h sedan: 10 000
         self.assertIsNone(s["ch"]["7d"])
         self.assertEqual(s["cur"], 9_500)
+        self.assertEqual((s["low6"], s["n6"]), ([9_000] * 12 + [9_500], 13))   # bara senaste 6 h, lägst först
 
     def test_single_spike_flagged(self):
         ts, p = series([60_000] * 30 + [16_500])

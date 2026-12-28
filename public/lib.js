@@ -419,9 +419,37 @@
     return rows.slice(0, limit);
   }
 
+  // Säkerhetspoäng 0–6. Varje egenskap gav färre förlustköp på prishistoriken 22–27 dec 2026.
+  // Köp med minst 4 poäng: ca 17 % förluster. Köp med högst 2: ca 31 %. Högt meta-betyg gjorde inte korten säkrare.
+  // Reglerna valdes på samma vecka som de mättes på, så räkna med något sämre utfall framåt.
+  const SAFE_HIGH = 5, SAFE_MEDIUM = 4;
+  function safetyPoints(c, price, range) {
+    const act = c.liq3 ?? c.liq ?? 0, vol = c.vol ?? 0;
+    const why = [
+      [range >= 0.08 && range < 0.18, "lagom sving"],
+      [vol >= 2 && vol < 4, "jämn graf"],
+      [act >= 0.4 && act < 0.8, "säljs regelbundet"],
+      [c.trend != null && c.trend >= -6 && c.trend < 2, "stabil trend"],
+      [(c.touches || 0) >= 5, `har nått toppen ${c.touches} gånger`],
+      [price >= 10000 && price < 20000, "säkraste prisklassen (10–20k)"],
+    ].filter(([ok]) => ok).map(([, text]) => text);
+    return { points: why.length, why };
+  }
+  const IDEA_MIN_NET = 300;         // minsta netto per kort i Köpförslag (vinstkravet i % gäller också)
+  const IDEA_GOOD_HITS = 10;        // sålda/h under köpgränsen som räknas som bra träffchans
+  const DIP_MIN_SAMPLES = 5;
+
+  // Hur stor andel av mätningarna senaste 6 h där lägsta pris låg på köpgränsen eller lägre. Bland säkra kort
+  // gav de med flest sådana köp i 60 % av lägena mot 38 % med säkrast först (22–27 dec 2026).
+  // Insamlaren sparar bara de lägsta priserna, så andelen har ett tak (15 av ca 72).
+  function dipShare(c, buyMax, k) {
+    if (!c.low6 || !(c.n6 >= DIP_MIN_SAMPLES)) return null;
+    return c.low6.filter(p => p * k <= buyMax).length / c.n6;
+  }
+
   // ------------------------------------------------------------ köpförslag (graf + aktivitet)
-  // Läser kortets egen prisgraf: köp i nedre delen av spannet, sälj i övre. Ger konkreta
-  // priser: köp ≤, maxbud, lista på – med skäl i klartext och en säkerhetsnivå.
+  // Läser kortets egen prisgraf och ger konkreta priser: köp ≤, maxbud, lista på – med skäl i
+  // klartext och säkerhet. Sorteras säkrast först, eller med opts.sort "hits" flest träffar först.
   function buyIdeas(cards, s, opts = {}) {
     const now = opts.now || Date.now();
     const maxPrice = s.budget * s.maxPlayerPctStrong / 100;
@@ -438,38 +466,32 @@
       if (c.trend != null && c.trend < -6) continue;
       const pv = opts.pageVerdicts && opts.pageVerdicts[c.id] && now - opts.pageVerdicts[c.id].ts < 12 * 3600000 ? opts.pageVerdicts[c.id] : null;
       const act = pv && pv.sph != null ? Math.min(1, pv.sph / 20) : (c.liq3 ?? c.liq ?? 0);
-      if (act < 0.4) continue;                                         // säljs för sällan
+      if (act < 0.3) continue;                                         // säljs för sällan
       const ref = c.radar_price ?? c.price, k = ref ? m / ref : 1;
       const lo = (c.p10 ?? c.low) * k, hi = (c.p90 ?? c.high) * k, med = (c.med24 ?? c.p50) * k, p80 = (c.p80 ?? hi) * k;
       if (!lo || !hi || hi <= lo) continue;
       const range = hi / lo - 1;
       if (range < 0.04) continue;                                      // för platt graf – ingen marginal
       const pos = Math.max(0, Math.min(1, (m - lo) / (hi - lo)));      // 0 = botten, 1 = toppen
-      if (pos > 0.45) continue;                                        // köp bara i nedre halvan
-      // Hackig graf (stora hopp upp och ner) betyder oftast få listningar – topparna är inte riktiga
-      // försäljningar. Då siktar vi på medianen i stället för övre delen av spannet.
-      const choppy = range > 0.3 || (c.vol ?? 0) > 8;
-      if (choppy) continue;                                            // hackig graf: toppar är inga riktiga försäljningar
-      const sell = roundDown(Math.max(choppy ? med : (med + p80) / 2, m + priceStep(m) * 2));
+      if (pos > 0.8) continue;                                         // nära toppen
+      if (range > 0.3 || (c.vol ?? 0) > 8) continue;                   // hackig graf: toppar är inga riktiga försäljningar
+      const sell = roundDown(Math.max((med + p80) / 2, m + priceStep(m) * 2));
       if (sell > hi) continue;
-      const need = Math.max(s.bidMinNet, sell * (s.ideaMinRoi ?? 4) / 100);
+      const need = Math.max(IDEA_MIN_NET, sell * (s.ideaMinRoi ?? 4) / 100);
       const buyMax = maxBuyFor(sell, need);
       if (!buyMax || buyMax < lo * 0.97) continue;                     // kräver ett pris under grafens botten
       const maxBid = roundDown(buyMax * 0.97);
       const buyNow = m <= buyMax;
-      const why = [];
-      why.push(`ligger i nedre ${Math.max(5, Math.round(pos * 100))} % av grafens spann (${fmtK(lo)}–${fmtK(hi)})`);
-      if ((ch["1h"] ?? 0) > 0) why.push("vänder upp senaste timmen");
-      if (c.trend != null && c.trend > 1) why.push(`stigande trend (+${c.trend} %)`);
-      if ((c.touches || 0) >= 2) why.push(`har nått ${fmtK(hi)}-nivån ${c.touches} gånger`);
-      why.push(act >= 0.7 ? "säljs ofta" : "säljs regelbundet");
-      if (choppy) why.unshift("HACKIG GRAF – topparna är troligen inga riktiga försäljningar, säljmål = median. Kolla sålda priser på FUT.GG");
-      let conf = choppy ? "LÅG" : (c.hours || 0) >= 48 && act >= 0.6 ? "HÖG" : (c.hours || 0) >= 24 ? "MEDEL" : "LÅG";
+      const safe = safetyPoints(c, m, range);
+      const why = [...safe.why, `prisspann ${fmtK(lo)}–${fmtK(hi)}`];
+      let conf = (c.hours || 0) < 24 ? "LÅG" : safe.points >= SAFE_HIGH ? "HÖG" : safe.points >= SAFE_MEDIUM ? "MEDEL" : "LÅG";
+      // Riktig träffchans: hur många som sålts per timme för köpgränsen eller mindre (läses när du öppnar kortet på FUT.GG).
+      const hits = pv && pv.sold && pv.soldHours ? Math.round(pv.sold.filter(p => p <= buyMax).length / pv.soldHours) : null;
       // FUT.GG:s 3-dagarsgraf (läses när du öppnar kortet på FUT.GG) väger in.
       const graph3 = pv && pv.verdict && /graf/.test(pv.basis || "") ? pv : null;
       if (graph3) {
         if (graph3.verdict === "KOP" || graph3.verdict === "BEVAKA") {
-          if (!choppy) conf = conf === "LÅG" ? "MEDEL" : "HÖG";
+          conf = conf === "LÅG" ? "MEDEL" : "HÖG";
           why.unshift("FUT.GG:s 3-dagarsgraf bekräftar");
         } else if (graph3.verdict === "AVSTA") {
           conf = "LÅG";
@@ -479,11 +501,14 @@
       const net = netProfit(buyNow ? m : buyMax, sell);
       out.push({ c, name, m, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG", buyMax, maxBid, sell, net, gap: +Math.max(0, (1 - buyMax / m) * 100).toFixed(1),
         netBid: netProfit(maxBid, sell), roi: +(net / (buyNow ? m : buyMax) * 100).toFixed(1), buyNow, pos, act, why, conf, lo, hi,
-        choppy, rank: net * act * (1.2 - pos) * (conf === "HÖG" ? 1.2 : conf === "MEDEL" ? 1 : 0.8) * (buyNow ? 1.4 : 1) * (choppy ? 0.5 : 1) });
+        points: safe.points, hits, dip: dipShare(c, buyMax, k) });
     }
-    if (opts.sort === "near") out.sort((a, b) => a.gap - b.gap || b.rank - a.rank);
-    else out.sort((a, b) => b.rank - a.rank);
-    return out.slice(0, opts.limit || 40);
+    const confRank = r => ({ "HÖG": 2, "MEDEL": 1 }[r.conf] || 0);
+    const hitRank = r => (r.hits == null ? 1 : r.hits >= IDEA_GOOD_HITS ? 2 : 0);   // okänt hamnar mellan bra och dåligt
+    const byDip = (a, b) => (b.dip ?? 0) - (a.dip ?? 0) || a.gap - b.gap || b.net - a.net;
+    const safest = (a, b) => confRank(b) - confRank(a) || b.points - a.points || byDip(a, b);
+    const mostHits = (a, b) => (confRank(b) > 0) - (confRank(a) > 0) || hitRank(b) - hitRank(a) || byDip(a, b);
+    return [...out].sort(opts.sort === "hits" ? mostHits : safest).slice(0, opts.limit || 40);
   }
   function fmtK(n) { return n >= 1000 ? (Math.round(n / 100) / 10).toLocaleString("sv-SE") + "k" : String(Math.round(n)); }
 

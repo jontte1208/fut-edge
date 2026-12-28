@@ -9,11 +9,12 @@
   const RISE_THEN_DROP = 12;        // % tak över grafens början = spik
   const NARROW = 1.06;              // tak/golv
 
-  // Kort som säljs ofta. Testat på 8 dygns prishistorik (dec 2026, 1 088 lägen): köpet fylldes i
-  // 36 % av lägena mot 27 % med 10 %-regeln, med samma vinst per köp.
+  // Kort som säljs ofta. Testat på 22–27 dec 2026 (timdata): ungefär samma resultat som 10 %-regeln
+  // över hela veckan (−0,5 % mot −0,8 % per köp), något fler köp gick igenom (26 % mot 23 %).
   const LIQUID_MIN_SALES = 20;      // minsta antal Köp nu-sälj för att lita på fördelningen
   const LIQUID_PER_HOUR = 15;       // Köp nu-sälj per timme
   const SALES_PER_HOUR = 3;         // så många sälj/h ska finnas på säljpriset eller högre
+  const GOOD_SUPPLY_PER_HOUR = 10;  // sälj/h på max köp eller lägre som ger rimlig träffchans
   const SELL_PCT_MIN = 80, SELL_PCT_MAX = 90;
   const MAX_ABOVE_MEDIAN = 1.08;    // skydd mot enstaka överbetalda kort
   const LIQUID_MIN_ROI = 0.05;
@@ -170,6 +171,7 @@
     const buyMax = liquid ? liquid.buyMax : roundDown(sell * (1 - BUY_DISCOUNT));
     const net = netAfterTax(sell) - buyMax;
     const roi = buyMax ? net / buyMax * 100 : 0;
+    const supply = s ? s.prices.filter(p => p <= buyMax).length / s.hours : null;
     const mid = liquid ? s.median : g ? g.median : s ? s.median : sell;
     const quick = Math.min(sell, Math.max(roundDown((mid + ceiling) / 2), buyMax + priceStep(buyMax)));
     const lazy = Math.max(sell, roundDown(Math.max(g ? g.lazyLevel : 0, s ? s.lazyLevel : 0)));
@@ -209,9 +211,9 @@
 
     // tillgång: hur ofta kortet faktiskt säljs för max köp eller mindre
     if (s && s.count >= 5) {
-      const perHour = s.prices.filter(p => p <= buyMax).length / s.hours;
+      const perHour = supply;
       if (!perHour) add("warn", "Tillgång", `Inget av de ${s.count} senaste sälj låg på ${fmt(buyMax)} eller lägre.`);
-      else add(perHour >= SALES_PER_HOUR ? "pass" : "warn", "Tillgång", `Ca ${Math.max(1, Math.round(perHour))} sålda/h för ${fmt(buyMax)} eller lägre.`);
+      else add(perHour >= GOOD_SUPPLY_PER_HOUR ? "pass" : "warn", "Tillgång", `Ca ${Math.max(1, Math.round(perHour))} sålda/h för ${fmt(buyMax)} eller lägre.`);
     }
 
     // 5. konkurrens
@@ -255,7 +257,7 @@
     else if (fails.length > 1) { v = "AVSTA"; reason = fails.map(c => c.label.toLowerCase()).join(" och ") + " talar emot."; }
     else if (lage && lage.status === "pass" && !fails.length && !timingWait) { v = "KOP"; reason = `Köp under ${fmt(buyMax)}, lista på ${fmt(sell)}.`; }
     else if (!fails.length || (fails.length === 1 && fails[0].label === "Läge")) {
-      const rareSupply = liquid && checks.some(c => c.label === "Tillgång" && c.status === "warn");
+      const rareSupply = liquid && supply < SALES_PER_HOUR;
       v = "BEVAKA"; reason = rareSupply ? `Säljs sällan för ${fmt(buyMax)} eller lägre. Välj hellre ett kort med fler sälj där.`
         : `Bra kort, men vänta på pris under ${fmt(buyMax)}.`;
     } else { v = "AVSTA"; reason = fails[0].text; }
