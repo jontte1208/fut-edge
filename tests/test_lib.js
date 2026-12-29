@@ -431,7 +431,7 @@ t("pass: kort att köpa, högst 3 av samma, och det som ska sänkas överst", ()
   const cards = [mk(1), mk(2, { price: 49000 }), mk(3, { price: 49000, low6: [48500] }), mk(4, { price: 49000, low6: [45000, 46000, 46500] })];
   const pos = (id, eaId, hours, extra) => ({ id, eaId, strategy: "pass", qty: 1, buyPrice: 45500, targetSell: 50000, buyTs: now - hours * H, ...extra });
   const view = (positions, opts) => R.passView(cards, s, positions, { now, regime: "STABLE", events: [], ...opts });
-  assert.deepStrictEqual(view([]).buys.map(r => r.c.id), [1, 4, 2]);               // köp nu, sedan flest träffar; 3 har aldrig varit där
+  assert.deepStrictEqual(view([]).buys.map(r => r.c.id), [1, 4, 2]);               // köp nu, sedan närmast och flest träffar; 3 har aldrig varit där
   const three = [pos("a", 1, 1), pos("b", 1, 4), pos("c", 1, 2)], v = view(three);
   assert.ok(!v.buys.some(r => r.c.id === 1));
   assert.deepStrictEqual(v.open.map(o => o.p.id), ["b", "c", "a"]);
@@ -440,6 +440,17 @@ t("pass: kort att köpa, högst 3 av samma, och det som ska sänkas överst", ()
   assert.deepStrictEqual([done.sold, done.net, done.open.length], [1, 2000, 0]);
   assert.deepStrictEqual([view([], { regime: "VOLATILE" }).paused, view([], { stale: true }).paused, view([], { stale: true }).buys.length], ["orolig marknad", "datan är för gammal", 0]);
   assert.strictEqual(view([], { events: [{ at: new Date(now + 5 * H).toISOString() }] }).paused, "paus vid släpp");
+});
+
+t("pass: bara kort som går att få tag i för köpgränsen", () => {
+  const now = Date.now(), s = R.withDefaults({}), mk = (id, price) => ({ ...TIER, id, name: "K" + id, price, n6: 70, low6: [45000, 46500] });
+  const ids = (cards, pageVerdicts) => R.passView(cards, s, [], { now, regime: "STABLE", events: [], pageVerdicts }).buys.map(r => r.c.id);
+  assert.deepStrictEqual(ids([mk(1, 49000), mk(2, 47500), mk(3, 50500)]), [2, 1]); // närmast först, 3 ligger 7 % över
+  const page = (sold, extra) => ({ 1: { ts: now, verdict: "BEVAKA", buyMax: 47000, sell: 53000, sold, soldHours: 1, ...extra } });
+  assert.deepStrictEqual(ids([mk(1, 49000)], page([46500, 50000, 51000])), []);     // 1 såld/h för 47 000 eller mindre
+  assert.deepStrictEqual(ids([mk(1, 49000)], page([46000, 46500, 47000, 51000])), [1]);
+  assert.deepStrictEqual(ids([mk(1, 46500)], page([46500, 50000], { verdict: "KOP" })), [1]); // ligger ute under gränsen nu
+  assert.deepStrictEqual(ids([mk(1, 49000)], page([46500, 50000], { ts: now - 3 * 3600000 })), [1]);
 });
 
 t("pass: samma besked som på FUT.GG när kortet nyss öppnats", () => {

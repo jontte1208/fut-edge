@@ -495,12 +495,12 @@
         <td><b style="color:#60a5fa">${fmt(o.lowerTo)}</b><br><span class="mut">ligger på ${fmt(o.p.targetSell)}</span></td><td class="hide-m ${net >= 0 ? "pos" : "neg"}">${fmt(net)}</td>
         <td style="white-space:normal"><button class="btn pri" data-plower="${esc(o.p.id)}">Sänkt</button> ${sold(o)}</td></tr>`; }).join(""))}</div>`;
     h += `<div class="card"><h2>Köp${v.buys.length ? ` <span class="mut">${v.buys.filter(r => r.buyNow).length} ligger under gränsen nu</span>` : ""}</h2>${v.paused ? `<div class="neg">${esc(PASS_PAUSED[v.paused])}</div>`
-      : !v.buys.length ? '<div class="mut">Inget kort når köpgränsen just nu. Listan uppdateras automatiskt.</div>'
+      : !v.buys.length ? '<div class="mut">Inget kort ligger nära köpgränsen just nu. Listan uppdateras automatiskt.</div>'
       : tbl('<th class="l">Spelare</th><th>Köp ≤</th><th>Lista på</th><th class="hide-m">Netto</th><th></th>',
         v.buys.map((r, i) => `<tr><td class="l" style="white-space:normal"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br>${r.buyNow ? '<span class="pos">köp nu</span>' : `<span class="mut">nu ${fmt(r.m)}</span>`}${r.have ? ` <span class="mut">· du har ${r.have}</span>` : ""}${link(r.c)}</td>
           <td><b class="pos">${fmt(r.buyMax)}</b></td><td><b style="color:#60a5fa">${fmt(r.sell)}</b></td><td class="hide-m">${fmt(R.netProfit(r.buyMax, r.sell))}</td>
           <td><button class="btn pri" data-pbuy="${i}">Köpt</button></td></tr>`).join(""))}
-      <div class="note" style="margin-top:8px">Kort på 30–200k som säljs ofta, minst ${fmt(S.settings.bidMinNet)} netto. Överst det som går att köpa nu, sedan kort vars pris oftast nått köpgränsen senaste 6 timmarna. Efter 3 köpta av samma kort försvinner det ur listan tills du sålt.</div></div>`;
+      <div class="note" style="margin-top:8px">Kort på 30–200k som säljs ofta, minst ${fmt(S.settings.bidMinNet)} netto. Överst det som går att köpa nu, sedan kort där priset ligger högst 5 % över köpgränsen och har varit där senaste 6 timmarna. Kort som säljs sällan för köpgränsen försvinner när du öppnat dem på FUT.GG. Efter 3 köpta av samma kort försvinner det ur listan tills du sålt.</div></div>`;
     if (out.length) h += `<div class="card"><h2>Ute till salu (${out.length})</h2>${tbl('<th class="l">Spelare</th><th class="hide-m">Köpt för</th><th>Ligger på</th><th>Sänks om</th><th></th>',
       out.map(o => `<tr><td class="l" style="white-space:normal"><b>${esc(o.p.name)}</b> ${o.p.rating || ""}</td><td class="hide-m">${fmt(o.p.buyPrice)}</td><td><b style="color:#60a5fa">${fmt(o.p.targetSell)}</b></td>
         <td>${o.hoursLeft > 0 ? hoursText(o.hoursLeft) : '<span class="mut">ligger rätt</span>'}</td><td>${sold(o)}</td></tr>`).join(""))}</div>`;

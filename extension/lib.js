@@ -565,7 +565,7 @@
     if (popular) why.unshift("populärt, säljs ofta");
     if (falling) why.unshift(`fallit ${String(Math.abs(ch6)).replace(".", ",")} % på 6 h, ${plan ? "populära" : "säkra"} kort har oftast studsat`);
     // Riktig träffchans: hur många som sålts per timme för köpgränsen eller mindre (läses när du öppnar kortet på FUT.GG).
-    const hits = pv && pv.sold && pv.soldHours ? Math.round(pv.sold.filter(p => p <= buyMax).length / pv.soldHours) : null;
+    const sold = soldPerHour(pv, buyMax), hits = sold == null ? null : Math.round(sold);
     // FUT.GG:s 3-dagarsgraf (läses när du öppnar kortet på FUT.GG) väger in.
     const graph3 = pv && pv.verdict && /graf/.test(pv.basis || "") ? pv : null;
     if (graph3) {
@@ -931,6 +931,18 @@
     return late ? lower("VARNING", `Inte sålt på ${SELL_WITHIN_H} h`, even) : hold;
   }
 
+  // Väntande kort visas bara när köpgränsen är rimlig att nå. Prishistorik 27–29 dec 2026, andel som nådde gränsen
+  // inom en timme: 34 % vid högst 3 % avstånd, 23 % vid 4–5 %, 7 % vid 8–11 %. Med högst 5 % och minst en mätning
+  // vid gränsen senaste 6 h: 36 %. Har du öppnat kortet på FUT.GG krävs också minst 3 sålda/h för köpgränsen eller
+  // mindre, samma gräns som ger "Säljs sällan" där. Den är inte testad, historiken saknar försäljningar.
+  const PASS_MAX_GAP = 5, PASS_MIN_SOLD = 3;
+  const soldPerHour = (pv, buyMax) => (pv && pv.sold && pv.soldHours ? pv.sold.filter(p => p <= buyMax).length / pv.soldHours : null);
+  function isReachable(r, pv, now) {
+    if (r.buyNow) return true;
+    const sold = soldPerHour(seenVerdict(pv, now), r.buyMax);
+    return r.gap <= PASS_MAX_GAP && r.dip !== 0 && (sold == null || sold >= PASS_MIN_SOLD);
+  }
+
   // Köpraden med priserna från FUT.GG-sidan när du nyss öppnat kortet. null = köp inte.
   function passRow(r, pv, s, now) {
     const seen = seenVerdict(pv, now);
@@ -944,7 +956,7 @@
   // Allt fliken Pass visar: kort att köpa, kort som ligger ute (de som ska sänkas först) och vad du sålt.
   function passView(cards, s, positions, opts = {}) {
     const now = opts.now || Date.now(), byId = new Map((cards || []).map(c => [String(c.id), c]));
-    const mine = (positions || []).filter(p => p.strategy === "pass");
+    const mine = (positions || []).filter(p => p.strategy === "pass"), pages = opts.pageVerdicts || {};
     const urgency = { "SÄLJ": 2, "VARNING": 1, "HÅLL": 0 };
     const open = mine.filter(p => !p.sellPrice)
       .map(p => ({ p, hoursLeft: SELL_WITHIN_H - (now - p.buyTs) / HOUR, ...positionStatus(p, byId.get(String(p.eaId)), opts.events, opts.regime, now) }))
@@ -955,10 +967,10 @@
     const copies = id => open.filter(o => String(o.p.eaId) === String(id)).reduce((sum, o) => sum + o.p.qty, 0);
     const buys = paused ? [] : buyIdeas(cards, s, { ...opts, now, planOnly: true, limit: Infinity })
       .filter(r => r.conf !== "LÅG" && copies(r.c.id) < PASS_COPIES)
-      .map(r => passRow(r, (opts.pageVerdicts || {})[r.c.id], s, now))
-      .filter(r => r && (r.buyNow || r.dip !== 0))                       // 0 = priset har inte varit där på 6 h
+      .map(r => passRow(r, pages[r.c.id], s, now))
+      .filter(r => r && isReachable(r, pages[r.c.id], now))
       .map(r => ({ ...r, have: copies(r.c.id) }))
-      .sort((a, b) => b.buyNow - a.buyNow || (a.buyNow ? 0 : (b.dip ?? 0) - (a.dip ?? 0) || a.gap - b.gap))
+      .sort((a, b) => b.buyNow - a.buyNow || (a.buyNow ? 0 : a.gap - b.gap || (b.dip ?? 0) - (a.dip ?? 0)))
       .slice(0, PASS_ROWS);
     return { paused, buys, open, sold: sold.reduce((sum, p) => sum + p.qty, 0), net: sold.reduce((sum, p) => sum + tradeNet(p), 0) };
   }
