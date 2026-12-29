@@ -717,6 +717,77 @@ t("träffar: Köp nu-sälj i timmen för köpgränsen följer med till listan", 
   assert.deepStrictEqual([R.cardAdvice(c, s, [], one).hits, R.cardAdvice(c, s, [], { ...one, ...sold(9) }).hits, R.cardAdvice(c, s, [], { ...one, ...sold(5) }).verdict], [null, 9, "AVSTA"]);
 });
 
+t("riktiga sälj: köp- och listpris följer vad kortet säljs för, inte lägsta priset i historiken", () => {
+  const FE = require("../extension/analysis.js"), now = Date.now(), s = R.withDefaults({}), one = { stale: false, regime: "STABLE", events: [], now, genTs: now / 1000 - 60 };
+  // Wesley Sneijder 29 dec 2026: panelen sa avstå och listpris 79 500, men kortet såldes för 83 000–84 000 varannan minut
+  const card = extra => ({ ...TIER, price: 78000, prev: 78000, med3: 80000, med24: 82000, lo24: 73150, p10: 74000, p50: 81000, p80: 84000, p90: 86000, peak3h: 79500, low: 70000, high: 90000, low6: [], n6: 60, ch: {}, vol: 5.97, ...extra });
+  const bin = [80000, 79000, 78500, 80500, 72000, 84500, 77000, 77000, 79000, 82000, 79000, 79000, 80500, 82500, 74500, 76500, 77000, 74000, 81500, 83000, 76500, 77500, 84000, 79500, 79000, 83000, 75000, 83500, 84000, 70500, 84000, 82500, 82000, 83000, 84000, 77000, 81000, 83000, 82000, 74500, 83500, 79500, 82500, 88500, 83500, 75000, 83000];
+  const sold = (prices = bin, minutes = 30) => R.pageRecord(null, FE.analyseSales(prices.map(price => ({ minutesAgo: minutes, price, type: "Buy Now" })), minutes), now);
+  const both = (c, page, at = now) => {
+    const o = { ...one, now: at }, p = R.pagePlan(c, c.price, s, { ...o, page, sellCap: page.ceiling }), a = R.cardAdvice(c, s, [], { ...o, pageVerdicts: { 1: page } });
+    return [p && p.sales ? [p.buyMax, p.sell] : null, a.verdict, a.buyMax, a.sell];
+  };
+  assert.deepStrictEqual(both(card(), sold()), [[76500, 83000], "BEVAKA", 76500, 83000]);
+  assert.ok(R.netProfit(76500, 83000) >= 2000);
+  // Säljs kortet aldrig 2 000 under mitten är det inget köpläge, och sälj äldre än 2 h ger inga priser
+  assert.deepStrictEqual(both(card(), sold(bin.map(p => Math.max(p, 77000))))[0], null);
+  assert.deepStrictEqual(both(card(), sold(), now + 121 * 60000)[0], null);
+  assert.deepStrictEqual(both(card(), sold(), now + 90 * 60000)[0], [76500, 83000]);     // kortet ligger kvar i listan
+  assert.deepStrictEqual(both(card(), sold(bin.slice(0, 19)))[0], null);              // för få sälj
+  // Högst 5 000 över mitten, och samma krav som annars på kortet
+  assert.strictEqual(both(card(), sold(bin.map(p => (p >= 82000 ? 95000 : p))))[0][1], 84000);
+  // Ligger kortet på köpgränsen är det ett köp i 30 minuter, sedan ska det öppnas igen
+  const up = { price: 76000, prev: 76000, med3: 79000, peak3h: 84000 }, at = (c, min) => R.cardAdvice(c, s, [], { ...one, now: now + min * 60000, pageVerdicts: { 1: { ...sold(), verdict: "KOP", buyMax: 76500, sell: 83000, price: 76000, sales: true } } }).verdict;
+  assert.deepStrictEqual([5, 29, 31, 90].map(min => at(card(up), min)), ["KOP", "KOP", "BEVAKA", "BEVAKA"]);
+  const onPage = (min, extra) => { const t = now + min * 60000, c = card({ ...up, ...extra }), plan = R.pagePlan(c, 76000, s, { ...one, now: t, page: sold(), sellCap: 83000 });
+    return R.pageVerdict({ verdict: "KOP", buyMax: 76500, sell: 83000, plan }, c, sold(), null, t).verdict; };
+  assert.deepStrictEqual([onPage(5), onPage(31)], ["KOP", "BEVAKA"]);
+  // Når lägsta priset sällan listpriset 83 000 är det SÖK, på sidan och i listan
+  assert.deepStrictEqual([82500, 83000].map(peak3h => [onPage(5, { peak3h }), at(card({ ...up, peak3h }), 5)]), [["BEVAKA", "BEVAKA"], ["KOP", "KOP"]]);
+  assert.match(R.cardAdvice(card({ ...up, peak3h: 82500 }), s, [], { ...one, pageVerdicts: { 1: sold() } }).reason, /Lägsta priset når sällan 83\s000/);
+  // Säljen är äldre än beskedet (gammal flik), och träffarna räcker inte: SÖK med orsaken
+  const saved = { ...sold(), verdict: "KOP", buyMax: 76500, sell: 83000, price: 76000, tier: "snipe", sales: true }, listed = (page, extra) => R.cardAdvice(card({ ...up, ...extra }), s, [], { ...one, pageVerdicts: { 1: page } });
+  assert.match(listed({ ...saved, salesTs: now - 31 * 60000 }).wait, /äldre än 30 minuter/);
+  const few = { ...saved, bin: Array(25).fill(83000).concat(Array(20).fill(79000)) };
+  assert.deepStrictEqual([listed(few, { peak3h: 82500 }).verdict, /når sällan/.test(listed(few, { peak3h: 82500 }).wait)], ["BEVAKA", true]);
+  // Nyare och lägre sälj på FUTBIN: de sparade priserna från FUT.GG gäller inte längre, i listan och i Pass
+  for (const drop of [1500, 2500, 4000]) {
+    const { ts, ...sales } = sold(bin.map(p => (p < 82500 ? p - drop : p))), lower = { ...sales, unsold: [], salesSrc: "FUTBIN", ceiling: 83000 }, first = { ...saved, ts: now - 600000, salesTs: now - 600000 };
+    const pageVerdicts = R.withFutbinSales({ 1: first }, { 1: lower }, now), c = card(up), plan = R.pagePlan(c, c.price, s, { ...one, page: pageVerdicts[1], sellCap: 83000 });
+    const pass = R.passView([c], s, [], { ...one, pageVerdicts }).buys[0], a = R.cardAdvice(c, s, [], { ...one, pageVerdicts });
+    assert.deepStrictEqual([a.verdict, a.buyMax, a.sell, pass.buyNow, pass.buyMax, pass.sell], [plan.buyNow ? "KOP" : "BEVAKA", plan.buyMax, plan.sell, plan.buyNow, plan.buyMax, plan.sell]);
+    assert.ok(a.buyMax < 76500);
+  }
+  // Priserna kan bygga på FUTBIN-sälj som är äldre än besöket på FUT.GG, och ett kort utan prishistorik får aldrig KÖP NU
+  const { salesTs, bin: _, ...bare } = saved;
+  assert.match(R.seenWait({ ...bare, pricedTs: now - 31 * 60000 }, card(up), now), /äldre än 30 minuter/);
+  assert.strictEqual(R.seenVerdict({ ...bare, pricedTs: now - 121 * 60000 }, now), null);
+  assert.match(R.seenWait(saved, null, now), /prishistorik saknas/);
+  // Utan plan från radarn räknar sidan priserna på säljen själv. Samma krav där
+  const own = (sell, min) => R.pageVerdict({ verdict: "KOP", buyMax: 76000, sell, basis: "försäljningar" }, card(up), sold(), null, now + min * 60000).verdict;
+  assert.deepStrictEqual([own(84000, 5), own(84500, 5), own(84000, 31)], ["KOP", "BEVAKA", "BEVAKA"]);
+  assert.deepStrictEqual(["försäljningar", "graf"].map(basis => R.pageRecord({ verdict: "KOP", buyMax: 1, sell: 2, basis }, FE.analyseSales(bin.map(price => ({ minutesAgo: 1, price, type: "Buy Now" })), 30), now).sales), [true, false]);
+  // Faller kortet gäller de 12 senaste säljen, inte mitten av alla
+  const falling = [...Array(12).fill(76000), ...Array(30).fill(82000), ...Array(10).fill(74000)];
+  assert.ok(both(card({ price: 77000, prev: 77000 }), sold(falling))[2] <= 74000);
+  assert.strictEqual(FE.analyseSales([{ minutesAgo: 9, price: 80000, type: "Buy Now" }, { minutesAgo: 1, price: 76000, type: "Buy Now" }]).bin[0], 76000);
+  // Köpgränsen får ligga mer än 5 % under priset nu när kortet ofta säljs så billigt
+  assert.deepStrictEqual(both(card({ price: 82000, prev: 82000, med3: 83000 }), sold())[0], [76500, 83000]);
+  // Nyare sälj från FUT.GG går före äldre från FUTBIN, på sidan och i listan
+  const old = { ...sold(bin.map(p => p - 9000)), salesTs: now - 3600000, salesSrc: "FUTBIN", unsold: [], ceiling: 83000 }, merged = R.withFutbinSales({ 1: sold() }, { 1: old }, now)[1];
+  assert.deepStrictEqual([merged.salesTs, merged.salesMedian, merged.unsold], [now, sold().salesMedian, null]);
+  assert.deepStrictEqual(both(card(), merged)[0], [76500, 83000]);
+  for (const bad of [{ holo: "x" }, { in_packs: true }, { ch: { "6h": -20 } }]) assert.strictEqual(both(card(bad), sold())[1], "AVSTA");
+  assert.strictEqual(both(card({ liq: 0.3, liq3: 0.3, vol: 3, touches: 6 }), sold())[1], "BEVAKA");       // säljs ofta på sidan, vad radarn än gissar
+});
+
+t("bästa flippen nu: kort du öppnat som inte håller räknas i den tomma listan", () => {
+  const now = Date.now(), s = R.withDefaults({}), one = { now, genTs: now / 1000 - 60, regime: "STABLE", events: [] };
+  const c = { ...TIER, price: 48000, prev: 48000, low6: Array(15).fill(46000), n6: 60 }, page = { ts: now, salesTs: now, sph: 25, salesMedian: 50000, ceiling: 51000, soldHours: 1, bin: Array(25).fill(50000) };
+  const top = pageVerdicts => { const f = R.topFlips([c], s, [], { ...one, pageVerdicts }); return [f.buys.length, f.dropped]; };
+  assert.deepStrictEqual([top({}), top({ 1: page })], [[1, 0], [0, 1]]);
+});
+
 t("marknadsläget sänks när FUTBIN Index 100 faller", () => {
   const now = Date.now(), s = R.withDefaults({}), state = (change, base = "STABLE", age = 0) =>
     R.marketState({ state: base, reason: "r" }, { ts: now - age * 3600000, indices: [{ name: "Index 100", change }] }, s, now).state;
@@ -741,7 +812,7 @@ t("bästa flippen nu: bara kort som säljs ofta, köpbara först, högst fem", (
   const top = (list, opts) => R.topFlips(list, s, [], { now, genTs: now / 1000 - 60, regime: "STABLE", events: [], ...opts });
   assert.deepStrictEqual(top(cards).buys.map(a => [a.c.id, a.verdict]), [[4, "KOP"], [2, "KOP"], [1, "BEVAKA"]]);
   assert.strictEqual(top(Array.from({ length: 9 }, (_, i) => ({ ...base, id: i + 1 }))).buys.length, 5);
-  assert.deepStrictEqual(top(cards, { regime: "MARKET CRASH" }), { paused: "orolig marknad", buys: [] });
+  assert.deepStrictEqual(top(cards, { regime: "MARKET CRASH" }), { paused: "orolig marknad", buys: [], dropped: 0 });
 });
 
 t("bästa flippen nu: kort som radarn varnar för är inget köp", () => {

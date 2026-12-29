@@ -85,6 +85,13 @@
     }
     return out;
   }
+  // När just de här försäljningarna lästes första gången. En gammal flik ska inte göra gamla försäljningar färska.
+  const readAt = new Map();
+  function salesReadAt(id, sales) {
+    const key = [id, ...sales.map(x => x.type + x.price)].join();
+    if (!readAt.has(key)) readAt.set(key, Date.now());
+    return readAt.get(key);
+  }
   // Live Auctions som [{ endsMin, startBid, bin }]
   function readAuctions() {
     const box = section("Live Auctions"); if (!box) return [];
@@ -171,8 +178,8 @@
   const own = id => data && (data.candidates || []).find(c => String(c.id) === String(id));
 
   // Beskedet per kort ur cards.json och livepriserna: samma som i dashboarden och på FUTBIN.
-  const DATA_MAX_MS = 5 * 60000;
-  let cards = null, cardsErr = null, cardsAt = 0, saved = R.SAVED, input = null, byId = new Map(), advice = new Map(), flips = null;
+  const DATA_MAX_MS = 5 * 60000, JUDGE_MS = 60000;     // beskeden beror på hur gamla säljen är, så de räknas om varje minut
+  let cards = null, cardsErr = null, cardsAt = 0, judgedAt = 0, saved = R.SAVED, input = null, byId = new Map(), advice = new Map(), flips = null;
   async function loadCards() {
     cardsAt = Date.now();
     const r = await chrome.runtime.sendMessage({ type: "getFile", file: "cards.json" }).catch(e => ({ error: String(e) }));
@@ -186,6 +193,7 @@
   }
   function judge() {
     if (!cards) return;
+    judgedAt = Date.now();
     input = R.adviceInput(cards, saved, Date.now());
     const { s, positions, opts } = input;
     advice = new Map(cards.cards.map(c => [String(c.id), R.cardAdvice(c, s, positions, opts)]));
@@ -196,7 +204,7 @@
   function radarFor(id, sa, current, page) {
     const c = byId.get(String(id)); if (!c) return null;
     const { s, opts } = input, fb = saved.futbinSales[id], own = { ...opts, now: Date.now(), stale: false };
-    const sellCap = R.pageCap(sa, fb, own.now), price = current ?? c.price;
+    const sellCap = page ? page.ceiling ?? Infinity : R.pageCap(sa, fb, own.now), price = current ?? c.price;
     const sph = page ? page.sph : null;
     const plan = R.pagePlan(c, price, s, { ...own, sellCap, page }), snipe = !!plan && plan.tier === "snipe";
     const { idea, risk } = snipe ? R.snipeRisk(c, plan.market, s, own, sph) : R.radarRisk(c, s, own, sph);
@@ -208,7 +216,8 @@
   function planHtml(p, buyMax, sell) {
     const over = sell - p.market, near = Math.abs(over) < R.priceStep(p.market);
     const list = near ? "lista på normalpriset" : `lista <b>${fmt(Math.abs(over))}</b> ${over > 0 ? "över" : "under"}`;
-    return `<div class="info"><span class="muted">${{ low: "Dygnslägsta, normalpris", under: "Minst 6 % under, normalpris", lazy: "Lazy, normalpris", snipe: "Snipa, marknadspris" }[p.tier]} ${fmt(p.market)}:</span>
+    const label = p.sales ? "Riktiga sälj, vanligt pris" : { low: "Dygnslägsta, normalpris", under: "Minst 6 % under, normalpris", lazy: "Lazy, normalpris", snipe: "Snipa, marknadspris" }[p.tier];
+    return `<div class="info"><span class="muted">${label} ${fmt(p.market)}:</span>
       köp <b>${fmt(p.market - buyMax)}</b> under, ${list}${p.capped ? " (sänkt efter de senaste försäljningarna)" : ""}.</div>`;
   }
   const dipText = d => d == null ? "" : d >= 0.2 ? "över 20 %" : Math.round(d * 100) + " %";
@@ -228,9 +237,10 @@
     el.hidden = false;
     const added = readInfo("Added On"), addedMs = added ? Date.parse(added.replace(/,(?=\s\d{4})/, "")) : NaN;
     const c = byId.get(String(id)), cap = c ? R.salesCap(c, cards.cards) : Infinity;
-    const sa = FE.analyseSales(readSales().filter(x => x.price < cap));
-    const current = readCurrent(), at = Date.now();
-    const page = R.pageRecord(null, sa, at) || R.freshSales(saved.futbinSales[id], at), radar = radarFor(id, sa, current, page);
+    const sales = readSales(), salesAt = salesReadAt(id, sales), current = readCurrent(), at = Date.now();
+    const tooOld = !R.freshSales({ salesTs: salesAt }, at), sa = tooOld ? null : FE.analyseSales(sales.filter(x => x.price < cap));
+    // Samma sammanslagning av försäljningarna från FUT.GG och FUTBIN som i listan
+    const page = R.freshSales(R.withFutbinSales({ [id]: R.pageRecord(null, sa, at, salesAt) }, saved.futbinSales, at)[id], at), radar = radarFor(id, sa, current, page);
     const read = FE.verdict({
       current,
       graph: readGraph(),
@@ -243,8 +253,9 @@
       radar,
       minNet: input && input.s.bidMinNet,
     });
-    saveGraphVerdict(id, read, sa);     // utan listans krav, för de prövas igen när priset ändras
-    const r = R.pageVerdict(read, c, page, radar && radar.risk, at);
+    saveGraphVerdict(id, read, sa, salesAt, read.plan && page ? page.salesTs ?? page.ts : salesAt);     // utan listans krav, för de prövas igen när priset ändras
+    const checked = R.pageVerdict(read, c, page, radar && radar.risk, at, salesAt);
+    const r = tooOld && checked.verdict === "OKAND" ? { ...checked, reason: "Försäljningarna är för gamla. Ladda om sidan." } : checked;
     const [vt, vc, vb] = V[r.verdict] || V.OKAND;
     let html = `<div class="verdict" style="background:${vb};border:1px solid ${vc}55">
       <div class="v" style="color:${vc}">${vt}</div><div class="r">${esc(r.reason)}</div></div>`;
@@ -280,10 +291,10 @@
   // Sparar beskedet från sidans graf så att dashboarden kan visa det.
   let lastSaved = "";
   const setSeen = v => { saved = { ...saved, pageVerdicts: v }; judge(); renderFlips(); };
-  function saveGraphVerdict(id, r, sa) {
-    const record = R.pageRecord(r, sa, Date.now());
+  function saveGraphVerdict(id, r, sa, salesAt, pricedAt) {
+    const record = R.pageRecord(r, sa, Date.now(), salesAt, pricedAt);
     if (!record) return;
-    const key = [id, record.verdict, record.buyMax, record.sell, record.price, record.salesCount, record.sph].join(":");
+    const key = [id, record.verdict, record.buyMax, record.sell, record.price, record.salesCount, record.sph, record.salesTs, record.pricedTs, record.tier, record.sales].join(":");
     if (key === lastSaved || !alive()) return;
     lastSaved = key;
     chrome.storage.local.get({ pageVerdicts: {} }).then(({ pageVerdicts }) => {
@@ -341,6 +352,7 @@
       chrome.storage.sync.get({ autoOpen: true }).then(({ autoOpen }) => { if (autoOpen && itemId() && !isOpen()) toggle(true); });
     } else {
       if (Date.now() - cardsAt > DATA_MAX_MS && !document.hidden) { judge(); if (isOpen()) refresh(); else loadCards().then(markTiles); }
+      else if (Date.now() - judgedAt > JUDGE_MS && !document.hidden) judge();
       if (isOpen()) draw(); else markTiles();
     }
   }, 2000);

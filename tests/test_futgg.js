@@ -14,15 +14,18 @@ const cardPage = (minutes, prices = [52000, 50000, 45000], current = 45000) => `
   `<tr><td>${i * minutes + 1} minutes ago</td><td>Buy Now</td><td>${prices[i % prices.length].toLocaleString("en-US")}</td></tr>`).join("\n")}</table></div>`;
 
 // Öppnar listsidan, eller ett kort (body), och returnerar panelens lista, kortets besked och etiketten på varje kort.
-async function listPage({ saved = {}, live = {}, regime = "STABLE", window: buyWindow = { buy_ok: true }, age = 0, file, body, first } = {}) {
+async function listPage({ saved = {}, live = {}, regime = "STABLE", window: buyWindow = { buy_ok: true }, age = 0, file, body, first, later = [] } = {}) {
   const tile = c => `<a href="/players/${c.id}-x/27-${c.id}/"><img></a>`;
-  const dom = new JSDOM(`<body>${body || cards.map(tile).join("")}</body>`, { url: "https://www.fut.gg/players/" + (body ? "1-a/27-1/" : ""), runScripts: "outside-only" });
+  const dom = new JSDOM(`<body>${body || cards.map(tile).join("")}</body>`, { url: "https://www.fut.gg/players/" + (body ? "1-a/27-1/" : ""), runScripts: "outside-only", pretendToBeVisual: true });
   const w = dom.window, data = { generated_at: sec - age, last_snapshot: sec - age, events: [], regime: { state: regime }, window: buyWindow, cards: cards.map((c, i) => (i ? c : { ...c, ...first })) }, mem = structuredClone(saved);
   const answers = { getFile: file || { data }, getLive: live, getData: { data: { market: { window: buyWindow } } } };
-  w.chrome = { runtime: { id: "x", onMessage: { addListener() {} }, sendMessage: m => (answers[m.type] === "aldrig" ? new Promise(() => {}) : Promise.resolve(structuredClone(answers[m.type]))) },
+  const aged = a => (a.data && a.data.cards ? { data: { ...a.data, generated_at: a.data.generated_at + shift / 1000, last_snapshot: a.data.last_snapshot + shift / 1000 } } : a);
+  w.chrome = { runtime: { id: "x", onMessage: { addListener() {} }, sendMessage: m => (answers[m.type] === "aldrig" ? new Promise(() => {}) : Promise.resolve(aged(structuredClone(answers[m.type])))) },
     storage: { sync: { get: async def => def }, local: { get: async def => structuredClone({ ...def, ...mem }), set: async o => { Object.assign(mem, o); } } } };
   Object.defineProperty(w.HTMLElement.prototype, "innerText", { get() { return this.textContent; } });   // saknas i jsdom
-  w.setInterval = () => 0;
+  let tick, shift = 0;
+  w.setInterval = fn => { tick = fn; return 0; };
+  w.Date.now = () => Date.now() + shift;
   w.setTimeout = (fn, ms, ...args) => setTimeout(fn, ms / 100, ...args);
   for (const f of ["lib.js", "analysis.js", "flips.js", "content.js"]) w.eval(read(f));
   await new Promise(done => setTimeout(done, 80));
@@ -31,6 +34,13 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", window: buyW
   root.querySelector("#all")?.click();
   const result = { verdict: root.querySelector("#card .v")?.textContent ?? null, card: root.querySelector("#card").textContent.replace(/\s+/g, " "), open: root.querySelector(".panel").classList.contains("open"), rows, mem, text: root.querySelector("#flips").textContent.replace(/\s+/g, " "),
     tags: [...w.document.querySelectorAll("a")].map(a => a.querySelector(".fe-tag")?.textContent.replace(/\s/g, " ") ?? null) };
+  // Samma flik later minuter senare. body: sidan har bytt innehåll.
+  for (const step of later) {
+    shift = step.min * 60000;
+    if (step.body) w.document.body.innerHTML = step.body;
+    for (let i = 0; i < 2; i++) { tick(); await new Promise(done => setTimeout(done, 40)); }
+    result.later = [...(result.later || []), { verdict: root.querySelector("#card .v")?.textContent ?? null, card: root.querySelector("#card").textContent, list: root.querySelector("#flips").textContent, salesAge: Math.round((Date.now() + shift - (mem.pageVerdicts?.[1]?.salesTs ?? 0)) / 60000) }];
+  }
   w.close();
   return result;
 }
@@ -97,6 +107,15 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", window: buyW
   assert.match(far.card, /Träffar: 0 Köp nu-sälj\/h för 47.000 eller mindre/);
   const fell = await listPage({ first: { price: 47000, prev: 47000 }, saved: { pageVerdicts: { 1: { ...far.mem.pageVerdicts[1], ts: now - 5 * 60000 } } } });
   assert.match(fell.rows.join(), /Köpbar 88KÖP NU/);
+
+  // En flik som stått öppen: efter 30 minuter SÖK, efter 2 h gäller säljen inte alls, och samma sälj igen blir inte färska
+  const salesTable = (prices, minutes) => `<div><h2>Lowest BIN</h2>\n<p>76,000</p>\n<p>76,500</p>\n<p>77,000</p></div><div><h2>Recent Sales</h2>\n<table>${prices.map((p, i) => `<tr><td>${Math.floor(i * minutes) + 1} minutes ago</td><td>Buy Now</td><td>${p.toLocaleString("en-US")}</td></tr>`).join("\n")}</table></div>`;
+  const prices = Array.from({ length: 45 }, (_, i) => [79000, 75000, 83000, 80500, 84000][i % 5]), open = salesTable(prices, 0.6), other = salesTable(prices.map(p => p + 500), 0.6);
+  const wide = { price: 76000, prev: 76000, med3: 79000, med24: 82000, p50: 81000, p10: 74000, p80: 84000, p90: 86000, peak3h: 84000, low: 70000, high: 90000, low24: 73000, lo24: 73000, low6: [], vol: 5 };
+  const tab = await listPage({ first: wide, body: open, later: [{ min: 10 }, { min: 33 }, { min: 34, body: other }, { min: 35, body: open }, { min: 125 }] });
+  assert.deepStrictEqual([tab.verdict, ...tab.later.map(x => x.verdict === "BRA KÖP")], ["BRA KÖP", true, false, true, false, false], JSON.stringify(tab.later));
+  assert.ok(/äldre än 30 minuter/.test(tab.later[1].card) && /äldre än 30 minuter/.test(tab.later[1].list), tab.later[1].list);
+  assert.strictEqual(tab.later[2].salesAge, 0);
 
   assert.strictEqual((await listPage({ live: "aldrig" })).rows.length, 2);      // livepriserna svarar inte: insamlingens gäller
   assert.match((await listPage({ regime: "MARKET CRASH" })).text, /Köp inget nu: orolig marknad\./);

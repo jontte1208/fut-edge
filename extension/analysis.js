@@ -125,7 +125,7 @@
     if (!all || !all.length) return null;
     // Enstaka sälj långt under de andra (12 250 på ett kort för 62 000) är inga riktiga marknadspriser.
     const typical = median(all.map(s => s.price));
-    const sales = all.filter(s => s.price > typical * MIN_SALE_SHARE);
+    const sales = all.filter(s => s.price > typical * MIN_SALE_SHARE).sort((a, b) => a.minutesAgo - b.minutesAgo);   // senaste först
     const bin = sales.filter(s => /buy/i.test(s.type)).map(s => s.price);
     const use = bin.length >= 5 ? bin : sales.map(s => s.price);
     const hours = Math.max(minutes ?? Math.max(...sales.map(s => s.minutesAgo)), 1) / 60;
@@ -167,7 +167,7 @@
     // säljmål: grafens tak, men aldrig över vad kortet faktiskt säljer för
     let ceiling = null, basis = null;
     const liquid = liquidPrices(g, s), plan = inp.radar ? inp.radar.plan : null;
-    if (plan) { ceiling = plan.sell; basis = `${g ? "graf + " : ""}normalpris + ${plan.capped ? "försäljningar" : "dagens priser"}`; }
+    if (plan) { ceiling = plan.sell; basis = `${g ? "graf + " : ""}${plan.sales ? "riktiga försäljningar" : `normalpris + ${plan.capped ? "försäljningar" : "dagens priser"}`}`; }
     else if (liquid) { ceiling = liquid.ceiling; basis = g ? "graf + försäljningar" : "försäljningar"; }
     else if (g && s && s.count >= 5) { ceiling = Math.min(g.ceiling, s.ceiling); basis = "graf + försäljningar"; }
     else if (g) { ceiling = g.ceiling; basis = "graf"; }

@@ -29,6 +29,7 @@
       <div class="three"><div><small>Köp för högst</small><b style="color:#22c55e">${fmt(a.buyMax)}</b></div><div><small>Lista på</small><b>${fmt(a.sell)}</b></div><div><small>Vinst</small><b>+${fmt(a.net)}</b></div></div>
       <div class="p">${esc(a.c.rarity)} · nu ${fmt(a.price)}, normalt ${fmt(a.c.med3)}</div>
       ${a.hits == null || a.verdict === "KOP" ? "" : `<div class="p">Träffar: ${perHour(a.hits)} Köp nu-sälj i timmen för ${fmt(a.buyMax)} eller mindre</div>`}
+      ${a.wait ? `<div class="p" style="color:#eab308">${esc(a.wait)}</div>` : ""}
       ${soldHtml(a.listSold, unseen)}</a>`;
   }
   // d: cards.json, eller { error }. href: länken till kortet på sidan du är på.
@@ -37,7 +38,7 @@
     return `<h3>Bästa flippen nu · data ${Math.round((Date.now() / 1000 - d.last_snapshot) / 60)} min</h3>`
       + (flips.paused ? `<div class="muted">Köp inget nu: ${esc(flips.paused)}.</div>`
       : flips.buys.map(a => flipHtml(a, href, unseen)).join("") + (flips.buys.length ? `<div class="muted">KÖP NU: priset är rätt just nu. SÖK: sök på priset i några minuter.</div>`
-      : `<div class="muted">Inget bra kort just nu. Kolla igen om en stund.</div>`));
+      : `<div class="muted">Inget bra kort just nu.${flips.dropped ? ` ${flips.dropped} kort du öppnat togs bort efter koll av kortets sida.` : ""} Kolla igen om en stund.</div>`));
   }
   root.RadarFlips = { esc, CSS, BUY, listHtml };
 })(self);

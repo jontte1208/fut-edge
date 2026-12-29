@@ -242,7 +242,7 @@
     flipsBox.innerHTML = F.listHtml(d, saved && R.topFlips(d.cards, saved.s, saved.positions, saved.opts), href, "Öppna kortet före köp, så kollas senaste sälj");
   }
 
-  const DATA_MAX_MS = 5 * 60000;
+  const DATA_MAX_MS = 60000;
   let lastPath = null, drawnAt = 0, runs = 0;
   // quiet: panelen är redan ritad och läses om på plats.
   async function run(render, quiet) {
@@ -264,7 +264,7 @@
     }
     if (mine === runs) await renderFlips(await loading);      // sist, så att det sidan just sparade räknas med
   }
-  // FUTBIN laddar innehåll efter hand: läs efter en stund och vid sidbyte. En öppen panel läses om var femte minut.
+  // FUTBIN laddar innehåll efter hand: läs efter en stund och vid sidbyte. En öppen panel läses om varje minut, för beskeden beror på hur gamla säljen är.
   const isOpen = () => panel.classList.contains("open");
   const timer = setInterval(() => {
     if (!alive()) { clearInterval(timer); host.remove(); return; }

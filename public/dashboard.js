@@ -211,8 +211,11 @@
   function pvTag(id) {
     const v = pv(id);
     if (!v) return "";
-    const [t, cls] = PV[v.verdict] || [v.verdict, "mut"];
-    return `<br><span class="${cls}" title="${esc(v.reason || "")}">FUT.GG: ${t} ≤ ${fmt(v.buyMax)} → ${fmt(v.sell)} (${Math.round((now() - v.ts) / 60000)} min)</span>`;
+    const page = pages()[id];
+    if (v.sales && page && page.salesTs > v.ts) return "";      // nyare sälj från FUTBIN: priserna gäller inte längre
+    const wait = v.verdict === "KOP" ? R.seenWait(v, S.data.cards.find(c => String(c.id) === String(id)), now()) : null;
+    const [t, cls] = PV[wait ? "BEVAKA" : v.verdict] || [v.verdict, "mut"];
+    return `<br><span class="${cls}" title="${esc(wait || v.reason || "")}">FUT.GG: ${t} ≤ ${fmt(v.buyMax)} → ${fmt(v.sell)} (${Math.round((now() - v.ts) / 60000)} min)</span>`;
   }
 
   function bindTable() {
@@ -464,7 +467,7 @@
     : `<br><span class="${r.listSold >= 3 ? "pos" : r.listSold >= 1 ? "mut" : "neg"}">${Math.round(r.listSold)} sålda/h</span>${r.listShare === null ? "" : `<br><span class="mut">${Math.round(r.listShare * 100)} % säljs</span>`}`);
   // Köplistan i Pass och Lazy. attr = knappens data-attribut. Netto räknas på Köp ≤, och på snipepriset på raden under.
   const buyTable = (rows, attr) => tbl('<th class="l">Spelare</th><th>Köp ≤</th><th>Lista på</th><th class="hide-m">Netto</th><th></th>',
-    rows.map((r, i) => `<tr><td class="l" style="white-space:normal"><b>${esc(r.name)}</b> ${r.c.rating || ""} <span class="mut">${esc(r.c.rarity || "")}</span><br>${r.risk ? `<span style="color:#eab308">nu ${fmt(r.m)}, osäkert: ${esc(r.risk)}</span>` : r.buyNow ? `<span class="pos">köp nu ${fmt(r.m)}</span>` : `<span class="mut">nu ${fmt(r.m)}</span>`}${r.have ? ` <span class="mut">· du har ${r.have}</span>` : ""}${cardLink(r.c)} · <a href="${esc(fbSalesUrl(r.c))}" target="_blank">FUTBIN</a></td>
+    rows.map((r, i) => `<tr><td class="l" style="white-space:normal"><b>${esc(r.name)}</b> ${r.c.rating || ""} <span class="mut">${esc(r.c.rarity || "")}</span><br>${r.risk ? `<span style="color:#eab308">nu ${fmt(r.m)}, osäkert: ${esc(r.risk)}</span>` : r.buyNow ? `<span class="pos">köp nu ${fmt(r.m)}</span>` : `<span class="mut">nu ${fmt(r.m)}${r.wait ? ". " + esc(r.wait) : ""}</span>`}${r.have ? ` <span class="mut">· du har ${r.have}</span>` : ""}${cardLink(r.c)} · <a href="${esc(fbSalesUrl(r.c))}" target="_blank">FUTBIN</a></td>
       <td><b class="pos">${fmt(r.buyMax)}</b>${r.snipe ? `<br><span class="mut">snipa ${fmt(r.snipe)}</span>` : ""}</td><td><b style="color:#60a5fa">${fmt(r.sell)}</b>${soldNote(r)}</td><td class="hide-m">${fmt(R.netProfit(r.buyMax, r.sell))}${r.snipe ? `<br><span class="mut">${fmt(R.netProfit(r.snipe, r.sell))}</span>` : ""}</td>
       <td><button class="btn pri" data-${attr}="${i}">Köpt</button></td></tr>`).join(""));
   function viewPass() {

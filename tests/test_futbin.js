@@ -251,7 +251,7 @@ async function panel(card, { live = {}, page = "/27/player/25236/test", body: ht
   assert.match((await panel(card, { page: "/", file: { error: "GitHub svarar inte" } })).list, /GitHub svarar inte/);
   // Det sidan just läste räknas med i listan: 20 Köp nu-sälj för 46 000 på en timme
   const seen = await panel({ ...card, price: 48000, prev: 48000 }, { page: "/27/sales/25236/test", body: `<h1>Test Sales</h1>${img("p100853338")}${salesTable("platform-ps-only", Array.from({ length: 40 }, (_, i) => saleRow(time(i * 1.5 + 1), i % 2 ? "46,000" : "53,000", i % 2 ? "46,000" : "53,000", "Buy Now")).join(""))}` });
-  assert.ok(/Träffar: \d+(,\d)? Köp nu-sälj i timmen för 46.000 eller mindre/.test(seen.list) && /Köp nu-sälj för köpgränsen/.test(seen.text), seen.list + seen.text);
+  assert.ok(/Träffar: \d+(,\d)? Köp nu-sälj i timmen för 47.500 eller mindre/.test(seen.list) && /Köp nu-sälj för köpgränsen/.test(seen.text), seen.list + seen.text);
 
   // Market: ett besked per kort i Top Losers, köpbara först. Kort i båda tidsspannen får en rad, och holo och okända får inget pris.
   const losers = await panel(card, { page: "/market", others: [other, { ...other, id: 800, name: "Rasar", ch: { "1h": -9, "6h": -20 } }],
