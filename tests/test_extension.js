@@ -112,7 +112,7 @@ r = FE.verdict({ current: 54000, sales: gs, listings: [57500, 57500, 58000, 5950
 assert.ok(r.sell > p80 && r.sell <= gs.median * 1.08, `sälj ${r.sell}`);
 assert.ok(r.buyMax > oldBuy, `max köp ${r.buyMax} ska ligga över ${oldBuy}`);
 assert.ok(r.roi >= 5 && r.buyMax % FE.priceStep(r.buyMax) === 0, `roi ${r.roi}`);
-assert.ok(r.checks.some(c => c.label === "Tillgång" && /9 sålda\/h/.test(c.text)));   // 5 av 50 sälj på 34 min
+assert.ok(r.checks.some(c => c.label === "Tillgång" && /2 Köp nu-sälj\/h/.test(c.text)));   // 1 av 50 sälj på 34 min, buden räknas inte
 
 // 12b. Radarns säkerhet: samma kort ger ett enda besked, och risk stoppar BRA KÖP
 const cheapGuarin = { current: r.buyMax, sales: gs, listings: [] };
@@ -155,9 +155,9 @@ assert.strictEqual(r.buyMax, oldBuy);
 r = FE.verdict({ current: 54000, sales: FE.analyseSales(guarin.map((x, i) => (i % 5 ? x : { ...x, price: 90000 }))), listings: [] });
 assert.ok(r.sell <= 58000 * 1.08, `sälj ${r.sell}`);
 
-// 15. Säljs ofta men nästan aldrig så billigt som max köp -> säg det i beskedet
+// 15. Säljs ofta men nästan aldrig så billigt som max köp -> det syns i Tillgång, och kortsidan avråder (pageVerdict i lib.js)
 r = FE.verdict({ current: 104000, sales: FE.analyseSales(Array.from({ length: 50 }, (_, i) => row(i + 1, 104 + i % 5))), listings: [107000] });
 assert.strictEqual(r.verdict, "BEVAKA", r.reason);
-assert.ok(/Säljs sällan/.test(r.reason), r.reason);
+assert.ok(r.checks.some(c => c.label === "Tillgång" && c.status === "warn"));
 
 console.log("extension: alla tester OK");

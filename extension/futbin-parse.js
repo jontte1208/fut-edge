@@ -4,6 +4,8 @@
   "use strict";
   const R = root.Radar || (typeof require !== "undefined" ? require("./lib.js") : null);
 
+  // Sidorna har både konsol- och PC-priser, och döljer den plattform du inte valt. Bara konsol läses, oavsett vad som visas.
+  const isPc = el => !!el.closest(".platform-pc-only");
   // Varje textnod blir en rad. Fungerar likadant i Chrome och i tester (jsdom),
   // och påverkas inte av hur sidan radbryter.
   function textLines(el) {
@@ -14,7 +16,7 @@
     let n;
     while ((n = w.nextNode())) {
       const p = n.parentElement;
-      if (p && /^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName)) continue;
+      if (p && (/^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName) || isPc(p))) continue;
       const t = n.nodeValue.replace(/\s+/g, " ").trim();
       if (t) out.push(t);
     }
@@ -117,19 +119,21 @@
     const head = txt(document.body).match(/Index 100[\s\S]{0,200}?(-?\d+\.\d+)\s*\n\s*([+-]?\d+\.\d+)%/);
     const i100 = indices.find(x => x.name === "Index 100");
     if (head && i100) i100.change = Number(head[2]);
-    const listUnder = label => {
-      const h = [...document.querySelectorAll("div,span,h2,h3,h4")].find(e => e.childElementCount === 0 && e.textContent.trim() === label);
+    // Rubrikerna finns två gånger, för 24 och 4 timmar, och varje lista har ett block för konsol och ett för PC. Bara konsol läses.
+    const listUnder = (label, recent) => {
+      const h = [...document.querySelectorAll("div,span,h2,h3,h4")].find(e => e.childElementCount === 0 && e.textContent.trim() === label && !!e.closest(".market-4-hours") === recent);
       if (!h) return [];
       let box = h.parentElement;
       for (let i = 0; i < 3 && box && playerLinks(box).length === 0; i++) box = box.parentElement;
-      return box ? playerLinks(box).map(a => readTile(a, origin)).slice(0, 30) : [];
+      return box ? playerLinks(box).filter(a => !isPc(a)).map(a => readTile(a, origin)) : [];
     };
-    return { indices, gainers: listUnder("Top Gainers"), losers: listUnder("Top Losers").map(t => ({ ...t, pct: t.pct != null ? -Math.abs(t.pct) : null })) };
+    const falls = list => list.map(t => ({ ...t, pct: t.pct != null ? -Math.abs(t.pct) : null }));
+    return { indices, gainers: listUnder("Top Gainers", false), losers: falls(listUnder("Top Losers", false)), losers4h: falls(listUnder("Top Losers", true)) };
   }
 
   function readPlayer(document, location) {
     const out = { futbinId: futbinIdOf(location.pathname), url: location.href.split("#")[0] };
-    const leaf = [...document.querySelectorAll("div,span")].find(e => e.childElementCount === 0 && /^Price Updated/i.test(e.textContent.trim()));
+    const leaf = [...document.querySelectorAll("div,span")].find(e => e.childElementCount === 0 && /^Price Updated/i.test(e.textContent.trim()) && !isPc(e));
     let box = leaf;
     while (box && !/Trend:/.test(txt(box))) box = box.parentElement;
     const text = box ? txt(box) : "";
@@ -148,8 +152,7 @@
     const vis = imgsP.filter(i => i.getClientRects && i.getClientRects().length);
     const alts = (vis.length ? vis : imgsP).map(i => (i.alt || i.getAttribute("src") || "").toLowerCase());
     const isConsole = alts.some(a => /\bps\b|ps[45]|playstation|xbox/.test(a));
-    const isPc = alts.some(a => /\bpc\b/.test(a));
-    out.platform = isConsole ? "console" : isPc ? "pc" : null;
+    out.platform = isConsole ? "console" : alts.some(a => /\bpc\b/.test(a)) ? "pc" : null;
     const v = document.querySelector('a[href*="players?version="]');
     out.version = v ? txt(v).replace(/\n/g, " ").trim() : null;
     out.rating = Number(((document.title || "").match(/ - (\d{2}) - /) || [])[1]) || null;
@@ -176,7 +179,7 @@
   // Avslutade auktioner på konsol, nyast först: { minutesAgo, listed, price, type }. price är null när kortet inte såldes.
   function readSales(document, now) {
     const coins = td => Number(td.textContent.replace(/\D/g, "")) || null;
-    return [...document.querySelectorAll("table.auctions-table tr")].filter(tr => !tr.closest(".platform-pc-only")).map(tr => {
+    return [...document.querySelectorAll("table.auctions-table tr")].filter(tr => !isPc(tr)).map(tr => {
       const td = tr.querySelectorAll("td");
       const ts = td.length >= 6 ? saleTime(td[0].textContent, now) : null, listed = ts && coins(td[1]);
       if (!listed) return null;

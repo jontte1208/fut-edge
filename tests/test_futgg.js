@@ -24,12 +24,12 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", window: buyW
   Object.defineProperty(w.HTMLElement.prototype, "innerText", { get() { return this.textContent; } });   // saknas i jsdom
   w.setInterval = () => 0;
   w.setTimeout = (fn, ms, ...args) => setTimeout(fn, ms / 100, ...args);
-  for (const f of ["lib.js", "analysis.js", "content.js"]) w.eval(read(f));
+  for (const f of ["lib.js", "analysis.js", "flips.js", "content.js"]) w.eval(read(f));
   await new Promise(done => setTimeout(done, 80));
   const root = [...w.document.documentElement.children].map(e => e.shadowRoot).find(Boolean);
   const rows = [...root.querySelectorAll(".flip")].map(e => e.textContent.replace(/\s+/g, " ").trim());
   root.querySelector("#all")?.click();
-  const result = { verdict: root.querySelector("#card .v")?.textContent ?? null, card: root.querySelector("#card").textContent.replace(/\s+/g, " "), open: root.querySelector(".panel").classList.contains("open"), rows, text: root.querySelector("#flips").textContent.replace(/\s+/g, " "),
+  const result = { verdict: root.querySelector("#card .v")?.textContent ?? null, card: root.querySelector("#card").textContent.replace(/\s+/g, " "), open: root.querySelector(".panel").classList.contains("open"), rows, mem, text: root.querySelector("#flips").textContent.replace(/\s+/g, " "),
     tags: [...w.document.querySelectorAll("a")].map(a => a.querySelector(".fe-tag")?.textContent.replace(/\s/g, " ") ?? null) };
   w.close();
   return result;
@@ -44,15 +44,15 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", window: buyW
   assert.ok(page.rows.every(r => r.includes("Öppna kortet före köp")));
   assert.deepStrictEqual(page.tags, ["★ KÖP NU ≤ 45 000", "★ SÖK ≤ 46 000", null]);
 
-  // Livepriset gäller före insamlingens: Köpbar har stigit till normalpriset, sedan över det
-  const risen = await listPage({ live: { ts: now, prices: { 1: 50000 } } });
+  // Livepriset gäller före insamlingens: Köpbar har stigit nästan till normalpriset, sedan över det
+  const risen = await listPage({ live: { ts: now, prices: { 1: 49500 } } });
   assert.strictEqual(risen.tags[0], "★ SÖK ≤ 47 250", risen.text);
   const above = await listPage({ live: { ts: now, prices: { 1: 51000 } } });
   assert.ok(!above.rows.some(r => r.startsWith("Köpbar")), above.text);
   assert.strictEqual(above.tags[0], null);
 
   // Ett kort du öppnat visar att säljen är kollade, och försvinner när sidan avråder
-  const record = { ts: now, salesTs: now, verdict: "KOP", buyMax: 45000, sell: 52000, price: 45000, sold: Array(24).fill(52000), bin: Array(24).fill(52000), soldHours: 2, sph: 12, ceiling: 52000 };
+  const record = { ts: now, salesTs: now, verdict: "KOP", buyMax: 45000, sell: 52000, price: 45000, bin: Array(24).fill(52000), soldHours: 2, sph: 12, ceiling: 52000 };
   assert.match((await listPage({ saved: { pageVerdicts: { 1: record } } })).rows[0], /Sälj kollade: 12 i timmen för listpriset/);
   assert.ok(!(await listPage({ saved: { pageVerdicts: { 1: { ...record, verdict: "AVSTA" } } } })).rows.some(r => r.startsWith("Köpbar")));
 
@@ -89,6 +89,14 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", window: buyW
   const tier = await listPage({ first: { price: 48000, prev: 48000, peak3h: 53000 }, body: cardPage(3, [53000, 47000, 53000], 48000) });
   assert.match(tier.card, /Köp för högst47 000 Lista på53 000/);
   assert.match(tier.rows.join(), /Köpbar 88SÖK Köp för högst47 000Lista på53 000/);
+
+  // Köpgränsen ligger för långt under priset för att ge träffar: sidan avråder som listan, men sjunker priset dit blir det ett köp
+  const far = await listPage({ first: { price: 50500, prev: 50500 }, body: cardPage(3, [52000, 51000, 50500], 50500) });
+  assert.deepStrictEqual([far.verdict, far.rows.some(r => r.startsWith("Köpbar")), far.mem.pageVerdicts[1].verdict], ["AVSTÅ", false, "BEVAKA"], far.card);
+  assert.match(far.card, /Inget köpläge: priset 50.500 ligger för långt över köpgränsen 47.000\./);
+  assert.match(far.card, /Träffar: 0 Köp nu-sälj\/h för 47.000 eller mindre/);
+  const fell = await listPage({ first: { price: 47000, prev: 47000 }, saved: { pageVerdicts: { 1: { ...far.mem.pageVerdicts[1], ts: now - 5 * 60000 } } } });
+  assert.match(fell.rows.join(), /Köpbar 88KÖP NU/);
 
   assert.strictEqual((await listPage({ live: "aldrig" })).rows.length, 2);      // livepriserna svarar inte: insamlingens gäller
   assert.match((await listPage({ regime: "MARKET CRASH" })).text, /Köp inget nu: orolig marknad\./);

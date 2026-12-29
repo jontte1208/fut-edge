@@ -4,8 +4,7 @@
 (() => {
   // Efter en uppdatering av tillägget slutar gamla flikar prata med det: stäng av tyst.
   const alive = () => { try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; } };
-  const FE = self.FutEdge, R = self.Radar, fmt = FE.fmt;
-  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const FE = self.FutEdge, R = self.Radar, F = self.RadarFlips, { esc } = F, fmt = FE.fmt;
   const V = { KOP: ["BRA KÖP", "#22c55e", "#052e16"], BEVAKA: ["BEVAKA", "#eab308", "#2a2205"],
     AVSTA: ["AVSTÅ", "#ef4444", "#2c0b0e"], OKAND: ["LÄSER…", "#94a3b8", "#1e293b"],
     KOLLA_GRAF: ["KOLLA GRAF", "#38bdf8", "#082f49"], VANTA: ["VÄNTA", "#94a3b8", "#1e293b"],
@@ -25,7 +24,6 @@
     .hd b{font-size:15px}.hd b span{color:#22c55e}
     .x{background:none;border:0;color:#8b98a5;font-size:20px;cursor:pointer}
     section{padding:12px 14px;border-bottom:1px solid #1f2833}
-    h3{margin:0 0 8px;font-size:12px;color:#8b98a5;font-weight:600}
     .verdict{border-radius:12px;padding:12px;margin-bottom:10px}
     .verdict .v{font-size:22px;font-weight:900;letter-spacing:.5px}
     .verdict .r{font-size:13px;margin-top:2px;color:#e6edf3}
@@ -42,15 +40,7 @@
     .more span:first-child{color:#8b98a5}
     .btn{margin-top:8px;background:#121821;border:1px solid #1f2833;color:#e6edf3;border-radius:8px;padding:6px 10px;cursor:pointer;font-size:12px}
     .muted{color:#8b98a5}.err{color:#fecaca}
-    .flip{display:block;color:#e6edf3;text-decoration:none;background:#121821;border:1px solid #1f2833;border-radius:12px;padding:10px 12px;margin-bottom:8px}
-    .flip:hover,.flip:focus-visible{border-color:#22c55e}
-    .flip .top{display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:700;font-size:14px}
-    .flip .three{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:8px 0 6px}
-    .flip small{display:block;color:#8b98a5;font-size:11px}
-    .flip .three b{font-size:16px;font-variant-numeric:tabular-nums}
-    .flip .p{font-size:12px;color:#8b98a5;font-variant-numeric:tabular-nums}
-    .badge{font-weight:800;font-size:12px;padding:4px 8px;border-radius:7px;white-space:nowrap}
-    .info{background:#121821;border-radius:10px;padding:8px 10px;margin-bottom:8px}
+    .info{background:#121821;border-radius:10px;padding:8px 10px;margin-bottom:8px}${F.CSS}
   </style>
   <button class="fab" title="FC27 Trading Radar">RADAR</button>
   <div class="panel"><div class="hd"><b>FC27 <span>Radar</span></b><span><button class="btn" id="dashTop" style="margin:0 6px 0 0">Dashboard</button><button class="x" title="Stäng">×</button></span></div>
@@ -203,11 +193,11 @@
   }
 
   // Radarns syn på kortet du tittar på.
-  function radarFor(id, sa, current) {
+  function radarFor(id, sa, current, page) {
     const c = byId.get(String(id)); if (!c) return null;
     const { s, opts } = input, fb = saved.futbinSales[id], own = { ...opts, now: Date.now(), stale: false };
     const sellCap = R.pageCap(sa, fb, own.now), price = current ?? c.price;
-    const page = R.freshSales(fb, own.now) || R.pageRecord(null, sa, own.now), sph = page ? page.sph : null;
+    const sph = page ? page.sph : null;
     const plan = R.pagePlan(c, price, s, { ...own, sellCap, page }), snipe = !!plan && plan.tier === "snipe";
     const { idea, risk } = snipe ? R.snipeRisk(c, plan.market, s, own, sph) : R.radarRisk(c, s, own, sph);
     // Betyget för dygnslägsta och 6 % under gäller inte priserna i en snipa.
@@ -222,10 +212,10 @@
       köp <b>${fmt(p.market - buyMax)}</b> under, ${list}${p.capped ? " (sänkt efter de senaste försäljningarna)" : ""}.</div>`;
   }
   const dipText = d => d == null ? "" : d >= 0.2 ? "över 20 %" : Math.round(d * 100) + " %";
-  function hitsHtml(id, buyMax, sa) {
+  function hitsHtml(id, buyMax, page) {
     const c = byId.get(String(id)), dip = c ? R.dipShare(c, buyMax, 1) : null;
-    const sold = sa && sa.count >= 5 ? Math.round(sa.prices.filter(p => p <= buyMax).length / sa.hours) : null;
-    const parts = [sold == null ? "" : `<b>${sold} sålda/h</b> för ${fmt(buyMax)} eller mindre`,
+    const sold = R.hitsPerHour(page, buyMax);
+    const parts = [sold == null ? "" : `<b>${String(+sold.toFixed(1)).replace(".", ",")} Köp nu-sälj/h</b> för ${fmt(buyMax)} eller mindre`,
       dip == null ? "" : `lägsta pris nådde dit i <b>${dipText(dip)}</b> av mätningarna senaste 6 h`].filter(Boolean);
     return parts.length ? `<div class="info"><span class="muted">Träffar:</span> ${parts.join(", ")}.</div>` : "";
   }
@@ -239,8 +229,9 @@
     const added = readInfo("Added On"), addedMs = added ? Date.parse(added.replace(/,(?=\s\d{4})/, "")) : NaN;
     const c = byId.get(String(id)), cap = c ? R.salesCap(c, cards.cards) : Infinity;
     const sa = FE.analyseSales(readSales().filter(x => x.price < cap));
-    const current = readCurrent();
-    const r = FE.verdict({
+    const current = readCurrent(), at = Date.now();
+    const page = R.pageRecord(null, sa, at) || R.freshSales(saved.futbinSales[id], at), radar = radarFor(id, sa, current, page);
+    const read = FE.verdict({
       current,
       graph: readGraph(),
       sales: sa,
@@ -249,10 +240,11 @@
       addedDaysAgo: Number.isFinite(addedMs) ? (Date.now() - addedMs) / 864e5 : null,
       own: own(id),
       market: data && data.market,
-      radar: radarFor(id, sa, current),
+      radar,
       minNet: input && input.s.bidMinNet,
     });
-    saveGraphVerdict(id, r, sa);
+    saveGraphVerdict(id, read, sa);     // utan listans krav, för de prövas igen när priset ändras
+    const r = R.pageVerdict(read, c, page, radar && radar.risk, at);
     const [vt, vc, vb] = V[r.verdict] || V.OKAND;
     let html = `<div class="verdict" style="background:${vb};border:1px solid ${vc}55">
       <div class="v" style="color:${vc}">${vt}</div><div class="r">${esc(r.reason)}</div></div>`;
@@ -265,7 +257,7 @@
         <div><small>Vinst efter skatt</small><b style="font-size:16px">+${fmt(r.net)}</b> <span class="muted">${String(r.roi).replace(".", ",")} %</span></div>
         <div><small>Lägsta pris nu</small><b style="font-size:16px">${fmt(Number.isFinite(lowest) ? lowest : null)}</b></div></div>
         ${r.plan ? planHtml(r.plan, r.buyMax, r.sell) : ""}
-        ${hitsHtml(id, r.buyMax, sa)}
+        ${hitsHtml(id, r.buyMax, page)}
         <ul class="list">${shown.map(c => `<li><span class="m" style="color:${MARK[c.status][1]}">${MARK[c.status][0]}</span>
           <span class="l">${esc(c.label)}</span><span>${esc(c.text)}</span></li>`).join("")}</ul>`;
       if (showAll) html += `<div class="more">
@@ -303,30 +295,10 @@
   }
 
   // ---------------------------------------------------------- bästa korten just nu
-  const BUY = { KOP: ["KÖP NU", "#052e16", "#22c55e"], BEVAKA: ["SÖK", "#facc15", "#2a2205"] };
-  const perHour = n => String(+n.toFixed(1)).replace(".", ",");
-  // Samma gränser som i Lazy och Pass i dashboarden.
-  function soldHtml(sold) {
-    if (sold == null) return `<div class="p">Öppna kortet före köp, så kollas graf och senaste sälj</div>`;
-    return sold >= 3 ? `<div class="p" style="color:#22c55e">✓ Sälj kollade: ${perHour(sold)} i timmen för listpriset</div>`
-      : `<div class="p" style="color:${sold >= 1 ? "#eab308" : "#ef4444"}">Säljs sällan för listpriset: ${perHour(sold)} i timmen</div>`;
-  }
-  function flipHtml(a) {
-    const [label, color, back] = BUY[a.verdict];
-    return `<a class="flip" href="${esc(a.c.url || "#")}">
-      <div class="top"><span>${esc(a.c.name)} ${esc(a.c.rating)}</span><span class="badge" style="color:${color};background:${back}">${label}</span></div>
-      <div class="three"><div><small>Köp för högst</small><b style="color:#22c55e">${fmt(a.buyMax)}</b></div><div><small>Lista på</small><b>${fmt(a.sell)}</b></div><div><small>Vinst</small><b>+${fmt(a.net)}</b></div></div>
-      <div class="p">${esc(a.c.rarity)} · nu ${fmt(a.price)}, normalt ${fmt(a.c.med3)}</div>
-      ${soldHtml(a.listSold)}</a>`;
-  }
   let flipsHtml = "";
   function renderFlips() {
     if (!cards && !cardsErr) return;      // laddar
-    const age = cards && Math.round((Date.now() / 1000 - cards.last_snapshot) / 60);
-    const html = !cards ? `<h3>Bästa flippen nu</h3><div class="err">${esc(cardsErr)}</div>`
-      : `<h3>Bästa flippen nu · data ${age} min</h3>` + (flips.paused ? `<div class="muted">Köp inget nu: ${esc(flips.paused)}.</div>`
-      : flips.buys.map(flipHtml).join("") + (flips.buys.length ? `<div class="muted">KÖP NU: priset är rätt just nu. SÖK: sök på priset i några minuter.</div>`
-      : `<div class="muted">Inget bra kort just nu. Kolla igen om en stund.</div>`));
+    const html = F.listHtml(cards || { error: cardsErr }, flips, c => c.url || "#", "Öppna kortet före köp, så kollas graf och senaste sälj");
     if (html !== flipsHtml) { flipsHtml = html; root.querySelector("#flips").innerHTML = html; }
   }
 
@@ -337,7 +309,7 @@
   function markTiles() {
     if (!cards) return;
     for (const { a, id } of tiles()) {
-      const v = advice.get(id), buy = v && !v.risk && BUY[v.verdict], old = a.querySelector(".fe-tag");
+      const v = advice.get(id), buy = v && !v.risk && F.BUY[v.verdict], old = a.querySelector(".fe-tag");
       if (!buy) { if (old) old.remove(); continue; }
       const [label, color, back] = buy, text = `${R.isPopular(byId.get(id)) ? "★ " : ""}${label} ≤ ${fmt(v.buyMax)}`;
       if (old && old.textContent === text) continue;

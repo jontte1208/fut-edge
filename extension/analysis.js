@@ -179,7 +179,7 @@
     const buyMax = plan ? plan.buyMax : liquid ? liquid.buyMax : roundDown(sell * (1 - BUY_DISCOUNT));
     const net = netAfterTax(sell) - buyMax;
     const roi = buyMax ? net / buyMax * 100 : 0;
-    const supply = s ? s.prices.filter(p => p <= buyMax).length / s.hours : null;
+    const supply = s ? s.bin.filter(p => p <= buyMax).length / s.hours : null;   // bud går inte att få med en Köp nu-sökning
     const mid = plan ? plan.market : liquid ? s.median : g ? g.median : s ? s.median : sell;
     const quick = Math.min(sell, Math.max(roundDown((mid + ceiling) / 2), buyMax + priceStep(buyMax)));
     const lazy = Math.max(sell, roundDown(Math.max(g ? g.lazyLevel : 0, s ? s.lazyLevel : 0)));
@@ -226,8 +226,8 @@
     // tillgång: hur ofta kortet faktiskt säljs för max köp eller mindre
     if (s && s.count >= 5) {
       const perHour = supply;
-      if (!perHour) add("warn", "Tillgång", `Inget av de ${s.count} senaste sälj låg på ${fmt(buyMax)} eller lägre.`);
-      else add(perHour >= GOOD_SUPPLY_PER_HOUR ? "pass" : "warn", "Tillgång", `Ca ${Math.max(1, Math.round(perHour))} sålda/h för ${fmt(buyMax)} eller lägre.`);
+      if (!perHour) add("warn", "Tillgång", `Inget av de ${s.count} senaste sälj var Köp nu för ${fmt(buyMax)} eller lägre.`);
+      else add(perHour >= GOOD_SUPPLY_PER_HOUR ? "pass" : "warn", "Tillgång", `Ca ${Math.max(1, Math.round(perHour))} Köp nu-sälj/h för ${fmt(buyMax)} eller lägre.`);
     }
 
     // 5. konkurrens
@@ -279,9 +279,7 @@
     else if (lage && lage.status === "pass" && !fails.length && !timingWait && risk) { v = "BEVAKA"; reason = `Priset är rätt, men kortet är osäkert: ${risk}.`; }
     else if (lage && lage.status === "pass" && !fails.length && !timingWait) { v = "KOP"; reason = `Köp för högst ${fmt(buyMax)}, lista på ${fmt(sell)}.`; }
     else if (!fails.length || (fails.length === 1 && fails[0].label === "Läge")) {
-      const rareSupply = liquid && supply < SALES_PER_HOUR;
-      v = "BEVAKA"; reason = rareSupply ? `Säljs sällan för ${fmt(buyMax)} eller lägre. Välj hellre ett kort med fler sälj där.`
-        : `Bra kort, men vänta på pris under ${fmt(buyMax)}.`;
+      v = "BEVAKA"; reason = `Bra kort, men vänta på pris under ${fmt(buyMax)}.`;
     } else { v = "AVSTA"; reason = fails[0].text; }
 
     return { verdict: v, reason, basis, checks, sell, buyMax, quick, lazy, net, roi: Math.round(roi * 10) / 10,

@@ -123,6 +123,36 @@ t("Market: index med tecken, vinnare och förlorare", () => {
   assert.strictEqual(m.losers[0].pct, -12.5);
 });
 
+// Listorna på futbin.com/market 2026-12-29: ett block per tidsspann, och i varje lista ett block för konsol och ett för PC.
+const mover = (fid, name, price, pct, pic, holo = false) => `<a href="/27/player/${fid}/${name.toLowerCase()}" class="market-player-card column align-center relative">
+  <div class="platform-price-wrapper-small market-price-wrapper"><span class="price-segment">${price}<img alt="Coin"></span><span class="item-score-segment">225<img alt="Item Score"></span></div>
+  <div class="player-hover-container-wrapper" title="" data-player-hover-location="/27/playerhover/${fid}"><div class="playercard-27 playercard-s card-list-item${holo ? " playercard-27-holo" : ""}" title="${name} Fullname">${frame("base_icon")}<img alt="${name}" src="https://cdn3.futbin.com/content/fifa27/img/players/${pic}.png?fm=png">
+    <div class="playercard-s-27-rating">87</div><div class="playercard-s-27-name">${name}</div></div></div>
+  <div class="market-player-change xxs-row align-center day-change-negative day-change-percentage"><i class="day-change-caret"></i> ${pct}%</div></a>`;
+const movers = (label, ps, pc) => `<div class="market-${label === "Top Losers" ? "losers" : "gain"} xs-column"><div class="m-font">${label}</div><hr>
+  <div class="market-top-row platform-ps-only">${ps}</div><div class="market-top-row platform-pc-only">${pc}</div></div>`;
+const span = (hours, gainers, losers, pc) => `<div class="market-players-wrapper market-${hours}-hours">${movers("Top Gainers", gainers, pc)}${movers("Top Losers", losers, pc)}</div>`;
+const marketPage = (day, last4h) => `<table><tr><td>Index 100</td><td>52.90</td><td><span class="text-red"><i class="down"></i>2.33%</span></td></tr></table>
+  <div class="market-movers">${span(24, mover(9, "Upp", "43K", "18.2", "p50590753"), day, mover(8, "Pc", "1K", "50", "p111"))}${span(4, "", last4h, mover(8, "Pc", "1K", "50", "p111"))}</div>`;
+
+t("Market: Top Losers för 24 och 4 timmar, bara konsol", () => {
+  const read = html => P.readMarket(new JSDOM(html, { url: "https://www.futbin.com/market" }).window.document, "https://www.futbin.com");
+  const m = read(marketPage(Array.from({ length: 50 }, (_, i) => mover(100 + i, "K" + i, "20K", "12.5", 1000 + i)).join(""), mover(200, "Sen", "155K", "12.91", "p84026681")));
+  assert.deepStrictEqual([m.losers.length, m.losers4h.length, m.gainers.length], [50, 1, 1]);                     // alla 50, och inget från PC-blocken
+  assert.deepStrictEqual([m.losers4h[0].eaId, m.losers4h[0].pct, m.losers4h[0].price, m.losers4h[0].rating, m.losers4h[0].name], [84026681, -12.91, 155000, 87, "Sen"]);
+  assert.ok(![...m.losers, ...m.losers4h, ...m.gainers].some(x => x.eaId === 111));
+  assert.deepStrictEqual(read("<main></main>"), { indices: [], gainers: [], losers: [], losers4h: [] });
+});
+
+t("Bara konsolpriser läses, även när PC-priset står först", () => {
+  const both = (ps, pc) => `<div class="platform-price-wrapper-small platform-pc-only"><span>${pc}</span></div><div class="platform-price-wrapper-small platform-ps-only"><span>${ps}</span></div>`;
+  const popular = new JSDOM(`<main><main><a href="/27/player/1/x">${both("73K", "70.5K")}${img("p5")}</a></main></main>`).window.document;
+  assert.strictEqual(P.readPopular(popular, "https://www.futbin.com")[0].price, 73000);
+  const box = (cls, price) => `<div class="price-box ${cls}"><div>Trend: 1%</div><div>${price}</div><div>Price Updated: 2 mins ago</div><div>Price Range: 1,000 - 9,000</div></div>`;
+  const { document, location } = new JSDOM(`<main><h1>X EA FC 27</h1>${box("platform-pc-only", "100,000")}${box("platform-ps-only", "119,000")}</main>`, { url: "https://www.futbin.com/27/player/24863/vidic" }).window;
+  assert.deepStrictEqual([P.readPlayer(document, location).price, P.readPlayer(document, location).lowest], [119000, []]);
+});
+
 // Radernas och kortets struktur är kopierad från futbin.com 2026-12-29.
 const saleRow = (time, listed, sold, type) => `<tr><td><div class="xxs-row"><i></i><span class="sales-date-time">${time}</span></div></td>
   <td>${listed}</td><td>${sold}</td><td>0</td><td>0</td><td class="text-center">${type ? `<div class="inline-popup"><i></i><div class="inline-popup-content">${type}</div></div>` : ""}</td></tr>`;
@@ -164,18 +194,20 @@ t("Holo: samma bild som originalet men får aldrig originalets kort-id", () => {
 const playerPage = (price, updated = "9 mins") => `<main><h1>TEST EA FC 27 Prices and Rating</h1><div title="Test">${img("p100853338")}<div>87</div></div>
     <button aria-label="Platform Button"><img alt="ps"></button><div><div>Trend: 1%</div><div>${price.toLocaleString("en-US")}<img alt="Coin"></div><div>Price Updated: ${updated} ago</div></div></main>`;
 // Panelen på en FUTBIN-sida, med ett påhittat kort i radarns data. Returnerar panelens text och priserna som går att kopiera.
-async function panel(card, { live = {}, page = "/27/player/25236/test", body: html = playerPage(card.price) } = {}) {
-  const w = new JSDOM(html, { url: "https://www.futbin.com" + page, runScripts: "outside-only" }).window, mem = {};
-  const data = { generated_at: Date.now() / 1000 - 60, last_snapshot: Date.now() / 1000 - 60, regime: { state: "STABLE" }, events: [], texts: [], cards: [card] };
-  w.chrome = { runtime: { id: "x", onMessage: { addListener() {} }, sendMessage: async m => ({ getFile: { data }, getLive: live })[m.type] },
+async function panel(card, { live = {}, page = "/27/player/25236/test", body: html = playerPage(card.price), others = [], saved = {}, file } = {}) {
+  const w = new JSDOM(html, { url: "https://www.futbin.com" + page, runScripts: "outside-only" }).window, mem = structuredClone(saved);
+  const data = { generated_at: Date.now() / 1000 - 60, last_snapshot: Date.now() / 1000 - 60, regime: { state: "STABLE" }, events: [], texts: [], cards: [card, ...others] };
+  w.chrome = { runtime: { id: "x", onMessage: { addListener() {} }, sendMessage: async m => ({ getFile: file || { data }, getLive: live })[m.type] },
     storage: { local: { get: async def => ({ ...def, ...Object.fromEntries(Object.keys(def).filter(k => k in mem).map(k => [k, mem[k]])) }), set: async o => { Object.assign(mem, o); } } } };
   Object.defineProperty(w.navigator, "locks", { value: { request: async (name, fn) => fn() } });
   w.setInterval = () => 0;
-  for (const f of ["lib", "store", "analysis", "futbin-parse", "futbin"]) w.eval(fs.readFileSync(path.join(__dirname, "../extension", f + ".js"), "utf8"));
+  for (const f of ["lib", "store", "analysis", "flips", "futbin-parse", "futbin"]) w.eval(fs.readFileSync(path.join(__dirname, "../extension", f + ".js"), "utf8"));
   const root = [...w.document.documentElement.children].find(e => e.shadowRoot).shadowRoot;
   root.querySelector(".fab").click();
   await new Promise(done => setTimeout(done, 50));
-  const body = root.getElementById("body"), shown = { text: body.textContent.replace(/\s+/g, " "), prices: [...body.querySelectorAll("[data-c]")].map(e => +e.dataset.c) };
+  const body = root.getElementById("body"), flips = root.getElementById("flips"), plain = e => e.textContent.replace(/\s+/g, " ").trim();
+  const shown = { text: plain(body), prices: [...body.querySelectorAll("[data-c]")].map(e => +e.dataset.c), rows: [...body.querySelectorAll(".row")].map(plain),
+    list: plain(flips), flips: [...flips.querySelectorAll(".flip")].map(e => [plain(e), e.getAttribute("href")]), listFirst: flips.nextElementSibling === body, mem };
   w.close();
   return shown;
 }
@@ -209,6 +241,30 @@ async function panel(card, { live = {}, page = "/27/player/25236/test", body: ht
   assert.deepStrictEqual([verdicts(sales.text), sales.prices[1], /Sålda för listpriset/.test(sales.text)], [["BRA KÖP"], 50000, true], sales.text);
   const few = await panel(card, { page: "/27/player/25236/test/market", body: playerPage(45000) + table(3) });
   assert.ok(/För få auktioner senaste 3 timmarna/.test(few.text) && !/Öppna fliken Market/.test(few.text), few.text);
+  // Bästa flippen nu: samma lista på alla sidor. Kortet du tittar på kommer först på dess egen sida, annars listan.
+  const other = { ...card, id: 700, name: "Andra", rating: 90, price: 48000, prev: 48000, liq: 0.7 };
+  const front = await panel(card, { page: "/", body: "<main></main>", others: [other], saved: { futbinIds: { 700: { url: "u", futbinId: 24863 } } } });
+  assert.deepStrictEqual([front.text, front.listFirst, buy.listFirst, popular.listFirst], ["", true, false, true]);
+  assert.match(front.flips[0][0], /^Test 87KÖP NU Köp för högst45.000Lista på52.000Vinst\+4.400/);
+  assert.match(front.flips[1][0], /^Andra 90SÖK Köp för högst46.000Lista på53.000Vinst\+4.350 Rare · nu 48.000, normalt 50.000 Öppna kortet före köp, så kollas senaste sälj$/);
+  assert.deepStrictEqual(front.flips.map(f => f[1]), ["https://www.futbin.com/players?search=Test", "https://www.futbin.com/27/sales/24863/-?platform=ps"]);
+  assert.match((await panel(card, { page: "/", file: { error: "GitHub svarar inte" } })).list, /GitHub svarar inte/);
+  // Det sidan just läste räknas med i listan: 20 Köp nu-sälj för 46 000 på en timme
+  const seen = await panel({ ...card, price: 48000, prev: 48000 }, { page: "/27/sales/25236/test", body: `<h1>Test Sales</h1>${img("p100853338")}${salesTable("platform-ps-only", Array.from({ length: 40 }, (_, i) => saleRow(time(i * 1.5 + 1), i % 2 ? "46,000" : "53,000", i % 2 ? "46,000" : "53,000", "Buy Now")).join(""))}` });
+  assert.ok(/Träffar: \d+(,\d)? Köp nu-sälj i timmen för 46.000 eller mindre/.test(seen.list) && /Köp nu-sälj för köpgränsen/.test(seen.text), seen.list + seen.text);
+
+  // Market: ett besked per kort i Top Losers, köpbara först. Kort i båda tidsspannen får en rad, och holo och okända får inget pris.
+  const losers = await panel(card, { page: "/market", others: [other, { ...other, id: 800, name: "Rasar", ch: { "1h": -9, "6h": -20 } }],
+    body: marketPage(mover(1, "Rasar", "48K", "30.54", 800) + mover(2, "Okänd", "9M", "39.16", 999) + mover(3, "Holo", "98K", "14", 700, true) + mover(4, "Andra", "48K", "13.5", 700), mover(4, "Andra", "48K", "9.98", 700) + mover(5, "Test", "45K", "8.1", 100853338)) });
+  assert.deepStrictEqual(losers.rows.map(r => r.replace(/\s/g, " ")), [
+    "Test 87−8,1 % på 4 h. Nu 45 000. Köp för 45 000 eller mindre och lista direkt.≤ 45 000 BRA KÖP",
+    "Andra 87−13,5 % på 24 h, −9,98 % på 4 h. Nu 48 000. Snipa: sök på 46 000 eller mindre, 2 000 under priset nu.≤ 46 000 BEVAKA",
+    "Rasar 87−30,54 % på 24 h. Nu 48 000. Inget köpläge: rasar.AVSTÅ",
+    "Okänd 87−39,16 % på 24 h. Finns inte i din prishistorik.INGEN DATA",
+    "Holo 87−14 % på 24 h. Holo-versionen har eget pris.INGEN DATA"]);
+  assert.match(losers.text, /Top Losers · 5 kort, konsol/);
+  assert.deepStrictEqual([losers.listFirst, losers.flips.length, losers.mem.futbinMarket.losers.length, losers.mem.futbinIds[700].futbinId], [true, 2, 4, 4]);
+  for (const { text, list } of [front, seen, losers]) assert.ok(!/undefined|NaN|null|Kunde inte|Laddar/.test(text + list), text + list);
   for (const { text } of [buy, wait, avoid, unknown, risen, oldFile, popular, sales, few]) assert.ok(!/undefined|NaN|AVOID|Snipe|Kunde inte/.test(text), text);
   console.log(`futbin: ${n} tester och panelen OK`);
 })().catch(e => { console.error(e); process.exit(1); });
