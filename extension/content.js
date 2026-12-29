@@ -181,17 +181,17 @@
 
   // Köpförslag per kort från cards.json: samma logik och priser som fliken Köpförslag
   const DATA_MAX_MS = 5 * 60000, GOOD_DIP = 0.05;
-  let cards = null, rset = null, cardsErr = null, cardsAt = 0, fbPrices = {}, pop = null, pageVerdicts = {}, ideas = new Map();
+  let cards = null, rset = null, cardsErr = null, cardsAt = 0, fbPrices = {}, fbSales = {}, pop = null, pageVerdicts = {}, ideas = new Map();
   async function loadCards() {
     cardsAt = Date.now();
     const r = await chrome.runtime.sendMessage({ type: "getFile", file: "cards.json" }).catch(e => ({ error: String(e) }));
     if (r && r.data) { cards = r.data; cardsErr = null; } else cardsErr = (r && r.error) || "ingen data";
-    const st = await chrome.storage.local.get({ settings: {}, futbinPrices: {}, futbinPopular: null, pageVerdicts: {} });
-    rset = self.Radar.withDefaults(st.settings); fbPrices = st.futbinPrices; pop = st.futbinPopular; pageVerdicts = st.pageVerdicts;
+    const st = await chrome.storage.local.get({ settings: {}, futbinPrices: {}, futbinPopular: null, futbinSales: {}, pageVerdicts: {} });
+    rset = self.Radar.withDefaults(st.settings); fbPrices = st.futbinPrices; pop = st.futbinPopular; fbSales = st.futbinSales; pageVerdicts = st.pageVerdicts;
     if (cards) ideas = new Map(cards.cards.map(c => [String(c.id), { c, ...self.Radar.ideaFor(c, rset, ideaOpts()) }]));
   }
   const regimeState = () => cards.regime && cards.regime.state;
-  const ideaOpts = () => ({ fbPrices, genTs: cards.generated_at, regime: regimeState(), events: cards.events, pageVerdicts, pop });
+  const ideaOpts = () => ({ fbPrices, genTs: cards.generated_at, regime: regimeState(), events: cards.events, pageVerdicts: self.Radar.withFutbinSales(pageVerdicts, fbSales, Date.now()), pop });
 
   // Det som visas om ett kort, lika på korten och i listorna. Har du öppnat kortet de senaste
   // timmarna gäller priserna från försäljningarna på sidan, annars radarns egna.
@@ -213,16 +213,18 @@
   const RISKS = ["ovanligt pris", "stort prisfall", "finns i packs", "rasar", "börjar falla", "rusar", "fallande trend", "faller", "hackig graf", "orolig marknad", "paus vid släpp"];
   function radarFor(id, sa, current) {
     const e = ideas.get(String(id)); if (!e) return null;
-    const plan = self.Radar.tierPlan(e.c, current ?? e.c.price, rset.bidMinNet, self.Radar.sellCeiling(sa));
+    const sellCap = self.Radar.pageCap(sa, fbSales[id], Date.now()), price = current ?? e.c.price;
+    const plan = self.Radar.lazyPlan(e.c, price, rset, { ...ideaOpts(), sellCap }) || self.Radar.tierPlan(e.c, price, rset.bidMinNet, sellCap);
     const { idea, skip } = self.Radar.ideaFor(e.c, { ...rset, budget: Infinity }, { fbPrices, genTs: cards.generated_at, regime: regimeState(), events: cards.events });
     const risk = RISKS.includes(skip) ? skip : idea && idea.conf === "LÅG" ? `bara ${idea.points} av 6 säkerhetspoäng` : null;
-    return { risk, conf: idea ? idea.conf : null, points: idea ? idea.points : null, tier: idea ? idea.tier : null, touches: e.c.touches, plan };
+    return { risk, conf: idea ? idea.conf : null, points: idea ? idea.points : null, tier: idea ? idea.tier : null, touches: e.c.touches, plan,
+      futbinCap: self.Radar.pageCap(null, fbSales[id], Date.now()) };
   }
   // "Normalpris 50 000: köp 4 500 under, lista på normalpriset."
   function planHtml(p, buyMax, sell) {
     const over = sell - p.market, near = Math.abs(over) < self.Radar.priceStep(p.market);
     const list = near ? "lista på normalpriset" : `lista <b>${fmt(Math.abs(over))}</b> ${over > 0 ? "över" : "under"}`;
-    return `<div class="info"><span class="muted">${p.tier === "low" ? "Dygnslägsta" : "Minst 6 % under"}, normalpris ${fmt(p.market)}:</span>
+    return `<div class="info"><span class="muted">${{ low: "Dygnslägsta", under: "Minst 6 % under", lazy: "Lazy" }[p.tier]}, normalpris ${fmt(p.market)}:</span>
       köp <b>${fmt(p.market - buyMax)}</b> under, ${list}${p.capped ? " (sänkt efter de senaste försäljningarna)" : ""}.</div>`;
   }
   const dipText = d => d == null ? "" : d >= 0.2 ? "över 20 %" : Math.round(d * 100) + " %";
@@ -241,8 +243,8 @@
     if (!id) { el.hidden = true; return; }
     el.hidden = false;
     const added = readInfo("Added On"), addedMs = added ? Date.parse(added.replace(/,(?=\s\d{4})/, "")) : NaN;
-    const sales = readSales();
-    const sa = FE.analyseSales(sales);
+    const e = ideas.get(String(id)), cap = e ? self.Radar.salesCap(e.c, cards.cards) : Infinity;
+    const sa = FE.analyseSales(readSales().filter(x => x.price < cap));
     const current = readCurrent();
     const r = FE.verdict({
       current,

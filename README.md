@@ -28,6 +28,7 @@ GitHub Actions (var 30:e min)                Din Chrome
 | FUTBIN Popular | läses i din webbläsare när du öppnar sidan | byggd och testad mot kopierad sidstruktur |
 | FUTBIN Market (index, vinnare/förlorare) | läses i din webbläsare | byggd och testad mot kopierad sidstruktur |
 | FUTBIN spelarsida (pris, lägsta BIN, intervall) | läses i din webbläsare | byggd och testad mot kopierad sidstruktur |
+| FUTBIN försäljningar (fliken Market och sidan Sales) | läses i din webbläsare, styr listpriset i Lazy och Pass i 2 h | byggd och testad mot kopierad sidstruktur |
 
 Insamlaren hämtar **aldrig** något från FUTBIN (FUTBIN:s villkor förbjuder skrapning),
 och den hämtar inget från FUT.GG:s skyddade endpoints (signerade URL:er och Cloudflare).

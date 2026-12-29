@@ -159,14 +159,22 @@ def add_snapshot(h: dict, ts: int, blob_hash: str, prices: dict[int, int], fodde
             arr.append(None)
 
 
+def same_prices(a: str, b: str) -> bool:
+    """Sant om två mätningar kommer från samma dyn-fil: då är priserna desamma även om huvudfilen har bytt hash."""
+    dyn_a, dyn_b = a.partition(":")[2], b.partition(":")[2]
+    return a == b if not (dyn_a and dyn_b) else dyn_a == dyn_b
+
+
 def prune(h: dict, now: int) -> None:
-    """Ta bort mätningar äldre än KEEP_HOURS och gles ut de äldre än 48 h."""
+    """Ta bort mätningar äldre än KEEP_HOURS, gles ut de äldre än 48 h och ta bort kopior av samma prisfil."""
     cutoff = now - KEEP_HOURS * 3600
     dense_from = now - FULL_RES_HOURS * 3600
     keep: list[int] = []
     last_hour = None
     for i, t in enumerate(h["ts"]):
         if t < cutoff:
+            continue
+        if i and ":" in h["blob_hash"][i] and same_prices(h["blob_hash"][i - 1], h["blob_hash"][i]):
             continue
         if t < dense_from:
             hour = t // 3600
@@ -369,7 +377,7 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
             main_hash = manifest["player-prices-ps5"]
             dyn_hash = manifest.get("player-prices-ps5-dyn", "")
             blob_hash = f"{main_hash}:{dyn_hash}"
-            if h["blob_hash"] and h["blob_hash"][-1] == blob_hash:
+            if h["blob_hash"] and same_prices(h["blob_hash"][-1], blob_hash):
                 errors.append("prisfilerna oförändrade sedan förra körningen")
                 prices = {int(k): v[-1] for k, v in h["prices"].items() if v and v[-1]}
             else:
@@ -381,6 +389,7 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
                         prices = merge_dyn(blob, dyn, prices)
                     except Exception as e:
                         errors.append(f"dyn-pris: {e}")
+                        blob_hash = f"{main_hash}:"  # utan dyn-hash hämtas filerna om nästa gång
                 add_snapshot(h, now, blob_hash, prices, fodder)
     except Exception as e:  # nätverk/format: fortsätt med det vi har
         errors.append(f"prisfil: {e}")

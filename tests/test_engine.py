@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "collector"))
 
-from engine import (DEFAULTS, break_even_sell, combine, evaluate, market_regime, markup_for,  # noqa: E402
+from engine import (DEFAULTS, LIQ_SCALE, break_even_sell, combine, evaluate, market_regime, markup_for,  # noqa: E402
                     max_buy_for, max_quantity, net_profit, series_stats)
 from paper import backtest, settle, summarize  # noqa: E402
 
@@ -81,6 +81,13 @@ class Stats(unittest.TestCase):
         # Nivån har bara nåtts de senaste 4 timmarna: räknas inte som snabb försäljning
         rare = [11_000 if i > len(prices) - 48 else 10_000 for i in range(len(prices))]
         self.assertEqual(series_stats(ts, rare, T0)["peak3h"], 10_000)
+
+    def test_activity_keeps_the_scale_the_limits_were_tested_in(self):
+        half = [10_000 + 500 * (i // 2 % 2) for i in range(49)]          # priset ändras varannan mätning
+        ts = [T0 - 300 * (48 - i) for i in range(49)]
+        s = series_stats(ts, half, T0)
+        self.assertEqual((s["liq"], s["liq3"]), (round(0.5 * LIQ_SCALE, 2),) * 2)
+        self.assertIsNone(series_stats(ts[-5:], half[-5:], T0)["liq"])   # för få mätningar
 
     def test_single_spike_flagged(self):
         ts, p = series([60_000] * 30 + [16_500])

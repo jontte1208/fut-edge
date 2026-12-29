@@ -225,13 +225,16 @@ t("FUTBIN-pris används bara när det är färskare än radarn", () => {
 
 t("lazy: köp till priset nu när det ligger under normalpriset och ger minst 2k netto, störst rabatt först", () => {
   const now = Date.now(), H = 3600000, s = R.withDefaults({});
-  const mk = (id, price, extra) => ({ id, name: "L" + id, hours: 100, flags: [], ch: { "1h": -1, "6h": -2 }, price, liq: 0.8, vol: 5, med24: 50000, med3: 50000, peak3h: 53000, ...extra });
+  const mk = (id, price, extra) => ({ id, name: "L" + id, hours: 100, flags: [], ch: { "1h": -1, "6h": -2 }, price, liq: 0.8, vol: 5, med24: 50000, med3: 51000, peak3h: 53000, ...extra });
   const list = (cards, opts, positions = []) => R.lazyList(cards, s, positions, { now, genTs: (now - 60000) / 1000, regime: "STABLE", events: [], ...opts });
   const ids = (cards, opts, positions) => list(cards, opts, positions).buys.map(r => r.c.id);
   const [first] = list([mk(1, 47000)]).buys;
-  assert.deepStrictEqual([first.buyMax, first.sell, first.net, first.snipe], [48250, 53000, 3350, 46000]);
+  assert.deepStrictEqual([first.buyMax, first.sell, first.net, first.snipe], [47000, 53000, 3350, 46000]);
+  const [dip] = list([mk(1, 46500, { prev: 47500 })]).buys;                                             // köpgränsen följer marknaden
+  assert.deepStrictEqual([dip.m, dip.buyMax, dip.net], [46500, 46750, 3600]);
+  assert.strictEqual(list([mk(1, 47000, { peak3h: 60000 })]).buys[0].sell, 53000);                       // högst 4 % över normalpriset
   assert.deepStrictEqual(ids([mk(1, 48000), mk(2, 46000), mk(3, 48500)]), [2, 1]);                      // 3 ger under 2 000 netto
-  assert.deepStrictEqual(ids([mk(1, 50500, { peak3h: 60000 }), mk(2, 50000, { peak3h: 60000 })]), [2]);  // 1 ligger över normalpriset
+  assert.deepStrictEqual(ids([mk(1, 48500, { peak3h: 60000 }), mk(2, 48250, { peak3h: 60000 })]), [2]);  // 1 ger under 2 000 med taket
   assert.deepStrictEqual(ids([mk(1, 45000, { prev: 49500 }), mk(2, 47000, { prev: 47500 })]), [2]);      // 1 är en enda billig listning
   assert.deepStrictEqual(ids([mk(1, 45000, { radar_price: 49500 })]), []);
   for (const extra of [{ holo: "pristine" }, { in_packs: true }, { flags: ["x"] }, { liq: 0.3 }, { vol: 9 }, { hours: 5 }, { ch: { "6h": -17 } }, { ch: { "1h": 9 } }, { peak3h: undefined }, { name: null }])
@@ -243,11 +246,60 @@ t("lazy: köp till priset nu när det ligger under normalpriset och ger minst 2k
   assert.deepStrictEqual(ids([mk(1, 46000)], { pageVerdicts: page({ ceiling: 50500 }) }), []);           // säljs inte för 53 000
   assert.deepStrictEqual(ids([mk(1, 46000)], { pageVerdicts: page({ verdict: "AVSTA" }) }), []);
   assert.deepStrictEqual(ids([mk(1, 46000, { liq: 0.4 })]), [1]);
-  const snipe = sold => list([mk(1, 47000)], { pageVerdicts: page({ sold, soldHours: 1 }) }).buys[0].snipe;   // 46 000 är 2 % under
-  assert.deepStrictEqual([snipe([45000, 46000, 46000, 47000]), snipe([45000, 46000, 47000, 47000])], [46000, null]);
+  const sales = bin => list([mk(1, 47000)], { pageVerdicts: page({ bin, soldHours: 1 }) }).buys[0];
+  assert.deepStrictEqual([sales([45000, 46000, 46000, 47000]).snipe, sales([45000, 46000, 47000, 47000]).snipe], [46000, null]);   // 46 000 är 2 % under
+  assert.deepStrictEqual([sales([47000, 52500, 53000, 54000]).listSold, sales([47000]).listSold, list([mk(1, 47000)]).buys[0].listSold], [2, 0, null]);
+  const plan = (c, price, opts) => R.lazyPlan(c, price, s, { now, regime: "STABLE", events: [], ...opts });      // samma priser på FUT.GG-sidan
+  assert.deepStrictEqual([plan(mk(1, 47000), 47000).buyMax, plan(mk(1, 47000), 47000).sell], [47000, 53000]);
+  assert.deepStrictEqual([plan(mk(1, 47000), 47000, { sellCap: 50500 }), plan(mk(1, 47000), 52000), plan(mk(1, 47000), 47000, { regime: "VOLATILE" })], [null, null, null]);
   const own = n => Array.from({ length: n }, (_, i) => ({ id: "p" + i, eaId: 1, strategy: "pass", qty: 1, buyPrice: 46000, targetSell: 53000, buyTs: now - H }));
   assert.deepStrictEqual([list([mk(1, 46000)], {}, own(2)).buys[0].have, ids([mk(1, 46000)], {}, own(3)).length], [2, 0]);
   assert.deepStrictEqual([list([mk(1, 46000)], { regime: "VOLATILE" }).paused, ids([mk(1, 46000)], { stale: true }).length], ["orolig marknad", 0]);
+});
+
+t("FUTBIN-sälj: listpriset sänks till nivån där minst 70 % av auktionerna går", () => {
+  const FE = require("../extension/analysis.js"), now = Date.now(), H = 3600000, s = R.withDefaults({});
+  const row = (minutesAgo, listed, sold) => ({ minutesAgo, listed, price: sold ? listed : null, type: sold ? "Buy Now" : null });
+  const rows = (sold, unsold, at = 60) => [...sold.map(p => row(at, p, true)), ...unsold.map(p => row(at, p, false)), row(200, 60000, true)];
+  const read = (sold, unsold, at) => R.futbinSales(rows(sold, unsold, at), FE.analyseSales, now);
+  // 53 000: 1 såld mot 4 osålda. 52 000: 4 sålda mot 1 osåld.
+  const sold = [53000, 52000, 52000, 52000, 50000, 49000], left = [52000, 53000, 53000, 53000, 56000];
+  assert.deepStrictEqual([R.soldShare(sold, left, 53000), R.soldShare(sold, left, 52000), R.soldShare([50000], [], 50000)], [0.2, 0.8, null]);
+  const r = read(sold, left);
+  assert.deepStrictEqual([r.ceiling, r.soldHours, r.sph, r.unsold.length, r.salesTs], [52000, 3, 2, 5, now]);          // raden för 200 min sedan räknas inte
+  assert.strictEqual(read([50000, 50000], []), null);                                                                // för få auktioner
+  assert.deepStrictEqual([read([], [50000, 51000, 52000, 53000, 54000]).sph, read([], [50000, 51000, 52000, 53000, 54000]).ceiling], [0, 0]);
+  const level = (sold, unsold) => read(sold, unsold).ceiling;
+  assert.strictEqual(level([52000], [49000, 50000, 51000, 52000, 52000, 52000]), 0);                                  // 14 % går för 52 000
+  assert.deepStrictEqual([level([53000, 53000, 53500, 47000], [58000]) >= 53000, level([53000, 47000], [50000, 51000, 58000])], [true, 47000]);   // få auktioner: bara osålda sänker
+
+  const c = { id: 1, name: "L1", hours: 100, flags: [], ch: { "1h": -1, "6h": -2 }, price: 46000, liq: 0.8, vol: 5, med24: 50000, med3: 51000, peak3h: 53000 };
+  const lazy = pages => R.lazyList([c], s, [], { now, genTs: (now - 60000) / 1000, regime: "STABLE", events: [], pageVerdicts: pages }).buys[0];
+  const row1 = lazy(R.withFutbinSales({}, { 1: r }, now));
+  assert.deepStrictEqual([row1.sell, row1.listShare, +row1.listSold.toFixed(1)], [52000, 0.8, 1.3]);
+  assert.deepStrictEqual([lazy({}).sell, lazy({}).listShare], [53000, null]);
+  assert.strictEqual(lazy(R.withFutbinSales({}, { 1: read([50000, 50000, 49000], [51000, 51000]) }, now)), undefined);   // säljs bara för 50 000
+  assert.strictEqual(lazy(R.withFutbinSales({}, { 1: read([], [51000, 52000, 53000, 53000, 53000]) }, now)), undefined);  // inget sålt alls
+
+  // FUTBIN gäller även när FUT.GG öppnats efteråt, beskedet därifrån behåller sin egen tid och gamla försäljningar används inte.
+  const gg = ts => ({ 1: { ts, salesTs: ts, verdict: "KOP", buyMax: 46000, sell: 52000, sold: [50000], bin: [50000], soldHours: 1 } });
+  const older = R.withFutbinSales(gg(now - H), { 1: r }, now)[1];
+  assert.deepStrictEqual([older.ts, older.salesTs, older.verdict, older.salesSrc], [now - H, now, "KOP", "FUTBIN"]);
+  const later = ceiling => { const p = gg(now)[1]; return R.withFutbinSales({ 1: { ...p, ceiling } }, { 1: r }, now)[1]; };
+  assert.deepStrictEqual([later(null).salesSrc, later(null).ceiling, later(51000).ceiling, later(53000).ceiling], ["FUTBIN", 52000, 51000, 52000]);
+  assert.deepStrictEqual([R.withFutbinSales(gg(now - 13 * H), { 1: r }, now)[1].ts, R.withFutbinSales(gg(now - 13 * H), { 1: r }, now)[1].verdict], [now, undefined]);
+  assert.deepStrictEqual([R.pageCap(null, r, now), R.pageCap({ bin: Array(20).fill(1), ceiling: 50500 }, r, now), R.pageCap(null, { ...r, salesTs: now - 3 * H }, now), R.pageCap(null, undefined, now)],
+    [52000, 50500, Infinity, Infinity]);
+  assert.deepStrictEqual(R.withFutbinSales({}, { 1: { ...r, salesTs: now - 3 * H } }, now), {});
+});
+
+t("sälj av Pristine Holo-versionen räknas inte på det vanliga kortet", () => {
+  const c = { id: 156616, rating: 88, rarity: "Base Icon", price: 123000 }, holo = { ...c, id: 156616 + 4 * 16777216, holo: "pristine", price: 194000 };
+  assert.strictEqual(Math.round(R.salesCap(c, [c, holo])), Math.round(Math.sqrt(123000 * 194000)));
+  assert.strictEqual(R.salesCap(c, [c, { ...holo, rarity: "TOTY" }]), Infinity);   // annan version
+  assert.strictEqual(R.salesCap(holo, [c, holo]), Infinity);
+  const riise = { ...c, price: 82000, med3: 86000 }, near = price => R.salesCap(riise, [riise, { ...holo, price }]);
+  assert.deepStrictEqual([Math.round(near(98000)), near(94000)], [Math.round(Math.sqrt(98000 * 86000)), Infinity]);      // kortet dippar, holo nästan lika billigt
 });
 
 t("säljtak från FUT.GG bara med minst 20 Köp nu-sälj", () => {
@@ -494,7 +546,27 @@ t("pass: samma besked som på FUT.GG när kortet nyss öppnats", () => {
   assert.strictEqual(at({ verdict: "KOP", buyMax: 45000 }), undefined);            // 1 550 netto är under 2 000
   assert.strictEqual(at({ verdict: "KOP", buyMax: 45000, sell: 49500 }).buyNow, true);
   assert.strictEqual(at({ verdict: "AVSTA" }), undefined);
-  assert.strictEqual(at({ verdict: "AVSTA", ts: now - 3 * 3600000 }).buyMax, 45500); // för gammalt besked
+  assert.strictEqual(at({ verdict: "AVSTA", ts: now - 3 * 3600000 }).buyMax, 45000); // för gammalt besked: radarns egen gräns, på priset nu
+});
+
+t("pass: köp nu bara när priset hållit i två mätningar, och gränsen följer marknaden", () => {
+  const now = Date.now(), s = R.withDefaults({}), buys = extra => R.passView([{ ...TIER, n6: 70, low6: [44000, 45000], ...extra }], s, [], { now, regime: "STABLE", events: [] }).buys[0];
+  const at = extra => { const r = buys(extra); return [r.m, r.buyNow, r.buyMax]; };
+  assert.deepStrictEqual(at({ price: 43000, prev: 43250 }), [43000, true, 43250]);
+  assert.deepStrictEqual(at({ price: 43000, prev: 45250 }), [43000, true, 43250]);     // högst 1 % över priset nu
+  assert.deepStrictEqual(at({ price: 43000, prev: 49000 }), [43000, false, 45500]);    // en enda billig listning
+  assert.deepStrictEqual(at({ price: 43000, radar_price: 49000 }), [43000, false, 45500]);
+});
+
+t("pass: listpriset och köpgränsen sänks när kortet säljs lägre på FUTBIN", () => {
+  const now = Date.now(), s = R.withDefaults({}), c = { ...TIER, n6: 70, low6: [44000, 45000] };
+  const at = ceiling => R.passView([c], s, [], { now, regime: "STABLE", events: [],
+    pageVerdicts: R.withFutbinSales({}, { 1: { salesTs: now, sold: [44000, 44000, 44000], bin: [44000, 44000, 44000], soldHours: 1, unsold: [], ceiling, salesSrc: "FUTBIN" } }, now) }).buys[0];
+  const plain = R.passView([c], s, [], { now, regime: "STABLE", events: [] }).buys[0];
+  assert.deepStrictEqual([at(60000).sell, at(60000).buyMax], [plain.sell, plain.buyMax]);
+  const capped = at(49000);
+  assert.deepStrictEqual([capped.sell, capped.buyMax, capped.net >= 2000], [49000, 44500, true]);
+  assert.deepStrictEqual([at(40000), at(0)], [undefined, undefined]);
 });
 
 t("fodder: köpsignal när golvet ligger nära botten", () => {

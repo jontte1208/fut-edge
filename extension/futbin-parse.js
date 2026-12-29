@@ -26,9 +26,10 @@
     if (/^\/(\d{2}\/)?popular\/?$/.test(p)) return "popular";
     if (/^\/(\d{2}\/)?market(\/[^/]*)?\/?$/.test(p)) return "market";
     if (/^\/\d{2}\/player\/\d+/.test(p)) return "player";
+    if (/^\/\d{2}\/sales\/\d+/.test(p)) return "sales";
     return null;
   };
-  const futbinIdOf = href => Number((String(href).match(/\/player\/(\d+)/) || [])[1]) || null;
+  const futbinIdOf = href => Number((String(href).match(/\/(?:player|sales)\/(\d+)/) || [])[1]) || null;
 
   // ---------------------------------------------------------- läsare
   function imgsOf(el) {
@@ -43,6 +44,13 @@
     return null;
   }
 
+  // Holo-versionen har samma bild, och därmed samma kort-id, som originalet men ett helt annat pris.
+  // Kortet känns igen på klassen "playercard-27-holo". Bara det första kortet i el räknas.
+  function isHolo(el) {
+    const card = [...el.querySelectorAll('[class*="playercard-"]')].find(e => [...e.classList].some(k => /^playercard-\d+$/.test(k)));
+    return !!card && [...card.classList].some(k => /^playercard-\d+-holo$/.test(k));
+  }
+
   function readTile(a, origin) {
     const lines = textLines(a);
     const price = lines.length && /^\d[\d.,]*\s*[KkMm]?$/.test(lines[0]) ? R.parseCoins(lines[0]) : null;
@@ -55,10 +63,10 @@
       rating = r ? Number(r) : null;
     }
     const srcs = imgsOf(a);
-    const eaId = srcs.map(R.eaIdFromImg).find(Boolean) || null;
+    const holo = isHolo(a), eaId = holo ? null : srcs.map(R.eaIdFromImg).find(Boolean) || null;
     const pct = (txt(a).match(/(-?\d+(?:\.\d+)?)%/) || [])[1];
     return { futbinId: futbinIdOf(a.getAttribute("href")), url: new URL(a.getAttribute("href"), origin).href,
-      name, rating, price, eaId, version: versionFromImgs(srcs), pct: pct != null ? Number(pct) : null };
+      name, rating, price, eaId, holo, version: versionFromImgs(srcs), pct: pct != null ? Number(pct) : null };
   }
 
   // "/27/player/25236/diego-maradona" -> "Diego Maradona"
@@ -150,12 +158,41 @@
     const nm = h1.split(" - ")[0].replace(/\s+EA\s*FC\s*\d+.*$/i, "").replace(/\s+Prices.*$/i, "").trim();
     out.name = nm ? nm.toLowerCase().replace(/(^|[\s-])\p{L}/gu, m => m.toUpperCase()) : null;
     const mainCard = document.querySelector("main [title] img") ? document.querySelector("main [title]") : document.querySelector("main");
-    out.eaId = imgsOf(mainCard || document).map(R.eaIdFromImg).find(Boolean) || null;
+    out.holo = isHolo(document);
+    out.eaId = out.holo ? null : imgsOf(mainCard || document).map(R.eaIdFromImg).find(Boolean) || null;
     return out;
   }
 
+  // ---------------------------------------------------------- försäljningar (fliken Market och sidan Sales)
+  // "Dec 29, 1:28 AM" är i UTC och saknar år.
+  const DAY_MS = 86400000, MAX_CLOCK_SKEW_MIN = 5;
+  function saleTime(text, now) {
+    const m = String(text).trim().match(/^([A-Z][a-z]{2} \d{1,2}), (\d{1,2}:\d{2} [AP]M)$/);
+    if (!m) return null;
+    const at = year => Date.parse(`${m[1]} ${year} ${m[2]} UTC`), year = new Date(now).getUTCFullYear();
+    const ts = at(year) > now + DAY_MS ? at(year - 1) : at(year);
+    return Number.isFinite(ts) ? ts : null;
+  }
+  // Avslutade auktioner på konsol, nyast först: { minutesAgo, listed, price, type }. price är null när kortet inte såldes.
+  function readSales(document, now) {
+    const coins = td => Number(td.textContent.replace(/\D/g, "")) || null;
+    return [...document.querySelectorAll("table.auctions-table tr")].filter(tr => !tr.closest(".platform-pc-only")).map(tr => {
+      const td = tr.querySelectorAll("td");
+      const ts = td.length >= 6 ? saleTime(td[0].textContent, now) : null, listed = ts && coins(td[1]);
+      if (!listed) return null;
+      const price = coins(td[2]);
+      return { minutesAgo: Math.max(0, Math.round((now - ts) / 60000)), ahead: (ts - now) / 60000, listed, price, type: price ? txt(td[5]) : null };
+    }).filter(r => r && r.ahead <= MAX_CLOCK_SKEW_MIN).map(({ ahead, ...r }) => r);
+  }
+  // Sidan Sales har ingen prisruta, bara kortet och försäljningarna.
+  function readSalesPage(document, location) {
+    const holo = isHolo(document);
+    return { futbinId: futbinIdOf(location.pathname), holo, name: txt(document.querySelector("h1")).replace(/\s+Sales$/i, ""),
+      platform: /platform=pc/.test(location.search) ? "pc" : "console",
+      eaId: holo ? null : imgsOf(document).map(R.eaIdFromImg).find(Boolean) || null };
+  }
 
-  const api = { textLines, nameFromSlug, pageType, readTile, readPopular, readMarket, readPlayer, versionFromImgs };
+  const api = { textLines, nameFromSlug, pageType, readTile, readPopular, readMarket, readPlayer, readSales, readSalesPage, versionFromImgs };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FutbinParse = api;
 })(typeof self !== "undefined" ? self : this);

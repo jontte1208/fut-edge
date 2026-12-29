@@ -119,11 +119,16 @@
   }
 
   // ---------------------------------------------------------- försäljningar
-  function analyseSales(sales) {
-    if (!sales || !sales.length) return null;
+  const MIN_SALE_SHARE = 0.5;
+  // minutes: hur lång tid sidan täcker, när det är känt. Annars räknas det från det äldsta sälj som visas.
+  function analyseSales(all, minutes) {
+    if (!all || !all.length) return null;
+    // Enstaka sälj långt under de andra (12 250 på ett kort för 62 000) är inga riktiga marknadspriser.
+    const typical = median(all.map(s => s.price));
+    const sales = all.filter(s => s.price > typical * MIN_SALE_SHARE);
     const bin = sales.filter(s => /buy/i.test(s.type)).map(s => s.price);
     const use = bin.length >= 5 ? bin : sales.map(s => s.price);
-    const hours = Math.max(...sales.map(s => s.minutesAgo), 1) / 60;
+    const hours = Math.max(minutes ?? Math.max(...sales.map(s => s.minutesAgo)), 1) / 60;
     return {
       count: sales.length,
       perHour: Math.round(sales.length / hours * 10) / 10,
@@ -152,9 +157,9 @@
   }
 
   // ---------------------------------------------------------- beslut
-  const TIER_TEXT = { low: "köps på dygnslägsta", under: "köps minst 6 % under normalpriset" };
+  const TIER_TEXT = { low: "köps på dygnslägsta", under: "köps minst 6 % under normalpriset", lazy: "samma priser som i Lazy" };
   // in: { current, graph, sales, listings[], rarity, addedDaysAgo, own, market, radar, minNet }
-  // radar: { risk, conf, points, tier, touches, plan } från radarns prishistorik (ideaFor och tierPlan i lib.js)
+  // radar: { risk, conf, points, tier, touches, plan, futbinCap } från radarns prishistorik (ideaFor och tierPlan i lib.js)
   function verdict(inp) {
     const g = inp.graph, s = inp.sales, checks = [];
     const add = (status, label, text) => checks.push({ status, label, text });
@@ -214,6 +219,10 @@
       else add("fail", "Säljer", `${s.perHour} försäljningar/h. Risk att fastna.`);
     }
 
+    // FUTBIN visar även osålda kort (futbinCap = högsta nivån kortet säljs på, 0 = säljs inte, saknas när du inte öppnat det där)
+    const futbinCap = (inp.radar && inp.radar.futbinCap) ?? Infinity;
+    if (sell > futbinCap) add("fail", "FUTBIN", futbinCap ? `Säljs bara upp till ${fmt(roundDown(futbinCap))} på FUTBIN.` : "Säljs för sällan på FUTBIN.");
+
     // tillgång: hur ofta kortet faktiskt säljs för max köp eller mindre
     if (s && s.count >= 5) {
       const perHour = supply;
@@ -262,7 +271,7 @@
     else if (inp.radar && inp.radar.conf) add("pass", "Säkerhet", `${inp.radar.conf} (${TIER_TEXT[inp.radar.tier] || `${inp.radar.points} av 6`}).`);
 
     const fails = checks.filter(c => c.status === "fail");
-    const hard = fails.find(c => ["Trend", "Spik", "Korttyp", "Egen data", "Marginal", "Marknad"].includes(c.label));
+    const hard = fails.find(c => ["Trend", "Spik", "Korttyp", "Egen data", "Marginal", "Marknad", "FUTBIN"].includes(c.label));
     const lage = checks.find(c => c.label === "Läge");
     let v, reason;
     if (hard) { v = "AVSTA"; reason = hard.text; }

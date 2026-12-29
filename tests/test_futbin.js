@@ -123,4 +123,42 @@ t("Market: index med tecken, vinnare och förlorare", () => {
   assert.strictEqual(m.losers[0].pct, -12.5);
 });
 
+// Radernas och kortets struktur är kopierad från futbin.com 2026-12-29.
+const saleRow = (time, listed, sold, type) => `<tr><td><div class="xxs-row"><i></i><span class="sales-date-time">${time}</span></div></td>
+  <td>${listed}</td><td>${sold}</td><td>0</td><td>0</td><td class="text-center">${type ? `<div class="inline-popup"><i></i><div class="inline-popup-content">${type}</div></div>` : ""}</td></tr>`;
+const salesTable = (cls, rows) => `<div class="auctions-table-box ${cls}"><table class="auctions-table"><tr><th>Date</th><th>Listed for</th><th>Sold for</th><th>EA Tax</th><th>Net Price</th><th>Type</th></tr>${rows}</table></div>`;
+const bigCard = (holo, pic) => `<div class="playercard-27 playercard-l playercard-27-signature${holo ? " playercard-27-holo" : ""}">${frame("base_icon")}${img(pic)}</div>`;
+
+t("Sälj: sålda och osålda på konsol, tider i UTC, PC-tabellen läses inte", () => {
+  const now = Date.UTC(2027, 0, 1, 0, 10);
+  const html = `<main>${salesTable("platform-ps-only", saleRow("Jan 1, 12:08 AM", "242,000", "242,000", "Buy Now") + saleRow("Dec 31, 11:40 PM", "276,000", "0", "") + saleRow("Dec 31, 11:10 PM", "692,000", "250,000", "Bid") + saleRow("Jan 1, 1:08 AM", "242,000", "242,000", "Buy Now"))}
+    ${salesTable("platform-pc-only", saleRow("Jan 1, 12:08 AM", "218,000", "218,000", "Buy Now"))}</main>`;
+  const dom = new JSDOM(html, { url: "https://www.futbin.com/27/player/25388/ribery/market" });
+  assert.deepStrictEqual(P.readSales(dom.window.document, now), [
+    { minutesAgo: 2, listed: 242000, price: 242000, type: "Buy Now" },
+    { minutesAgo: 30, listed: 276000, price: null, type: null },
+    { minutesAgo: 60, listed: 692000, price: 250000, type: "Bid" }]);      // sista raden ligger i framtiden och räknas inte
+});
+
+t("Holo: samma bild som originalet men får aldrig originalets kort-id", () => {
+  const page = (holo, search = "?platform=ps") => {
+    const dom = new JSDOM(`<div><h1>Riise Sales</h1>${bigCard(holo, "84415")}</div>`, { url: "https://www.futbin.com/27/sales/22663/hege-riise" + search });
+    return P.readSalesPage(dom.window.document, dom.window.location);
+  };
+  assert.strictEqual(P.pageType("/27/sales/22663/hege-riise"), "sales");
+  assert.deepStrictEqual(page(false), { futbinId: 22663, holo: false, name: "Riise", platform: "console", eaId: 84415 });
+  assert.deepStrictEqual([page(true).holo, page(true).eaId, page(false, "?platform=pc").platform], [true, null, "pc"]);
+  const player = holo => {
+    const dom = new JSDOM(`<main><h1>RIISE - Icon EA FC 27 Prices and Rating</h1><div title="Hege Riise">${bigCard(holo, "84415")}</div>
+      <a class="player-rating-card playercard-hover-border player-rating-card-holo">90</a></main>`, { url: "https://www.futbin.com/27/player/22663/hege-riise" });
+    return P.readPlayer(dom.window.document, dom.window.location).eaId;
+  };
+  assert.deepStrictEqual([player(true), player(false)], [null, 84415]);       // länken till holo-versionen räknas inte
+  const tiles = `<main><main>${[true, false].map((h, i) => `<a href="/27/player/${i + 1}/x"><div>98K</div>${bigCard(h, "84415")}</a>`).join("")}</main></main>`;
+  const items = P.readPopular(new JSDOM(tiles).window.document, "https://www.futbin.com");
+  assert.deepStrictEqual(items.map(x => [x.eaId, x.holo]), [[null, true], [84415, false]]);
+  const top = Radar.topTrending({ ts: Date.now(), items }, [], Radar.withDefaults({}), Date.now()).rows;
+  assert.deepStrictEqual(top.map(r => [r.ok, /holografisk/.test(r.why.join())]), [[false, true], [true, false]]);    // holo är aldrig grönt läge
+});
+
 console.log(`futbin: ${n} tester OK`);

@@ -1,12 +1,17 @@
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "collector"))
 
 from analysis import (analyse_card, break_even, count_touches, net_after_tax,  # noqa: E402
                       percentile, price_step, round_down, round_up, tax)
-from collect import add_snapshot, decode_price_blob, prune  # noqa: E402
+import collect  # noqa: E402
+from collect import add_snapshot, decode_price_blob, prune, same_prices  # noqa: E402
 
 HOUR = 3600
 
@@ -249,6 +254,37 @@ class Collector(unittest.TestCase):
         prune(h, 3600 + 192 * 3600 - 1)
         self.assertEqual(h["ts"], [3600])
         self.assertEqual(h["prices"]["1"], [5_100])
+
+    def test_prune_drops_copies_of_the_same_price_file(self):
+        h = {"v": 1, "ts": [], "blob_hash": [], "prices": {}}
+        for i, blob_hash in enumerate(["m1:d1", "m2:d1", "m3:d2", "m3:d2", "m3:d1"]):
+            add_snapshot(h, i * 300, blob_hash, {1: 5_000 + i})
+        prune(h, 1500)
+        self.assertEqual(h["ts"], [0, 600, 1200])
+        self.assertEqual(h["prices"]["1"], [5_000, 5_002, 5_004])
+        self.assertTrue(same_prices("m1:d1", "m2:d1"))
+        self.assertFalse(same_prices("m1:", "m2:"))  # utan dyn-fil gäller huvudfilen
+
+    def test_failed_dyn_file_is_fetched_again(self):
+        steps = [("m1", "d1", True), ("m2", "d2", False), ("m3", "d2", True)]  # dyn-filen d2 går inte att hämta första gången
+        prices = []
+        with tempfile.TemporaryDirectory() as folder:
+            for i, (main_hash, dyn_hash, dyn_works) in enumerate(steps):
+                def fetch(url, retries=2):
+                    if "manifest" in url:
+                        return {"_version": 1, "player-prices-ps5": main_hash, "player-prices-ps5-dyn": dyn_hash}
+                    if "ps5-dyn" in url:
+                        if not dyn_works:
+                            raise OSError("404")
+                        return {"p": [30_000], "s": [0]}
+                    if "player-prices-ps5.v" in url:
+                        return {"id0": 100, "d": [], "p": [36_000], "s": [0]}
+                    return {"data": [], "total": 0}
+                clock = SimpleNamespace(time=lambda: 1_798_500_000 + i * 300, sleep=lambda s: None)
+                with mock.patch.object(collect, "fetch_json", fetch), mock.patch.object(collect, "time", clock):
+                    collect.run(Path(folder))
+                prices.append(json.loads((Path(folder) / "cards.json").read_text())["cards"][0]["price"])
+        self.assertEqual(prices, [30_000, 36_000, 30_000])
 
     def test_prune_thins_old_points(self):
         h = {"v": 1, "ts": [], "blob_hash": [], "prices": {}}

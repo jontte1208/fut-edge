@@ -5,7 +5,7 @@
 (() => {
   // Efter en uppdatering av tillägget slutar gamla flikar prata med det: stäng av tyst.
   const alive = () => { try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; } };
-  const R = self.Radar, Store = self.RadarStore;
+  const R = self.Radar, Store = self.RadarStore, FE = self.FutEdge;
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = n => (n == null || Number.isNaN(n) ? "–" : Math.round(n).toLocaleString("sv-SE"));
   const SIGC = { "STRONG BUY": "#22c55e", BUY: "#4ade80", WATCH: "#eab308", "HOLD/WAIT": "#94a3b8", AVOID: "#ef4444" };
@@ -15,6 +15,7 @@
   const readPopular = () => P.readPopular(document, location.origin);
   const readMarket = () => P.readMarket(document, location.origin);
   const readPlayer = () => P.readPlayer(document, location);
+  const readSalesPage = () => P.readSalesPage(document, location);
 
   // ---------------------------------------------------------- panel
   const host = document.createElement("div");
@@ -56,12 +57,39 @@
   }
 
   // ---------------------------------------------------------- sidor
+  // Kopplar kort-id till kortets sida på FUTBIN. Holo-versioner saknar kort-id här och sparas aldrig på originalet.
+  const saveIds = items => oneAtATime(async () => {
+    const found = items.filter(it => it.eaId && it.futbinId).map(it => [it.eaId, { url: it.url, futbinId: it.futbinId }]);
+    if (found.length) await Store.set("futbinIds", { ...await Store.get("futbinIds", {}), ...Object.fromEntries(found) });
+  });
+  // Flikar som läser samtidigt ska inte skriva över varandras kort.
+  const oneAtATime = save => navigator.locks.request("fc27-radar", save);
+  // När just den här tabellen lästes första gången. En gammal flik ska inte göra gamla försäljningar färska.
+  let table = { key: null, ts: 0 };
+  function tableReadAt() {
+    const key = location.pathname + [...document.querySelectorAll("table.auctions-table")].map(t => t.textContent).join("");
+    if (key !== table.key) table = { key, ts: Date.now() };
+    return table.ts;
+  }
+  // Försäljningarna på sidan, sparade för Lazy och Pass. null = sidan visar inga eller för få.
+  const SALES_KEEP_MS = 12 * 3600000;
+  async function saveSales(eaId) {
+    const readAt = tableReadAt(), record = eaId ? R.futbinSales(P.readSales(document, readAt), FE.analyseSales, readAt) : null;
+    if (!record) return null;
+    await oneAtATime(async () => {
+      const saved = await Store.get("futbinSales", {});
+      if (saved[eaId] && saved[eaId].salesTs > readAt) return;
+      const kept = Object.entries(saved).filter(([, r]) => Date.now() - r.salesTs < SALES_KEEP_MS);
+      await Store.set("futbinSales", { ...Object.fromEntries(kept), [eaId]: record });
+    });
+    return record;
+  }
+  const HOLO_NOTE = "Det här är holo-versionen. Den har eget pris och finns inte i Lazy eller Pass. Öppna originalkortet.";
+
   async function onPopular(render) {
     const items = readPopular();
     if (items.length) await Store.set("futbinPopular", { ts: Date.now(), items });
-    const map = await Store.get("futbinMap", {});
-    for (const it of items) if (it.eaId) map[it.eaId] = { url: it.url, futbinId: it.futbinId };
-    await Store.set("futbinMap", map);
+    await saveIds(items);
     if (!render) return;
     const d = await cards();
     const s = R.withDefaults(await Store.get("settings", {}));
@@ -98,9 +126,8 @@
   async function onPlayer(render) {
     const p = readPlayer();
     if (p.eaId) {
-      const map = await Store.get("futbinMap", {});
-      map[p.eaId] = { url: p.url, futbinId: p.futbinId };
-      await Store.set("futbinMap", map);
+      await saveIds([p]);
+      await saveSales(p.eaId);
       const seen = await Store.get("futbinPrices", {});
       seen[p.eaId] = { price: p.price, lowest: p.lowest, ts: Date.now(), updatedMin: p.updatedMin, platform: p.platform };
       await Store.set("futbinPrices", seen);
@@ -108,7 +135,8 @@
     if (!render) return;
     let html = `<section><b>${esc(p.name || "Spelare")} ${p.rating || ""}</b> <span class="muted">${esc(p.version || "")}</span>`;
     if (p.platform === "pc") html += `<div class="warn">Sidan visar PC-priser. Byt till PlayStation/Xbox på FUTBIN – radarn räknar på konsol.</div>`;
-    if (!p.eaId) html += `<div class="err">Kunde inte läsa kortets id på sidan – kan inte matcha kortet säkert.</div>`;
+    if (p.holo) html += `<div class="warn">${HOLO_NOTE}</div>`;
+    else if (!p.eaId) html += `<div class="err">Kunde inte läsa kortets id på sidan – kan inte matcha kortet säkert.</div>`;
     html += `</section>`;
     const d = p.eaId ? await cards() : null;
     const c = d && !d.error ? d.cards.find(x => String(x.id) === String(p.eaId)) : null;
@@ -148,6 +176,30 @@
     root.querySelectorAll("[data-c]").forEach(el => el.onclick = () => copy(el.dataset.c));
   }
 
+  // Sidan Sales: samma köp- och listpris som i Lazy, kollat mot försäljningarna på sidan.
+  async function onSales(render) {
+    const p = readSalesPage(), record = p.platform === "pc" ? null : await saveSales(p.eaId);
+    if (p.eaId) await saveIds([{ ...p, url: `${location.origin}/27/player/${p.futbinId}` }]);
+    if (!render) return;
+    const why = p.platform === "pc" ? "Sidan visar PC-försäljningar. Byt till Shared Market (konsol)." : p.holo ? HOLO_NOTE
+      : !p.eaId ? "Kunde inte läsa kortets id på sidan." : !record ? "För få auktioner senaste 3 timmarna för att säga något." : null;
+    const head = `<section><b>${esc(p.name)}</b>`;
+    if (why) { body.innerHTML = `${head}<div class="warn">${esc(why)}</div></section>`; return; }
+    const d = await cards(), c = d.error ? null : d.cards.find(x => String(x.id) === String(p.eaId));
+    const s = R.withDefaults(await Store.get("settings", {}));
+    const stale = !!c && (Date.now() / 1000 - d.last_snapshot) / 60 > s.staleMinutes;
+    const plan = c && R.lazyPlan(c, c.price, s, { regime: d.regime.state, events: d.events, stale, sellCap: record.ceiling });
+    const share = plan && R.soldShare(record.bin, record.unsold, plan.sell);
+    body.innerHTML = `${head} <span class="muted">senaste ${fmt(Math.round(record.soldHours * 60))} min</span>
+      <div class="kv"><span>Sålda</span><span>${record.salesCount} (${String(record.sph).replace(".", ",")}/h)</span></div>
+      <div class="kv"><span>Osålda</span><span>${record.unsold.length}</span></div>
+      <div class="kv"><span>Säljs upp till</span><span>${record.ceiling ? fmt(R.roundDown(record.ceiling)) : "säljs för sällan"}</span></div></section>
+      <section>${d.error ? `<div class="err">${esc(d.error)}</div>` : plan ? `<b>Lazy</b><div class="nums"><div data-c="${plan.buyMax}"><small>KÖP ≤ (kopiera)</small><b>${fmt(plan.buyMax)}</b></div><div data-c="${plan.sell}"><small>LISTA PÅ</small><b>${fmt(plan.sell)}</b></div></div>
+        <div class="kv"><span>Netto</span><span>${fmt(plan.net)}</span></div>${share == null ? "" : `<div class="kv"><span>Andel som säljs för listpriset</span><span>${Math.round(share * 100)} %</span></div>`}`
+      : `<div class="muted">${stale ? "Priserna är för gamla. Vänta på en ny mätning innan du köper." : "Kortet är inget köp i Lazy just nu."}</div>`}</section>`;
+    root.querySelectorAll("[data-c]").forEach(el => el.onclick = () => copy(el.dataset.c));
+  }
+
   // Snipe på FUTBIN-priset du ser just nu (marknad + påslag, aldrig över kortets p90).
   function snipeBox(price, c, s) {
     if (!price) return "";
@@ -169,6 +221,7 @@
       if (t === "popular") await onPopular(render);
       if (t === "market") await onMarket(render);
       if (t === "player") await onPlayer(render);
+      if (t === "sales") await onSales(render);
     } catch (e) {
       if (render) body.innerHTML = `<section class="err">Kunde inte läsa sidan: ${esc(e.message)}</section>`;
     }

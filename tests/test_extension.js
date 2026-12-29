@@ -32,6 +32,9 @@ const osc = (low, high, n = 72) => Array.from({ length: n }, (_, i) => (Math.flo
 const sales = (list, perMinute = 10) => list.map((p, i) => ({ minutesAgo: i * perMinute + 1, type: "Buy Now", price: p }));
 const viegaSales = sales([14000, 14250, 15500, 15500, 13250, 15750, 14000, 17750, 14250, 15500, 12000, 15500, 19000, 14250]);
 
+// Ett felsälj långt under de andra räknas inte
+assert.strictEqual(FE.analyseSales(sales([62000, 61500, 12250, 62000, 65000])).count, 4);
+
 // 1. Stabilt mönster, pris under max köp -> BRA KÖP
 let r = FE.verdict({ current: 13500, graph: FE.analyseSeries(osc(14000, 15500)), sales: FE.analyseSales(viegaSales),
   listings: [13500, 15250, 15750], rarity: "UEFA Champions League RTTK", addedDaysAgo: 30 });
@@ -98,6 +101,12 @@ const guarin = [row(3, 53), row(3, 57), row(4, 52, "Bid"), row(4, 57.5), row(6, 
   row(24, 56, "Bid"), row(24, 58.5, "Bid"), row(24, 57.5), row(24, 61.5), row(26, 57.5), row(26, 57), row(29, 58), row(29, 59),
   row(29, 56, "Bid"), row(29, 55, "Bid"), row(29, 55.5, "Bid"), row(29, 55.5), row(29, 58), row(29, 58), row(31, 57.5), row(32, 59.5),
   row(33, 58), row(34, 60), row(34, 57), row(34, 58.5), row(34, 55), row(34, 58.5), row(34, 59.5), row(34, 59.5), row(34, 60.5)];
+// FUTBIN: säljs kortet inte så högt som listpriset blir beskedet AVSTÅ, annars påverkas det inte
+const futbin = futbinCap => FE.verdict({ ...good, radar: { conf: "HÖG", futbinCap } });
+const openPrice = futbin(Infinity);
+assert.deepStrictEqual([openPrice.verdict, futbin(undefined).verdict, futbin(openPrice.sell).verdict], ["KOP", "KOP", "KOP"]);
+assert.deepStrictEqual([futbin(openPrice.sell - 250).verdict, futbin(0).verdict, futbin(0).reason], ["AVSTA", "AVSTA", "Säljs för sällan på FUTBIN."]);
+
 const gs = FE.analyseSales(guarin), p80 = FE.roundDown(gs.ceiling), oldBuy = FE.roundDown(p80 * 0.9);
 r = FE.verdict({ current: 54000, sales: gs, listings: [57500, 57500, 58000, 59500, 60000, 65000] });
 assert.ok(r.sell > p80 && r.sell <= gs.median * 1.08, `sälj ${r.sell}`);

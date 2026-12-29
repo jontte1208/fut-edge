@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FC27 Trading Radar",
-  "version": "0.12.14",
+  "version": "0.12.15",
   "description": "Beslutsstöd för manuell trading i FC 27 Ultimate Team (konsol). Läser FUT.GG- och FUTBIN-sidor du själv öppnar.",
   "permissions": [
     "storage",
@@ -38,6 +38,7 @@
       "js": [
         "lib.js",
         "store.js",
+        "analysis.js",
         "futbin-parse.js",
         "futbin.js"
       ],

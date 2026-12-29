@@ -61,6 +61,7 @@ WEIGHTS = {"popularity": 20, "trend": 15, "recovery": 15, "liquidity": 15,
 
 HORIZONS = {"30m": 0.5, "1h": 1, "3h": 3, "6h": 6, "12h": 12, "24h": 24, "7d": 168}
 WINDOW_H = 72
+LIQ_SCALE = 0.88             # aktivitetsgränserna testades när var åttonde mätning var en kopia av den förra (prune i collect.py)
 LOW6_POINTS = 15             # så många av de lägsta priserna senaste 6 h sparas per kort
 SELL_HOURS = 3               # korten ska säljas inom så här många timmar
 SELL_SHARE = 0.7             # så stor andel av dygnets tretimmarsperioder ska ha nått säljpriset
@@ -128,6 +129,12 @@ def quick_sell_level(pts: list[tuple[int, int]], now: int) -> int | None:
     return peaks[int((len(peaks) - 1) * (1 - SELL_SHARE))] if len(peaks) >= 4 else None
 
 
+def change_share(prices: list[int], min_pairs: int) -> float | None:
+    """Aktivitet: hur ofta lägsta BIN ändras mellan mätningar, i den skala som gränserna är testade i (LIQ_SCALE)."""
+    pairs = list(zip(prices, prices[1:]))
+    return round(sum(1 for a, b in pairs if a != b) / len(pairs) * LIQ_SCALE, 2) if len(pairs) >= min_pairs else None
+
+
 def series_stats(ts: list[int], prices: list, now: int) -> dict | None:
     pts = [(t, p) for t, p in zip(ts, prices) if p]
     if not pts:
@@ -160,12 +167,10 @@ def series_stats(ts: list[int], prices: list, now: int) -> dict | None:
     out["vol"] = round(pstdev(rets), 2) if len(rets) >= 3 else None
     out["range_pct"] = round((out["p90"] / out["p10"] - 1) * 100, 1) if out["p10"] else None
     # Likviditet (uppskattning): hur ofta lägsta BIN ändras mellan mätningar.
-    pairs = list(zip(last24, last24[1:]))
-    out["liq"] = round(sum(1 for a, b in pairs if a != b) / len(pairs), 2) if len(pairs) >= 6 else None
+    out["liq"] = change_share(last24, 6)
     # Samma sak de senaste 3 timmarna: vad som rör sig just nu.
     last3 = [p for t, p in pts if t >= cur_ts - 3 * 3600]
-    pairs3 = list(zip(last3, last3[1:]))
-    out["liq3"] = round(sum(1 for a, b in pairs3 if a != b) / len(pairs3), 2) if len(pairs3) >= 5 else None
+    out["liq3"] = change_share(last3, 5)
 
     # Normalpris senaste 3 h och dygnets lägsta och högsta nivå (tierPlan i lib.js)
     out["med3"] = round(median(last3))
