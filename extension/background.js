@@ -210,7 +210,8 @@ chrome.notifications.onClicked.addListener(id => {
 
 // ------------------------------------------------------------ livepriser från FUT.GG
 // FUT.GG:s publika prisfiler uppdateras med några minuters mellanrum. Dashboarden frågar
-// var 3:e minut medan den är öppen; filerna hämtas bara om manifestet visar en ny version.
+// var 3:e minut medan den är öppen, FUTBIN- och FUT.GG-panelen när de läser in korten. Filerna hämtas bara om manifestet
+// visar en ny version: namnet byts med innehållet, så Chromes cache räcker även när bakgrundsskriptet startats om.
 const CDN = "https://r2.fut.gg/27";
 let LIVE = null, LIVE_CHECK = 0;
 function decodeIds(blob) {
@@ -218,29 +219,35 @@ function decodeIds(blob) {
   for (const d of blob.d) ids.push(ids[ids.length - 1] + d);
   return ids;
 }
-async function getJson(url) {
-  const r = await fetch(url, { cache: "no-store" });
+async function getJson(url, cache = "no-store") {
+  let r = await fetch(url, { cache });
+  if (!r.ok && cache === "force-cache") r = await fetch(url, { cache: "reload" });   // ett fel ska inte ligga kvar i cachen
   if (!r.ok) throw new Error(`FUT.GG svarade ${r.status}`);
-  return r.json();
+  return { body: await r.json(), at: Date.parse(r.headers.get("last-modified")) || Date.now() };
 }
+// ts är när FUT.GG skrev filen, inte när den hämtades: annars ser en gammal fil nyare ut än priset på sidan du har öppen.
 async function getLive(ids) {
   if (!LIVE || Date.now() - LIVE_CHECK > 150000) {
     LIVE_CHECK = Date.now();
-    const m = await getJson(`${CDN}/manifest.json`);
+    const { body: m } = await getJson(`${CDN}/manifest.json`);
     const v = m._version || 1, mh = m["player-prices-ps5"], dh = m["player-prices-ps5-dyn"] || "";
     if (!mh) throw new Error("FUT.GG:s manifest saknar prisfil");
     const key = mh + ":" + dh;
-    if (!LIVE || (LIVE.key !== key && Date.now() - LIVE.ts > 270000)) {   // ny fil hämtas högst var 4,5 min
-      const blob = await getJson(`${CDN}/player-prices-ps5.v${v}.${mh}.json`);
+    if (!LIVE || (LIVE.key !== key && Date.now() - LIVE.fetched > 270000)) {   // ny fil hämtas högst var 4,5 min
+      const { body: blob, at } = await getJson(`${CDN}/player-prices-ps5.v${v}.${mh}.json`, "force-cache");
       const all = decodeIds(blob), prices = {};
+      let ts = at;
       all.forEach((id, i) => { if (blob.s[i] === 0 && blob.p[i]) prices[id] = blob.p[i]; });
       if (dh) {
         try {
-          const dyn = await getJson(`${CDN}/player-prices-ps5-dyn.v${v}.${dh}.json`);
-          if (dyn.p && dyn.p.length === all.length) all.forEach((id, i) => { if (dyn.s[i] === 0 && dyn.p[i]) prices[id] = dyn.p[i]; });
+          const { body: dyn, at: dynAt } = await getJson(`${CDN}/player-prices-ps5-dyn.v${v}.${dh}.json`, "force-cache");
+          if (dyn.p && dyn.p.length === all.length) {
+            all.forEach((id, i) => { if (dyn.s[i] === 0 && dyn.p[i]) prices[id] = dyn.p[i]; });
+            ts = Math.max(ts, dynAt);
+          }
         } catch (e) { /* huvudfilen räcker */ }
       }
-      LIVE = { key, ts: Date.now(), prices };
+      LIVE = { key, ts, fetched: Date.now(), prices };
     }
   }
   const out = {};

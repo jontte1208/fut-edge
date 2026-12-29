@@ -130,6 +130,9 @@ const planned = FE.verdict({ current: 54000, sales: gs, listings: [], rarity: "T
 assert.deepStrictEqual([planned.verdict, planned.buyMax, planned.sell], ["KOP", 54000, 61000]);
 assert.ok(/försäljningar/.test(planned.basis));
 assert.strictEqual(FE.verdict({ current: 54000, sales: gs, listings: [], rarity: "Team of the week" }).verdict, "AVSTA");
+// TOTW ur Lazy får köpas när radarn inte varnar, även utan eget säkerhetsbetyg
+const lazyTotw = risk => FE.verdict({ current: 54000, sales: gs, listings: [], rarity: "Team of the week", radar: { risk, conf: null, points: null, touches: 9, plan: { ...plan, tier: "lazy" } } }).verdict;
+assert.deepStrictEqual([lazyTotw(null), lazyTotw("hackig graf")], ["KOP", "AVSTA"]);
 
 assert.ok(FE.verdict({ ...cheapGuarin, radar: { risk: null, conf: "MEDEL", points: 2, tier: "low", touches: 3 } }).checks.some(c => c.label === "Säkerhet" && /dygnslägsta/.test(c.text)));
 

@@ -127,6 +127,7 @@ Repot `jontte1208/fut-edge` kör GitHub Actions var 30:e minut och publicerar ti
    stresstest, exit och skäl. Klicka på talen för att kopiera.
 4. Gå till konsolen och gör köpet själv. Logga det med **Logga köp** och markera **Sålt** när det sålt.
 5. På FUTBIN- och FUT.GG-spelarsidor visar panelen (knappen nere till höger) radarns besked direkt.
+   På FUT.GG visar den också de högst fem bästa flipparna just nu.
 
 ### 5. Mobil (valfritt)
 Samma dashboard finns i `public/`. Importera repot i Vercel och sätt `GH_REPO`, `GH_TOKEN`

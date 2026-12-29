@@ -41,23 +41,7 @@
   }
 
   // Livepriser: FUT.GG:s prisfil hämtas av tillägget var 3:e minut medan dashboarden är öppen.
-  // Radarns analys (historik, strategier) kommer fortfarande från insamlingen – bara dagens pris byts.
-  function applyLive() {
-    if (!S.data || !S.live || !S.live.prices) return;
-    const radarTs = S.data.generated_at * 1000;
-    if (S.live.ts <= radarTs) return;
-    // Samma prisfil som radarn redan läst är ingen ny mätning.
-    if (S.data.cards.every(c => !S.live.prices[c.id] || S.live.prices[c.id] === c.price)) return;
-    for (const c of S.data.cards) {
-      const p = S.live.prices[c.id];
-      if (!p) continue;
-      if (c.radar_price == null) c.radar_price = c.price;
-      // Ett livepris långt från kortets normala nivå används inte (oftast en felprisad listning).
-      if (R.oddPrice(c, p) === "far") { c.live_odd = p; c.price = c.radar_price; delete c.price_ts; continue; }
-      delete c.live_odd;
-      c.price = p; c.price_ts = S.live.ts;
-    }
-  }
+  function applyLive() { S.data = R.withLivePrices(S.data, S.live); }
   async function pullLive(rerender) {
     if (!Store.inExtension || !S.data) return;
     try {
@@ -76,20 +60,7 @@
   const ageMin = () => (S.data ? Math.round((now() / 1000 - S.data.last_snapshot) / 60) : null);
   const stale = () => ageMin() != null && ageMin() > S.settings.staleMinutes;
 
-  function regime() {
-    const base = S.data ? S.data.regime : { state: "OKÄNT", reason: "ingen data" };
-    let state = base.state, note = null;
-    const m = S.market;
-    if (m && (now() - m.ts) / 3600000 <= S.settings.indexMaxAgeH) {
-      const i = (m.indices || []).find(x => x.name === "Index 100");
-      if (i) {
-        note = `FUTBIN Index 100 ${i.change > 0 ? "+" : ""}${i.change} %`;
-        if (i.change <= -5) state = "MARKET CRASH";
-        else if (i.change <= -3 && (state === "STABLE" || state === "BULLISH")) state = "VOLATILE";
-      }
-    }
-    return Object.assign({}, base, { state, note });
-  }
+  const regime = () => R.marketState(S.data ? S.data.regime : { state: "OKÄNT", reason: "ingen data" }, S.market, S.settings, now());
 
   const popName = id => {
     const it = S.pop && S.pop.items.find(x => String(x.eaId) === String(id));
@@ -482,7 +453,7 @@
   }
 
   // ---------------------------------------------------------- pass
-  const ideaOpts = () => ({ now: now(), nameOf, fbPrices: S.futbinPrices, genTs: S.data.generated_at, pageVerdicts: pages(), pop: S.pop, regime: regime().state, events: S.data.events });
+  const ideaOpts = () => ({ now: now(), nameOf, fbPrices: S.futbinPrices, genTs: S.data.generated_at, pageVerdicts: pages(), pop: S.pop, regime: regime().state, events: S.data.events, window: S.data.window });
   const hoursText = h => { const m = Math.round(h * 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
   const PASS_PAUSED = { "orolig marknad": "Marknaden är orolig. Köp inget nu, sälj det du har ute.", "paus vid släpp": "Paus runt ett nytt släpp, från 24 timmar före till 6 timmar efter. Köp inget nu, sälj det du har ute.",
     "datan är för gammal": "Priserna är för gamla. Vänta på en ny mätning innan du köper." };
@@ -493,7 +464,7 @@
     : `<br><span class="${r.listSold >= 3 ? "pos" : r.listSold >= 1 ? "mut" : "neg"}">${Math.round(r.listSold)} sålda/h</span>${r.listShare === null ? "" : `<br><span class="mut">${Math.round(r.listShare * 100)} % säljs</span>`}`);
   // Köplistan i Pass och Lazy. attr = knappens data-attribut. Netto räknas på Köp ≤, och på snipepriset på raden under.
   const buyTable = (rows, attr) => tbl('<th class="l">Spelare</th><th>Köp ≤</th><th>Lista på</th><th class="hide-m">Netto</th><th></th>',
-    rows.map((r, i) => `<tr><td class="l" style="white-space:normal"><b>${esc(r.name)}</b> ${r.c.rating || ""} <span class="mut">${esc(r.c.rarity || "")}</span><br>${r.buyNow ? `<span class="pos">köp nu ${fmt(r.m)}</span>` : `<span class="mut">nu ${fmt(r.m)}</span>`}${r.have ? ` <span class="mut">· du har ${r.have}</span>` : ""}${cardLink(r.c)} · <a href="${esc(fbSalesUrl(r.c))}" target="_blank">FUTBIN</a></td>
+    rows.map((r, i) => `<tr><td class="l" style="white-space:normal"><b>${esc(r.name)}</b> ${r.c.rating || ""} <span class="mut">${esc(r.c.rarity || "")}</span><br>${r.risk ? `<span style="color:#eab308">nu ${fmt(r.m)}, osäkert: ${esc(r.risk)}</span>` : r.buyNow ? `<span class="pos">köp nu ${fmt(r.m)}</span>` : `<span class="mut">nu ${fmt(r.m)}</span>`}${r.have ? ` <span class="mut">· du har ${r.have}</span>` : ""}${cardLink(r.c)} · <a href="${esc(fbSalesUrl(r.c))}" target="_blank">FUTBIN</a></td>
       <td><b class="pos">${fmt(r.buyMax)}</b>${r.snipe ? `<br><span class="mut">snipa ${fmt(r.snipe)}</span>` : ""}</td><td><b style="color:#60a5fa">${fmt(r.sell)}</b>${soldNote(r)}</td><td class="hide-m">${fmt(R.netProfit(r.buyMax, r.sell))}${r.snipe ? `<br><span class="mut">${fmt(R.netProfit(r.snipe, r.sell))}</span>` : ""}</td>
       <td><button class="btn pri" data-${attr}="${i}">Köpt</button></td></tr>`).join(""));
   function viewPass() {

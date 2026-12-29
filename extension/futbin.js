@@ -8,7 +8,7 @@
   const R = self.Radar, Store = self.RadarStore, FE = self.FutEdge;
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = n => (n == null || Number.isNaN(n) ? "–" : Math.round(n).toLocaleString("sv-SE"));
-  const SIGC = { "STRONG BUY": "#22c55e", BUY: "#4ade80", WATCH: "#eab308", "HOLD/WAIT": "#94a3b8", AVOID: "#ef4444" };
+  const VERDICT = { KOP: ["BRA KÖP", "#22c55e"], BEVAKA: ["BEVAKA", "#eab308"], AVSTA: ["AVSTÅ", "#ef4444"] };   // samma ord som på FUT.GG
 
   const P = self.FutbinParse;
   const page = () => P.pageType(location.pathname);
@@ -53,7 +53,28 @@
   const copy = v => navigator.clipboard.writeText(String(v)).catch(() => {});
 
   async function cards() {
-    try { return await self.RadarFetch("cards.json"); } catch (e) { return { error: e.message }; }
+    try {
+      const d = await self.RadarFetch("cards.json");
+      const live = await R.liveOrNull(chrome.runtime.sendMessage({ type: "getLive", ids: d.cards.map(c => c.id) }));
+      return R.withLivePrices(d, live);
+    } catch (e) { return { error: e.message }; }
+  }
+
+  // Ger beskedet för ett kort, med samma underlag och livepriser som listan på FUT.GG.
+  async function adviser(d) {
+    const saved = Object.fromEntries(await Promise.all(Object.entries(R.SAVED).map(async ([key, empty]) => [key, await Store.get(key, empty)])));
+    const { s, positions, opts } = R.adviceInput(d, saved, Date.now());
+    return c => R.cardAdvice(c, s, positions, opts);
+  }
+  const soldText = a => `${String(+a.listSold.toFixed(1)).replace(".", ",")}/h${a.listShare == null ? "" : ` · ${Math.round(a.listShare * 100)} % säljs`}`;
+  function adviceHtml(a, tooFew) {
+    const [label, color] = VERDICT[a.verdict];
+    return `<div class="sig" style="color:${color}">${label}</div><div>${esc(a.reason)}</div>
+      ${a.buyMax ? `<div class="nums"><div data-c="${a.buyMax}"><small>KÖP ≤ (klicka = kopiera)</small><b>${fmt(a.buyMax)}</b></div><div data-c="${a.sell}"><small>LISTA PÅ</small><b>${fmt(a.sell)}</b></div></div>
+      <div class="kv"><span>Netto efter skatt</span><span>${fmt(a.net)}</span></div>` : ""}
+      <div class="kv"><span>Pris nu</span><span>${fmt(a.price)}</span></div>
+      ${!a.buyMax ? "" : a.listSold == null ? `<div class="muted" style="margin-top:6px">${tooFew ? "För få auktioner senaste 3 timmarna, så listpriset kan inte kollas." : "Öppna fliken Market innan du köper, så kollas listpriset mot riktiga försäljningar."}</div>`
+      : `<div class="kv"><span>Sålda för listpriset</span><span>${soldText(a)}</span></div>`}`;
   }
 
   // ---------------------------------------------------------- sidor
@@ -70,6 +91,13 @@
     const key = location.pathname + [...document.querySelectorAll("table.auctions-table")].map(t => t.textContent).join("");
     if (key !== table.key) table = { key, ts: Date.now() };
     return table.ts;
+  }
+  // Samma sak för priset på kortets sida.
+  let priced = { key: null, ts: 0 };
+  function priceReadAt(p) {
+    const key = [location.pathname, p.price, p.updatedMin].join();
+    if (key !== priced.key) priced = { key, ts: Date.now() };
+    return priced.ts;
   }
   // Försäljningarna på sidan, sparade för Lazy och Pass. null = sidan visar inga eller för få.
   const SALES_KEEP_MS = 12 * 3600000;
@@ -92,19 +120,16 @@
     await saveIds(items);
     if (!render) return;
     const d = await cards();
-    const s = R.withDefaults(await Store.get("settings", {}));
     let html = `<section><b>${items.length} populära kort lästa</b><div class="muted">${items.filter(i => i.eaId).length} matchade exakt via kort-id. Popularitet används nu i Trading Score i 24 h.</div></section>`;
     if (d.error) html += `<section class="err">${esc(d.error)}</section>`;
     else {
-      const pop = { ts: Date.now(), items };
+      const advise = await adviser(d), order = Object.keys(VERDICT);
       const rows = items.map(it => {
         const c = d.cards.find(x => String(x.id) === String(it.eaId));
-        if (!c) return null;
-        const { best } = R.bestFor(c, d.texts, s, pop, d.regime.state, Date.now());
-        return { it, c, best };
-      }).filter(Boolean).sort((a, b) => (R.SIG_RANK[b.best.signal] - R.SIG_RANK[a.best.signal]) || b.best.score - a.best.score);
-      html += `<section><div class="muted" style="margin-bottom:6px">Populära kort enligt radarn</div>${rows.slice(0, 12).map(({ it, best }) =>
-        `<div class="row"><a href="${esc(it.url)}">#${it.rank} ${esc(it.name)} ${it.rating || ""}</a><span><span class="b" style="color:${SIGC[best.signal]}">${best.signal}</span> ${best.score}</span></div>`).join("") || '<div class="muted">Inga av korten finns i din historik ännu.</div>'}</section>`;
+        return c ? { it, a: advise({ ...c, name: c.name || it.name }) } : null;
+      }).filter(Boolean).sort((x, y) => order.indexOf(x.a.verdict) - order.indexOf(y.a.verdict) || x.it.rank - y.it.rank);
+      html += `<section><div class="muted" style="margin-bottom:6px">Populära kort enligt radarn</div>${rows.slice(0, 12).map(({ it, a }) =>
+        `<div class="row"><a href="${esc(it.url)}">#${it.rank} ${esc(it.name)} ${it.rating || ""}</a><span>${a.buyMax ? `≤ ${fmt(a.buyMax)} ` : ""}<span class="b" style="color:${VERDICT[a.verdict][1]}">${VERDICT[a.verdict][0]}</span></span></div>`).join("") || '<div class="muted">Inga av korten finns i din historik ännu.</div>'}</section>`;
     }
     body.innerHTML = html + `<section><button class="btn" id="dash">Öppna dashboard</button></section>`;
     root.getElementById("dash").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#popular" });
@@ -125,11 +150,12 @@
 
   async function onPlayer(render) {
     const p = readPlayer();
+    let tooFew = false;
     if (p.eaId) {
       await saveIds([p]);
-      await saveSales(p.eaId);
+      tooFew = !await saveSales(p.eaId) && !!document.querySelector("table.auctions-table");
       const seen = await Store.get("futbinPrices", {});
-      seen[p.eaId] = { price: p.price, lowest: p.lowest, ts: Date.now(), updatedMin: p.updatedMin, platform: p.platform };
+      seen[p.eaId] = { price: p.price, lowest: p.lowest, ts: priceReadAt(p), updatedMin: p.updatedMin, platform: p.platform };
       await Store.set("futbinPrices", seen);
     }
     if (!render) return;
@@ -143,40 +169,24 @@
     if (d && d.error) html += `<section class="err">${esc(d.error)}</section>`;
     else if (p.eaId && !c) html += `<section class="muted">Kortet finns inte i din egen prishistorik (spåras från 2 000 coins). Radarn ger inget besked utan egen data.</section>`;
     if (c) {
-      const s = R.withDefaults(await Store.get("settings", {}));
-      const pop = await Store.get("futbinPopular", null);
-      const { best, popRank } = R.bestFor(c, d.texts, s, pop, d.regime.state, Date.now());
-      const fb = p.price;
-      const diff = fb && c.price ? (fb / c.price - 1) * 100 : null;
-      html += `<section><div class="sig" style="color:${SIGC[best.signal]}">${best.signal}</div>
-        <div class="muted">${{ safe: "SAFE FLIP", slow: "SLOW FLIP", rebound: "REBOUND FLIP" }[best.key]} · score ${best.score} · data ${c.rel_label}${popRank ? ` · populär #${popRank}` : ""}</div>
-        <div class="nums"><div data-c="${best.max_buy}"><small>MAX KÖP (klicka = kopiera)</small><b>${fmt(best.max_buy)}</b></div>
-        <div data-c="${best.sell}"><small>SÄLJ FÖR</small><b>${fmt(best.sell)}</b></div></div>
-        <div class="kv"><span>Netto / ROI</span><span>${fmt(best.net)} · ${best.roi ?? "–"} %</span></div>
-        <div class="kv"><span>Pris FUT.GG (radarns mätning)</span><span>${fmt(c.price)} <span class="muted">mätt ${c.age_min} min sedan</span></span></div>
-        <div class="kv"><span>Pris FUTBIN (sidan)</span><span>${fmt(fb)} ${p.updatedMin != null ? `<span class="muted">${p.updatedMin} min sedan</span>` : ""}</span></div>
-        ${diff != null && Math.abs(diff) >= 3 ? `<div class="warn">FUTBIN och FUT.GG skiljer ${diff > 0 ? "+" : ""}${diff.toFixed(1)} %. FUTBIN:s pris är oftast färskast – ${diff > 0 ? "kortet har troligen stigit sedan mätningen" : "kortet har troligen fallit sedan mätningen"}. Kontrollera på konsolen.</div>` : ""}
-        ${fb && best.max_buy && fb <= best.max_buy ? `<div style="color:#4ade80">FUTBIN:s lägsta BIN ligger på eller under max köp.</div>` : ""}
-        ${snipeBox(fb, c, s)}
-        ${(best.capsText.concat(best.reasonsText)).length ? `<ul>${best.capsText.concat(best.reasonsText).map(r => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
+      const advice = (await adviser(d))({ ...c, name: c.name || p.name });
+      html += `<section>${adviceHtml(advice, tooFew)}
         <button class="btn" id="watch">Bevaka</button><button class="btn" id="dash">Dashboard</button></section>`;
       body.innerHTML = html;
       root.querySelectorAll("[data-c]").forEach(el => el.onclick = () => copy(el.dataset.c));
       root.getElementById("watch").onclick = async () => {
         const w = await Store.get("watchlist", []);
-        if (!w.some(x => String(x.eaId) === String(c.id))) w.push({ eaId: c.id, name: c.name || p.name, target: best.max_buy || null, added: Date.now() });
+        if (!w.some(x => String(x.eaId) === String(c.id))) w.push({ eaId: c.id, name: c.name || p.name, target: advice.buyMax || null, added: Date.now() });
         await Store.set("watchlist", w);
         root.getElementById("watch").textContent = "Bevakas ✓";
       };
       root.getElementById("dash").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#card=" + c.id });
       return;
     }
-    if (p.price && p.platform !== "pc") html += snipeBox(p.price, null, R.withDefaults(await Store.get("settings", {})));
     body.innerHTML = html;
-    root.querySelectorAll("[data-c]").forEach(el => el.onclick = () => copy(el.dataset.c));
   }
 
-  // Sidan Sales: samma köp- och listpris som i Lazy, kollat mot försäljningarna på sidan.
+  // Sidan Sales: försäljningarna på sidan, och samma besked som på kortets sida.
   async function onSales(render) {
     const p = readSalesPage(), record = p.platform === "pc" ? null : await saveSales(p.eaId);
     if (p.eaId) await saveIds([{ ...p, url: `${location.origin}/27/player/${p.futbinId}` }]);
@@ -186,29 +196,13 @@
     const head = `<section><b>${esc(p.name)}</b>`;
     if (why) { body.innerHTML = `${head}<div class="warn">${esc(why)}</div></section>`; return; }
     const d = await cards(), c = d.error ? null : d.cards.find(x => String(x.id) === String(p.eaId));
-    const s = R.withDefaults(await Store.get("settings", {}));
-    const stale = !!c && (Date.now() / 1000 - d.last_snapshot) / 60 > s.staleMinutes;
-    const plan = c && R.lazyPlan(c, c.price, s, { regime: d.regime.state, events: d.events, stale, sellCap: record.ceiling });
-    const share = plan && R.soldShare(record.bin, record.unsold, plan.sell);
     body.innerHTML = `${head} <span class="muted">senaste ${fmt(Math.round(record.soldHours * 60))} min</span>
       <div class="kv"><span>Sålda</span><span>${record.salesCount} (${String(record.sph).replace(".", ",")}/h)</span></div>
       <div class="kv"><span>Osålda</span><span>${record.unsold.length}</span></div>
       <div class="kv"><span>Säljs upp till</span><span>${record.ceiling ? fmt(R.roundDown(record.ceiling)) : "säljs för sällan"}</span></div></section>
-      <section>${d.error ? `<div class="err">${esc(d.error)}</div>` : plan ? `<b>Lazy</b><div class="nums"><div data-c="${plan.buyMax}"><small>KÖP ≤ (kopiera)</small><b>${fmt(plan.buyMax)}</b></div><div data-c="${plan.sell}"><small>LISTA PÅ</small><b>${fmt(plan.sell)}</b></div></div>
-        <div class="kv"><span>Netto</span><span>${fmt(plan.net)}</span></div>${share == null ? "" : `<div class="kv"><span>Andel som säljs för listpriset</span><span>${Math.round(share * 100)} %</span></div>`}`
-      : `<div class="muted">${stale ? "Priserna är för gamla. Vänta på en ny mätning innan du köper." : "Kortet är inget köp i Lazy just nu."}</div>`}</section>`;
+      <section>${d.error ? `<div class="err">${esc(d.error)}</div>` : c ? adviceHtml((await adviser(d))({ ...c, name: c.name || p.name }))
+      : '<div class="muted">Kortet finns inte i din egen prishistorik.</div>'}</section>`;
     root.querySelectorAll("[data-c]").forEach(el => el.onclick = () => copy(el.dataset.c));
-  }
-
-  // Snipe på FUTBIN-priset du ser just nu (marknad + påslag, aldrig över kortets p90).
-  function snipeBox(price, c, s) {
-    if (!price) return "";
-    const k = R.snipeCalc(price, c, Object.assign({}, s, { bidSellMode: "markup" }));
-    if (!k) return `<div class="muted" style="margin-top:6px">Snipe på ${fmt(price)}: ger inte minst ${fmt(s.bidMinNet)} netto.</div>`;
-    return `<div style="margin-top:8px;padding-top:8px;border-top:1px solid #2a3340"><b>Snipe på FUTBIN-priset ${fmt(price)}</b>
-      <div class="nums"><div data-c="${k.maxSnipe}"><small>SNIPA ≤ (kopiera)</small><b>${fmt(k.maxSnipe)}</b></div><div data-c="${k.sell}"><small>LISTA PÅ</small><b>${fmt(k.sell)}</b></div></div>
-      <div class="kv"><span>Maxbud</span><span>${fmt(k.maxBid)}</span></div>
-      <div class="kv"><span>Netto snipe / bud</span><span>${fmt(k.net)} / ${fmt(k.netBid)}</span></div></div>`;
   }
 
   let lastPath = null;

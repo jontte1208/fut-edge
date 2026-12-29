@@ -577,4 +577,89 @@ t("fodder: köpsignal när golvet ligger nära botten", () => {
   assert.ok(r.net > 0 && r.sell > r.buy);
 });
 
+t("ett besked per kort: samma priser som i Lazy, Pass och Köpförslag", () => {
+  const now = Date.now(), H = 3600000, s = R.withDefaults({}), genTs = now / 1000 - 60, one = { stale: false, regime: "STABLE", events: [], now, genTs };
+  const c = { ...TIER, prev: 45000, low6: Array(15).fill(46000), n6: 60 };
+  const advice = (extra, opts, positions = []) => R.cardAdvice({ ...c, ...extra }, s, positions, { ...one, ...opts });
+  const list = (view, extra) => R[view]([{ ...c, ...extra }], s, [], one).buys[0];
+
+  const buy = advice({}), lazy = list("lazyList", {});
+  assert.deepStrictEqual([buy.verdict, buy.from, buy.buyMax, buy.sell, buy.net], ["KOP", "Lazy", lazy.buyMax, lazy.sell, R.netProfit(lazy.buyMax, lazy.sell)]);
+  const wait = advice({ price: 48000, prev: 48000 }), pass = list("passView", { price: 48000, prev: 48000 });
+  assert.deepStrictEqual([wait.verdict, wait.from, wait.buyMax, wait.sell, /48.000 är för högt/.test(wait.reason)], ["BEVAKA", "Pass", pass.buyMax, pass.sell, true]);
+  const single = advice({ prev: 52000 });                                          // en enda billig listning
+  assert.deepStrictEqual([single.verdict, /en billig listning/.test(single.reason)], ["BEVAKA", true]);
+
+  const why = (...args) => { const a = advice(...args); assert.deepStrictEqual([a.verdict, a.buyMax], ["AVSTA", undefined]); return a.reason; };
+  assert.match(why({ price: 50000, prev: 50000 }), /priset 50.000 ligger för långt över köpgränsen 47.000/);
+  assert.match(why({ price: 48000, prev: 48000, low6: Array(15).fill(47500) }), /inte varit nere på köpgränsen/);
+  assert.match(why({}, { stale: true }), /datan är för gammal/);
+  assert.match(why({}, { regime: "MARKET CRASH" }), /orolig marknad/);
+  assert.match(why({}, {}, [{ strategy: "pass", eaId: 1, qty: 3 }]), /du har redan 3/);
+  assert.match(why({}, { pageVerdicts: { 1: { ts: now, verdict: "AVSTA", buyMax: 40000, sell: 45000, price: 45000 } } }), /FUT.GG-sidan avråder/);
+  const sales = ceiling => ({ pageVerdicts: { 1: { ts: now, salesTs: now, bin: [ceiling], unsold: [], sold: Array(9).fill(40000), soldHours: 1, ceiling, salesSrc: "FUTBIN" } } });
+  assert.match(why({}, sales(0)), /säljs för billigt på FUTBIN/);
+  assert.deepStrictEqual([advice({}, sales(50000)).sell, advice({}, sales(50000)).listSold], [50000, 1]);
+
+  const fb = { 1: { price: 47250, ts: now, updatedMin: 0, platform: "console" } };  // nyare pris på FUTBIN-sidan gäller
+  assert.deepStrictEqual([advice({}, { fbPrices: fb }).verdict, advice({}, { fbPrices: fb }).price], ["KOP", 47250]);
+  assert.strictEqual(advice({}, { fbPrices: { 1: { ...fb[1], ts: now - H } } }).price, 45000);
+});
+
+t("marknadsläget sänks när FUTBIN Index 100 faller", () => {
+  const now = Date.now(), s = R.withDefaults({}), state = (change, base = "STABLE", age = 0) =>
+    R.marketState({ state: base, reason: "r" }, { ts: now - age * 3600000, indices: [{ name: "Index 100", change }] }, s, now).state;
+  assert.deepStrictEqual([state(-2), state(-3), state(-5), state(-3, "MARKET CRASH"), state(-9, "STABLE", 4)], ["STABLE", "VOLATILE", "MARKET CRASH", "MARKET CRASH", "STABLE"]);
+  assert.deepStrictEqual(R.marketState({ state: "STABLE" }, null, s, now), { state: "STABLE", note: null });
+});
+
+t("livepriser: nyare prisfil byter priset, felprisade listningar och gamla filer gör det inte", () => {
+  const card = { id: 1, price: 50000, med24: 50000 }, data = { generated_at: 1000, cards: [card, { ...card, id: 2 }] };
+  const live = (prices, ts = 2000000) => R.withLivePrices(data, { ts, prices });
+  assert.deepStrictEqual(live({ 1: 47000 }).cards, [{ ...card, radar_price: 50000, price: 47000, price_ts: 2000000 }, data.cards[1]]);
+  assert.deepStrictEqual(live({ 1: 20000 }).cards[0], { ...card, radar_price: 50000, live_odd: 20000 });
+  const again = R.withLivePrices(live({ 1: 47000 }), { ts: 3000000, prices: { 1: 46000 } }).cards[0];
+  assert.deepStrictEqual([again.radar_price, again.price, again.price_ts], [50000, 46000, 3000000]);
+  for (const same of [live({ 1: 47000 }, 900000), live({ 1: 50000 }), R.withLivePrices(data, null), R.withLivePrices(data, { error: "nere" })]) assert.strictEqual(same, data);
+  assert.strictEqual(card.price, 50000);
+});
+
+t("bästa flippen nu: bara kort som säljs ofta, köpbara först, högst fem", () => {
+  const now = Date.now(), s = R.withDefaults({}), base = { ...TIER, prev: 45000, low6: Array(15).fill(46000), n6: 60, liq: 0.7, liq3: 0.7, ch: {}, vol: 3, touches: 6, p10: 45000, p90: 55000 };
+  const wait = { price: 48000, prev: 48000 }, cards = [{ ...base, ...wait, id: 1, liq: 0.8 }, { ...base, id: 2, liq: 0.6 }, { ...base, id: 3, liq: 0.59 }, { ...base, id: 4, liq: 0.65 }];
+  const top = (list, opts) => R.topFlips(list, s, [], { now, genTs: now / 1000 - 60, regime: "STABLE", events: [], ...opts });
+  assert.deepStrictEqual(top(cards).buys.map(a => [a.c.id, a.verdict]), [[4, "KOP"], [2, "KOP"], [1, "BEVAKA"]]);
+  assert.strictEqual(top(Array.from({ length: 9 }, (_, i) => ({ ...base, id: i + 1 }))).buys.length, 5);
+  assert.deepStrictEqual(top(cards, { regime: "MARKET CRASH" }), { paused: "orolig marknad", buys: [] });
+});
+
+t("bästa flippen nu: kort som radarn varnar för är inget köp", () => {
+  const now = Date.now(), s = R.withDefaults({}), opts = { now, genTs: now / 1000 - 60, regime: "STABLE", events: [] };
+  const shaky = { ...TIER, prev: 25000, price: 25000, p10: 24000, p50: 27000, med24: 27000, med3: 28000, peak3h: 29500, p80: 29000, p90: 34000, low: 23500, high: 35000, low24: 23500, low6: Array(15).fill(25000), n6: 60, liq: 0.7 };
+  assert.strictEqual(R.lazyList([shaky], s, [], opts).buys.length, 1);
+  const a = R.cardAdvice(shaky, s, [], opts);
+  assert.deepStrictEqual([a.verdict, a.risk, a.reason], ["BEVAKA", "börjar falla", "Priset är rätt, men kortet är osäkert: börjar falla."]);
+  assert.deepStrictEqual(R.topFlips([shaky], s, [], opts).buys, []);
+});
+
+t("underlaget till beskedet: gammal data, fallande index, släpp, FUTBIN-pris och FUTBIN-sälj räknas med", () => {
+  const now = Date.now(), H = 3600000, d = { generated_at: now / 1000 - 600, last_snapshot: now / 1000 - 600, regime: { state: "STABLE" }, events: [{ at: new Date(now + 9 * H).toISOString(), label: "x" }] };
+  const input = (saved, data = d) => R.adviceInput(data, { ...R.SAVED, ...saved }, now).opts;
+  const sales = { 1: { salesTs: now, sph: 9, bin: [], sold: [], ceiling: 1 } }, prices = { 1: { price: 5 } };
+  assert.deepStrictEqual([input({}).stale, input({}, { ...d, last_snapshot: now / 1000 - 5 * 3600 }).stale], [false, true]);
+  assert.strictEqual(input({ futbinMarket: { ts: now, indices: [{ name: "Index 100", change: -6 }] } }).regime, "MARKET CRASH");
+  assert.deepStrictEqual([input({}).events, input({ futbinPrices: prices }).fbPrices, input({ futbinSales: sales }).pageVerdicts[1].sph], [d.events, prices, 9]);
+});
+
+t("besked: sällan sålda kort och fredag före kl 19 är inget köp", () => {
+  const now = Date.now(), s = R.withDefaults({}), c = { ...TIER, prev: 45000, low6: Array(15).fill(46000), n6: 60 }, one = { stale: false, regime: "STABLE", events: [], now, genTs: now / 1000 - 60 };
+  const rate = sph => ({ ...one, pageVerdicts: { 1: { ts: now, salesTs: now, sph, sold: Array(20).fill(45000), bin: [], soldHours: 1 } } });
+  assert.deepStrictEqual([R.cardAdvice(c, s, [], rate(5)).risk, R.cardAdvice(c, s, [], rate(5)).verdict], ["säljs sällan", "BEVAKA"]);
+  assert.strictEqual(R.cardAdvice(c, s, [], rate(6)).verdict, "KOP");
+  assert.strictEqual(R.lazyList([c], s, [], rate(5)).buys[0].risk, "säljs sällan");
+  const friday = { ...one, window: { buy_ok: false, label: "Nytt innehåll kl 19 – vänta med köp" } };
+  assert.deepStrictEqual([R.topFlips([c], s, [], friday).paused, R.lazyList([c], s, [], friday).paused, R.passView([c], s, [], friday).paused], Array(3).fill("paus vid släpp"));
+  assert.strictEqual(R.adviceInput({ window: friday.window, regime: {} }, R.SAVED, now).opts.window, friday.window);
+});
+
 console.log(`lib: ${n} tester OK`);
