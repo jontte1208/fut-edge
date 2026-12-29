@@ -169,6 +169,7 @@ def series_stats(ts: list[int], prices: list, now: int) -> dict | None:
 
     # Normalpris senaste 3 h och dygnets lägsta och högsta nivå (tierPlan i lib.js)
     out["med3"] = round(median(last3))
+    out["prev"] = pts[-2][1] if len(pts) > 1 else None   # förra mätningen: skiljer en enda billig listning från ett lägre pris (lazyIdea i lib.js)
     out["lo24"], out["hi24"] = round(percentile(last24, 10)), round(percentile(last24, 90))
     out["peak3h"] = quick_sell_level(pts, cur_ts)   # nivå där kortet brukar säljas inom 3 h
 

@@ -202,20 +202,18 @@
     if (seen && seen.verdict === "AVSTA") return { c, skip: "avstå" };
     if (!idea && !(seen && seen.verdict === "KOP")) return { c, skip: e.skip, wait: e.wait };
     if (!seen && idea.conf === "LÅG") return { c, skip: "osäkert", wait: idea.popular ? idea.buyMax : null };
-    const src = seen || idea, price = idea ? idea.m : c.price;
+    const src = seen || idea, radarPrice = idea ? idea.m : c.price, price = seen ? self.Radar.seenPrice(seen, c, radarPrice, cards.generated_at) : radarPrice;
     return { c, price, buyMax: src.buyMax, sell: src.sell, net: src.net, conf: idea ? idea.conf : null,
-      rank: idea ? self.Radar.ideaRank(idea) : 0, tier: idea ? idea.tier : null, under: idea ? idea.under ?? 0 : 0, points: idea ? idea.points : 0, popular: !!idea && idea.popular, now: price <= src.buyMax && (!seen || seen.verdict === "KOP"),
+      rank: idea ? self.Radar.ideaRank(idea) : 0, tier: idea ? idea.tier : null, under: idea ? idea.under ?? 0 : 0, points: idea ? idea.points : 0, popular: !!idea && idea.popular, now: seen ? self.Radar.seenBuyNow(seen, price) : price <= src.buyMax,
       dip: self.Radar.dipShare(c, src.buyMax, 1) };
   }
 
   // Radarns syn på kortet du tittar på, utan budgetgräns och utan sidans eget besked
   // (annars skulle beskedet bekräfta sig självt).
   const RISKS = ["ovanligt pris", "stort prisfall", "finns i packs", "rasar", "börjar falla", "rusar", "fallande trend", "faller", "hackig graf", "orolig marknad", "paus vid släpp"];
-  const MIN_SALES = 20;   // så många Köp nu-sälj på sidan krävs för att de ska styra säljpriset
   function radarFor(id, sa, current) {
     const e = ideas.get(String(id)); if (!e) return null;
-    const fromSales = !!sa && sa.bin.length >= MIN_SALES;
-    const plan = self.Radar.tierPlan(e.c, current ?? e.c.price, rset.bidMinNet, fromSales ? sa.ceiling : undefined);
+    const plan = self.Radar.tierPlan(e.c, current ?? e.c.price, rset.bidMinNet, self.Radar.sellCeiling(sa));
     const { idea, skip } = self.Radar.ideaFor(e.c, { ...rset, budget: Infinity }, { fbPrices, genTs: cards.generated_at, regime: regimeState(), events: cards.events });
     const risk = RISKS.includes(skip) ? skip : idea && idea.conf === "LÅG" ? `bara ${idea.points} av 6 säkerhetspoäng` : null;
     return { risk, conf: idea ? idea.conf : null, points: idea ? idea.points : null, tier: idea ? idea.tier : null, touches: e.c.touches, plan };
@@ -295,16 +293,13 @@
   let lastSaved = "";
   const setSeen = v => { pageVerdicts = v; };
   function saveGraphVerdict(id, r, sa) {
-    const hasVerdict = r && r.sell && /graf|försälj/.test(r.basis || "");
-    if (!hasVerdict && !(sa && sa.count >= 5)) return;
-    const key = [id, r && r.verdict, r && r.buyMax, r && r.sell, sa && sa.count, sa && sa.perHour].join(":");
+    const record = self.Radar.pageRecord(r, sa, Date.now());
+    if (!record) return;
+    const key = [id, record.verdict, record.buyMax, record.sell, record.price, record.salesCount, record.sph].join(":");
     if (key === lastSaved || !alive()) return;
     lastSaved = key;
     chrome.storage.local.get({ pageVerdicts: {} }).then(({ pageVerdicts }) => {
-      const prev = pageVerdicts[id] || {};
-      pageVerdicts[id] = Object.assign(prev, { ts: Date.now() },
-        hasVerdict ? { verdict: r.verdict, buyMax: r.buyMax, sell: r.sell, net: r.net, roi: r.roi, basis: r.basis, reason: r.reason } : {},
-        sa && sa.count >= 5 ? { sph: sa.perHour, salesMedian: sa.median, salesCount: sa.count, sold: sa.prices, soldHours: sa.hours } : {});
+      pageVerdicts[id] = { ...pageVerdicts[id], ...record };
       setSeen(pageVerdicts);
       for (const k of Object.keys(pageVerdicts)) if (Date.now() - pageVerdicts[k].ts > 2 * 86400000) delete pageVerdicts[k];
       chrome.storage.local.set({ pageVerdicts });

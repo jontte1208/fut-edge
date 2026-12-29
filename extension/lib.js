@@ -28,7 +28,7 @@
     budget: 2000000, reservePct: 25, maxPlayerPct: 5, maxPlayerPctStrong: 7.5, maxTypePct: 30,
     safeMinNet: 2000, safeMinRoi: 5, slowMinNet: 2000, slowMinRoi: 1.5, reboundMinNet: 2000, reboundMinRoi: 5,
     bidMinPrice: 5000, bidMaxPrice: 65000, bidMinNet: 2000, bidMinRoi: 5, bidMinLiq: 0.5, bidMaxUnder: 10,
-    bidSkipTotw: true, bidPreset: 2, netPreset: 1, bidSellMode: "median", liveMaxMin: 30, markupMinRoi: 1.5, lazyPct: 8, lazyMinPrice: 2000, lazyFodder: false, ideaMinRoi: 4, ideaNotify: true,
+    bidSkipTotw: true, bidPreset: 2, netPreset: 1, bidSellMode: "median", liveMaxMin: 30, markupMinRoi: 1.5, ideaMinRoi: 4, ideaNotify: true,
     notify: true, notifyMin: "BUY", positionAlerts: true, planAlerts: true, staleMinutes: 75, popularMaxAgeH: 24, indexMaxAgeH: 3,
   };
   // Rekommenderade budinställningar (se README). Skrivs över en gång för äldre sparade inställningar.
@@ -388,39 +388,40 @@
     return { rows, old, limit, total: pop.items.length };
   }
 
-  // ------------------------------------------------------------ lazy selling
-  // Kort som rör sig mest just nu (uppskattning: hur ofta lägsta pris ändras de senaste 3 h,
-  // eller FUT.GG:s sälj/timme för kort du öppnat). Lazy-pris = marknad + lazyPct %.
-  function lazyList(cards, s, pageVerdicts, nameOf, now, fbPrices, genTs, limit = 60) {
-    const maxPrice = s.budget * s.maxPlayerPctStrong / 100;
-    const rows = [];
-    for (const c of cards || []) {
-      const name = nameOf ? nameOf(c) : c.name;
-      if (!name || /^Kort #/.test(name)) continue;
-      const live = liveFor(c, fbPrices, now, s.liveMaxMin, genTs);
-      const mkt = live ? live.price : c.price;
-      if (!mkt || mkt < s.lazyMinPrice || mkt > maxPrice) continue;
-      if (s.lazyFodder && !(c.rating >= 84 && c.rating <= 88 && mkt <= 15000)) continue;
-      if (oddPrice(c, mkt) === "far" || c.holo) continue;
-      const pv = pageVerdicts && pageVerdicts[c.id] && now - pageVerdicts[c.id].ts < 12 * 3600000 ? pageVerdicts[c.id] : null;
-      const sph = pv && pv.sph != null ? pv.sph : null;
-      const act = sph != null ? Math.min(1, sph / 20) : (c.liq3 ?? c.liq);
-      if (act == null || act < 0.3) continue;
-      let list = roundUp(mkt * (1 + s.lazyPct / 100));
-      if (list <= mkt) list = roundUp(mkt + priceStep(mkt));
-      if (c.p90 && c.price && list > c.p90 * (mkt / c.price) * 1.15) list = roundDown(c.p90 * (mkt / c.price) * 1.15);
-      const netMarket = netProfit(mkt, list);
-      const buyMax = maxBuyFor(list, Math.max(100, list * 0.03));
-      const ch = c.ch || {}, warn = [];
-      if (c.in_packs) warn.push("i packs – fler säljare");
-      if ((ch["6h"] ?? 0) <= -5 || (ch["1h"] ?? 0) < -2) warn.push("faller");
-      if ((c.flags || []).length) warn.push("prisavvikelse");
-      rows.push({ c, name, mkt, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG", list, netMarket,
-        buyMax, netBuyMax: buyMax ? netProfit(buyMax, list) : null, act, sph, warn,
-        rank: act * (warn.length ? 0.6 : 1) });
-    }
-    rows.sort((a, b) => b.rank - a.rank || b.netMarket - a.netMarket);
-    return rows.slice(0, limit);
+  // ------------------------------------------------------------ lazy: köp till lägsta priset nu, snipa extra kopior efteråt
+  // Kort som säljs ofta, ligger under normalpriset (median senaste 3 h) och ger minst 2k netto på nivån de når inom 3 h
+  // (peak3h). Störst rabatt mot normalpriset först. Omspelat på prishistoriken 22–29 dec 2026, pass på 2 h och 30 kort:
+  // +70k per pass senaste 48 h och +21k över veckan. Med aktivitet minst 0,6 i stället för 0,4: +28k och +5k, och inte
+  // säkrare. Gamla listan (marknadspris, lista 8 % över, mest rörelse först) gav −44k och −43k. Det var en enda julvecka
+  // och regeln valdes på samma data, så räkna med lägre vinst framåt.
+  // snipe: priset att leta extra kopior för när du redan köpt det som låg ute. Att snipa först kostade vinst: efter
+  // 5 minuter gick bara 77 % av korten att köpa. 2 % under dök upp inom 5 minuter i 14 % av fallen, 5 % under i 3 %.
+  const LAZY_MIN_PRICE = 10000, LAZY_ROWS = 15, LAZY_LIQ = 0.4, LAZY_SNIPE = 0.02;
+  function lazyIdea(c, s, opts, now) {
+    const name = opts.nameOf ? opts.nameOf(c) : c.name, pv = (opts.pageVerdicts || {})[c.id], seen = seenVerdict(pv, now);
+    if (!name || /^Kort #/.test(name) || !c.price || !c.med3 || !c.peak3h || (c.hours || 0) < 12) return null;
+    const live = liveFor(c, opts.fbPrices, now, s.liveMaxMin, opts.genTs), latest = live ? live.price : c.price;
+    const m = seen ? seenPrice(seen, c, latest, opts.genTs) : latest;
+    if (m < LAZY_MIN_PRICE || m > Math.min(s.budget * s.maxPlayerPctStrong / 100, TIER_MAX_PRICE)) return null;
+    if ((c.flags || []).length || c.holo || c.in_packs || oddPrice(c, m) === "far") return null;
+    if ((c.liq ?? 0) < LAZY_LIQ || (c.vol ?? 0) > MAX_VOL || (seen && seen.verdict === "AVSTA")) return null;
+    const ch = c.ch || {};
+    if ((ch["6h"] ?? 0) <= CRASH_6H || (ch["1h"] ?? 0) >= RUSH_1H) return null;
+    const page = freshPage(pv, now), sell = roundDown(Math.min(c.peak3h, (page && page.ceiling) || Infinity));
+    const buyMax = Math.min(roundDown(c.med3), maxBuyFor(sell, s.bidMinNet));
+    // Även förra mätningen ska klara köpgränsen, annars är det oftast en enda billig listning som redan är såld.
+    const steady = Math.max(m, c.radar_price ?? c.prev ?? m);
+    if (steady > buyMax) return null;
+    const target = roundDown(m * (1 - LAZY_SNIPE)), sold = soldPerHour(page, target);
+    const snipe = sold == null || sold >= PASS_MIN_SOLD ? target : null;     // null = säljs för sällan för det priset
+    return { c, name, m, buyMax, snipe, sell, net: netProfit(m, sell), under: 1 - steady / c.med3, buyNow: true, tier: "lazy" };
+  }
+  function lazyList(cards, s, positions, opts = {}) {
+    const now = opts.now || Date.now(), paused = pauseReason(opts, now);
+    const buys = paused ? [] : (cards || []).map(c => lazyIdea(c, s, opts, now)).filter(Boolean)
+      .map(r => ({ ...r, have: openCopies(positions, r.c.id) })).filter(r => r.have < PASS_COPIES)
+      .sort((a, b) => b.under - a.under).slice(0, LAZY_ROWS);
+    return { paused, buys };
   }
 
   // Säkerhetspoäng 0–6. Varje egenskap gav färre förlustköp på prishistoriken 22–27 dec 2026.
@@ -913,10 +914,30 @@
   const PASS_COPIES = 3, PASS_ROWS = 12, PASS_HARD_H = 12, PASS_SOLD_H = 12, HOUR = 3600000;
   const SEEN_MAX_H = 2;   // så länge gäller beskedet från ett kort du öppnat på FUT.GG
 
-  // Beskedet från FUT.GG-sidan om det är färskt, annars null.
-  function seenVerdict(pv, now) {
-    return pv && pv.verdict && pv.buyMax && now - pv.ts < SEEN_MAX_H * HOUR ? pv : null;
+  // Det som sparas när du öppnar ett kort på FUT.GG: r = beskedet, sa = försäljningarna. null = sidan gav inget eget
+  // underlag, varken graf eller försäljningar, och då skulle radarns egna priser bara bekräfta sig själva.
+  const MIN_PAGE_SALES = 5, MIN_CEILING_SALES = 20;
+  // Högsta nivån kortet faktiskt säljs på, när sidan visar tillräckligt många Köp nu-sälj.
+  const sellCeiling = sa => (sa && sa.bin && sa.bin.length >= MIN_CEILING_SALES ? sa.ceiling : undefined);
+  function pageRecord(r, sa, now) {
+    const hasSales = !!sa && sa.count >= MIN_PAGE_SALES;
+    const hasVerdict = !!r && !!r.sell && (hasSales || /graf|försälj/.test(r.basis || ""));
+    if (!hasSales && !hasVerdict) return null;
+    return { ts: now,
+      ...(hasVerdict ? { verdict: r.verdict, buyMax: r.buyMax, sell: r.sell, net: r.net, roi: r.roi, basis: r.basis, reason: r.reason, price: r.current ?? null } : {}),
+      ...(hasSales ? { sph: sa.perHour, salesMedian: sa.median, salesCount: sa.count, sold: sa.prices, soldHours: sa.hours, ceiling: sellCeiling(sa) ?? null } : {}) };
   }
+
+  // Beskedet från FUT.GG-sidan om det är färskt, annars null.
+  const freshPage = (pv, now) => (pv && now - pv.ts < SEEN_MAX_H * HOUR ? pv : null);
+  function seenVerdict(pv, now) {
+    const page = freshPage(pv, now);
+    return page && page.verdict && page.buyMax ? page : null;
+  }
+  // Priset på sidan gäller tills radarn har ett nyare. Prisfilen kan visa en billig listning som redan är såld.
+  const seenPrice = (seen, c, price, genTs) => (seen.price && seen.ts > (priceTs(c, genTs) || 0) ? seen.price : price);
+  // BEVAKA räknas som köp när priset sjunkit till köpgränsen, om det bara var priset som var för högt på sidan.
+  const seenBuyNow = (seen, price) => price <= seen.buyMax && (seen.verdict === "KOP" || (seen.verdict === "BEVAKA" && seen.price > seen.buyMax));
 
   // lowerTo: priset kortet ska sänkas till nu. Saknas när listningen ska ligga kvar.
   function passStatus(p, price, events, regimeState, now) {
@@ -939,19 +960,27 @@
   const soldPerHour = (pv, buyMax) => (pv && pv.sold && pv.soldHours ? pv.sold.filter(p => p <= buyMax).length / pv.soldHours : null);
   function isReachable(r, pv, now) {
     if (r.buyNow) return true;
-    const sold = soldPerHour(seenVerdict(pv, now), r.buyMax);
+    const sold = soldPerHour(freshPage(pv, now), r.buyMax);
     return r.gap <= PASS_MAX_GAP && r.dip !== 0 && (sold == null || sold >= PASS_MIN_SOLD);
   }
 
   // Köpraden med priserna från FUT.GG-sidan när du nyss öppnat kortet. null = köp inte.
-  function passRow(r, pv, s, now) {
+  function passRow(r, pv, s, now, genTs) {
     const seen = seenVerdict(pv, now);
     if (!seen) return r;
-    const buyNow = r.m <= seen.buyMax && seen.verdict === "KOP", net = netProfit(buyNow ? r.m : seen.buyMax, seen.sell);
+    const m = seenPrice(seen, r.c, r.m, genTs), buyNow = seenBuyNow(seen, m), net = netProfit(buyNow ? m : seen.buyMax, seen.sell);
     if (seen.verdict === "AVSTA" || net < s.bidMinNet) return null;
-    return { ...r, buyMax: seen.buyMax, sell: seen.sell, net, buyNow, dip: dipShare(r.c, seen.buyMax, 1),
-      gap: +Math.max(0, (1 - seen.buyMax / r.m) * 100).toFixed(1) };
+    return { ...r, m, buyMax: seen.buyMax, sell: seen.sell, net, buyNow, dip: dipShare(r.c, seen.buyMax, 1),
+      gap: +Math.max(0, (1 - seen.buyMax / m) * 100).toFixed(1) };
   }
+
+  // Varför inget ska köpas just nu, annars null.
+  function pauseReason(opts, now) {
+    return opts.stale ? "datan är för gammal" : RESTLESS.includes(opts.regime) ? "orolig marknad"
+      : nearRelease(opts.events, now) ? "paus vid släpp" : null;
+  }
+  const openCopies = (positions, id) => (positions || []).filter(p => p.strategy === "pass" && !p.sellPrice && String(p.eaId) === String(id))
+    .reduce((sum, p) => sum + p.qty, 0);
 
   // Allt fliken Pass visar: kort att köpa, kort som ligger ute (de som ska sänkas först) och vad du sålt.
   function passView(cards, s, positions, opts = {}) {
@@ -962,12 +991,10 @@
       .map(p => ({ p, hoursLeft: SELL_WITHIN_H - (now - p.buyTs) / HOUR, ...positionStatus(p, byId.get(String(p.eaId)), opts.events, opts.regime, now) }))
       .sort((a, b) => urgency[b.level] - urgency[a.level] || a.p.buyTs - b.p.buyTs);
     const sold = mine.filter(p => p.sellPrice && now - p.sellTs <= PASS_SOLD_H * HOUR);
-    const paused = opts.stale ? "datan är för gammal" : RESTLESS.includes(opts.regime) ? "orolig marknad"
-      : nearRelease(opts.events, now) ? "paus vid släpp" : null;
-    const copies = id => open.filter(o => String(o.p.eaId) === String(id)).reduce((sum, o) => sum + o.p.qty, 0);
+    const paused = pauseReason(opts, now), copies = id => openCopies(positions, id);
     const buys = paused ? [] : buyIdeas(cards, s, { ...opts, now, planOnly: true, limit: Infinity })
       .filter(r => r.conf !== "LÅG" && copies(r.c.id) < PASS_COPIES)
-      .map(r => passRow(r, pages[r.c.id], s, now))
+      .map(r => passRow(r, pages[r.c.id], s, now, opts.genTs))
       .filter(r => r && isReachable(r, pages[r.c.id], now))
       .map(r => ({ ...r, have: copies(r.c.id) }))
       .sort((a, b) => b.buyNow - a.buyNow || (a.buyNow ? 0 : a.gap - b.gap || (b.dip ?? 0) - (a.dip ?? 0)))
@@ -1007,7 +1034,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, ideaFor, dipShare, tierPlan, isPopular, ideaRank, nearRelease, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, seenVerdict, passView, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, ideaFor, dipShare, tierPlan, isPopular, ideaRank, nearRelease, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, pageRecord, sellCeiling, seenVerdict, seenPrice, seenBuyNow, passView, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
