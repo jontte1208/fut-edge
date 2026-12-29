@@ -1,5 +1,5 @@
 #!/bin/sh
-# Kopierar dashboarden från tillägget till mobilsidan (Vercel: mappen public/).
+# Kopierar dashboarden från tillägget till mobilsidan (mappen public/, för GitHub Pages och Vercel).
 # Kör efter ändringar i extension/dashboard.* eller lib.js/store.js.
 set -e
 cd "$(dirname "$0")/.."
