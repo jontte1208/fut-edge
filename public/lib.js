@@ -455,24 +455,30 @@
   // mot +1,0 % och 17 % för övriga säkra kort. Osäkra kort som föll gick back, så de sorteras bort.
   const FALL_6H = -5, CRASH_6H = -16, DROP_1H = -2, RUSH_1H = 8;
 
-  // Kort på 30–100k: köp 2–3k under normalpriset (median senaste 3 h) och lista 1–5k över, på en nivå som nås inom
-  // 3 timmar (peak3h från insamlaren, eller sålda priser). Når det +5k räcker 2k under, vid +2k eller lägre krävs 3k under.
-  // Omspelning 27–28 dec 2026 mot dygnets högsta nivå (hi24): 65 % sålda inom ca 3 h mot 56 %, 1 % förlustköp mot 4 %
-  // och 2 500 netto per köp mot 1 800, men 44 köp per dag mot 95.
-  // Prishistorik 22–28 dec 2026, säkra kort på 30–100k: 4,5 kort åt gången mot 1,8 med procentregeln, men
-  // +0,8 % per köp mot +1,8 % (utan prisraset på juldagen +2,3 % mot +2,9 %). Högre minsta netto hjälpte inte.
-  // Under 30k nås 2–3k under nästan aldrig, och över 100k äter skatten upp vinsten: där gäller procentregeln.
-  // Räcker det inte till minsta netto efter skatt sänks köpgränsen, högst till 4k under.
-  const PLAN_MIN_PRICE = 30000, PLAN_MAX_PRICE = 100000;
-  const PLAN_OVER_MIN = 1000, PLAN_OVER_LOW = 2000, PLAN_OVER_MAX = 5000, PLAN_UNDER_MIN = 2000, PLAN_UNDER_MAX = 3000, PLAN_UNDER_LIMIT = 4000;
-  function marketPlan(market, dayLevel, minNet) {
-    if (!(market >= PLAN_MIN_PRICE && market < PLAN_MAX_PRICE) || !dayLevel) return null;
-    const over = Math.min(PLAN_OVER_MAX, dayLevel - market), quick = over >= PLAN_OVER_MIN;
-    const strength = Math.max(0, (over - PLAN_OVER_LOW) / (PLAN_OVER_MAX - PLAN_OVER_LOW));
-    const sell = roundDown(market + over), wanted = roundDown(market - PLAN_UNDER_MAX + strength * (PLAN_UNDER_MAX - PLAN_UNDER_MIN));
-    const buyMax = Math.min(wanted, Math.max(maxBuyFor(sell, minNet), roundDown(market - PLAN_UNDER_LIMIT)));
-    const net = netProfit(buyMax, sell);
-    return { market, sell, buyMax, net, quick, worth: quick && net >= minNet };
+  // Kort på 30–200k som säljs ofta köps i två steg. 67 metoder jämfördes på prishistoriken 22–29 dec 2026 (3 köp/h,
+  // budget 2 miljoner, pauserna nedan). Vinst per dag senaste 48 h och hela veckan: bara dygnslägsta 161k och 50k,
+  // med 6 % under som reserv 144k och 59k. Gamla regeln (2–3k under, 2–5k över) gav 61k och −20k med budget 1 miljon.
+  // Omspelning med radarns egen kod och alla filter: 75k mot 35k för gamla regeln, och 76k mot 7k över veckan.
+  // low:   dygnets lägsta nivå (lo24), listas på normalpriset (median senaste 3 h). Ca 75 % sålda inom 3 h.
+  // under: minst 6 % under normalpriset, listas på nivån kortet når inom 3 h (peak3h). Ca hälften sålda inom 3 h.
+  // Det var en enda julvecka och regeln valdes på samma data, så räkna med lägre vinst framåt.
+  const TIER_MIN_PRICE = 30000, TIER_MAX_PRICE = 200000, TIER_UNDER = 0.06;
+  function isTierCard(c) {
+    const market = c.med3 ?? c.price;
+    return market >= TIER_MIN_PRICE && market < TIER_MAX_PRICE && (c.liq ?? 0) >= POPULAR_LIQ;
+  }
+  // Steget som gäller vid priset price, annars det steg som nås först när priset sjunker.
+  // sellCap: högsta nivån kortet faktiskt säljs på (försäljningarna på FUT.GG-sidan).
+  function tierPlan(c, price, minNet, sellCap = Infinity) {
+    if (!isTierCard(c)) return null;
+    const market = c.med3 ?? c.price;
+    const step = (tier, level, target) => {
+      if (!level || !target) return null;
+      const sell = roundDown(Math.min(target, sellCap)), buyMax = Math.min(roundDown(level), maxBuyFor(sell, minNet));
+      return buyMax > 0 ? { tier, market, sell, buyMax, net: netProfit(buyMax, sell), capped: sellCap < target } : null;
+    };
+    const steps = [step("low", c.lo24 ?? c.p10, market), step("under", market * (1 - TIER_UNDER), c.peak3h)].filter(Boolean);
+    return steps.find(p => price <= p.buyMax) || steps.sort((a, b) => b.buyMax - a.buyMax)[0] || null;
   }
 
   // Populärt kort = säljs ofta. Sålda/h från FUT.GG när kortet är öppnat, annars hur ofta lägsta priset ändras
@@ -482,14 +488,9 @@
   const sellsOften = (c, sph) => (sph != null ? sph >= POPULAR_SPH : (c.liq ?? 0) >= POPULAR_LIQ);
   const isPopular = (c, sph, rank) => (rank != null && rank <= POPULAR_RANK) || sellsOften(c, sph);
 
-  // Svängiga kort på 30–100k som byter pris ofta räknas som köpbara (MEDEL) även med få säkerhetspoäng, och även
-  // när de dykt sista timmen: det är då köpgränsen nås. Omspelning var 20:e minut 27–28 dec 2026 (5-min-priser):
-  // 100 köp/dag mot 77 utan dem, med samma vinst per köp (ca 2 100). Marknaden steg då, så räkna lägre framåt.
-  // Juldagens prisras gav ca −5 000 per köp, så de pausas när marknaden inte är lugn och vid kända släpp.
+  // Korten i de två stegen köps när de dyker, så de pausas helt när marknaden inte är lugn och vid kända släpp.
+  // Juldagens ras gav annars stora förluster: med pauserna blev 11 % av dygnslägsta-köpen förluster, utan dem 15 %.
   const MAX_VOL = 8, RESTLESS = ["VOLATILE", "MARKET CRASH"];
-  function isSwinger(c, market, sph, regimeState) {
-    return market >= PLAN_MIN_PRICE && market < PLAN_MAX_PRICE && sellsOften(c, sph) && (c.vol ?? 0) <= MAX_VOL && !RESTLESS.includes(regimeState);
-  }
 
   // Raset på juldagen kom vid släppet kl 19, och köp redan kvällen innan gick back. Pausen håller i några timmar
   // efter släppet, tills marknadsläget hunnit slå om.
@@ -501,13 +502,11 @@
     });
   }
 
-  // Ordning i listorna: 3 = populärt på 30–60k, 2 = populärt, 1 = säkert, 0 = osäkert.
-  // 30–60k gav dubbelt så mycket per insatt mynt som 60–100k i samma omspelning (35 och 58 köp av populära kort).
-  const FIRST_MAX_PRICE = 60000;
+  // Ordning i listorna: 3 = på dygnslägsta nu, 2 = minst 6 % under nu (reserv), 1 = övriga, 0 = osäkert.
+  const TIER_RANK = { low: 3, under: 2 };
   function ideaRank(r) {
     if (r.conf === "LÅG") return 0;
-    if (!r.popular) return 1;
-    return r.m >= PLAN_MIN_PRICE && r.m < FIRST_MAX_PRICE ? 3 : 2;
+    return r.buyNow && r.tier ? TIER_RANK[r.tier] : 1;
   }
 
   // Läser ett korts egen prisgraf och ger konkreta priser: köp ≤, maxbud, lista på – med skäl i klartext
@@ -522,19 +521,19 @@
     if (!m || m < 3000) return skip("för billigt");
     if (m > s.budget * s.maxPlayerPctStrong / 100) return skip("över din prisgräns");
     if ((c.hours || 0) < 12) return skip("för lite historik");
-    const odd = oddPrice(c, m);
+    const odd = oddPrice(c, m), tiered = isTierCard(c);
     if ((c.flags || []).length || odd === "far") return skip("ovanligt pris");
-    if (odd === "low") return skip("stort prisfall");   // över 12 % under dygnets median: 32 % av köpen gick back (mot 15 %)
+    if (odd === "low" && !tiered) return skip("stort prisfall");   // över 12 % under dygnets median: 32 % av köpen gick back (mot 15 %)
     if (c.in_packs) return skip("finns i packs");
     if (c.holo) return skip("holografisk");
     const ch6 = (c.ch || {})["6h"] ?? 0, ch1 = (c.ch || {})["1h"] ?? 0, falling = ch6 <= FALL_6H;
     if (ch6 <= CRASH_6H) return skip("rasar");
     const pv = opts.pageVerdicts && opts.pageVerdicts[c.id] && now - opts.pageVerdicts[c.id].ts < 12 * 3600000 ? opts.pageVerdicts[c.id] : null;
-    const swinger = isSwinger(c, c.med3 ?? m, pv && pv.sph, opts.regime), paused = swinger && nearRelease(opts.events, now);
-    const swings = swinger && !paused;
-    if (ch1 < DROP_1H && !falling && !swings) return skip("börjar falla");
+    if (tiered && RESTLESS.includes(opts.regime)) return skip("orolig marknad");
+    if (tiered && nearRelease(opts.events, now)) return skip("paus vid släpp");
+    if (ch1 < DROP_1H && !falling && !tiered) return skip("börjar falla");
     if (ch1 >= RUSH_1H) return skip("rusar");
-    if (c.trend != null && c.trend < -6) return skip("fallande trend");
+    if (c.trend != null && c.trend < -6 && !tiered) return skip("fallande trend");
     const act = pv && pv.sph != null ? Math.min(1, pv.sph / 20) : (c.liq3 ?? c.liq ?? 0);
     if (act < 0.3) return skip("säljs sällan");
     const ref = c.radar_price ?? c.price, k = ref ? m / ref : 1;
@@ -544,27 +543,27 @@
     if (range < 0.04) return skip("för liten sving");
     const pos = Math.max(0, Math.min(1, (m - lo) / (hi - lo)));      // 0 = botten, 1 = toppen
     const popular = isPopular(c, pv && pv.sph, opts.pop ? popularityFor(c.id, opts.pop, s, now) : null);
-    const plan = marketPlan(c.med3 ?? m, c.peak3h ?? c.hi24 ?? hi, s.bidMinNet);
-    if (pos > 0.8) return { skip: "nära toppen", wait: popular && plan && plan.worth ? plan.buyMax : null };
-    if (range > 0.3 || (c.vol ?? 0) > MAX_VOL) return skip("hackig graf");   // toppar är inga riktiga försäljningar
+    const plan = tierPlan(c, m, s.bidMinNet);
+    if (tiered && !plan) return skip("för liten vinst");
+    if (pos > 0.8 && !(plan && m <= plan.buyMax)) return { skip: "nära toppen", wait: popular && plan ? plan.buyMax : null };
+    if ((range > 0.3 && !tiered) || (c.vol ?? 0) > MAX_VOL) return skip("hackig graf");   // toppar är inga riktiga försäljningar
     const safe = safetyPoints(c, m, range);
-    let conf = (c.hours || 0) < 24 ? "LÅG" : safe.points >= SAFE_HIGH ? "HÖG" : safe.points >= SAFE_MEDIUM || swings ? "MEDEL" : "LÅG";
-    const swing = swings && conf === "MEDEL" && safe.points < SAFE_MEDIUM;   // med tack vare svängen, inte poängen
-    if (paused && safe.points < SAFE_MEDIUM) return skip("paus vid släpp");
+    const high = plan ? plan.tier === "low" : safe.points >= SAFE_HIGH, medium = !!plan || safe.points >= SAFE_MEDIUM;
+    let conf = (c.hours || 0) < 24 ? "LÅG" : high ? "HÖG" : medium ? "MEDEL" : "LÅG";
     if (falling && conf === "LÅG") return skip("faller");
-    if (plan && !plan.worth) return skip(plan.quick ? "för liten vinst" : "säljs för långsamt");
     const wanted = Math.max((med + p80) / 2, m + priceStep(m) * 2);
     const sell = plan ? plan.sell : roundDown(Math.min(wanted, c.peak3h ?? wanted));
     if (!plan && sell > hi) return skip("för liten vinst");
     const buyMax = plan ? plan.buyMax : maxBuyFor(sell, Math.max(s.bidMinNet, sell * (s.ideaMinRoi ?? 4) / 100));
-    if (!plan && (!buyMax || buyMax < lo * 0.97)) return skip("för liten vinst");  // kräver ett pris under grafens botten
-    const maxBid = roundDown(buyMax * 0.97);
     const buyNow = m <= buyMax;
+    if (!buyMax || (buyMax < lo * 0.97 && !(plan && buyNow))) return skip("för liten vinst");  // kräver ett pris under grafens botten
+    const maxBid = roundDown(buyMax * 0.97);
     const why = [...safe.why, `prisspann ${fmtK(lo)}–${fmtK(hi)}`];
-    if (plan) why.unshift(`normalpris ${fmtK(plan.market)}: köp ${fmtK(plan.market - buyMax)} under, lista ${fmtK(sell - plan.market)} över`);
-    if (c.peak3h) why.push("säljpriset har nåtts i minst 7 av 10 tretimmarsperioder senaste dygnet");
-    if (popular) why.unshift(swing ? "populärt, säljs ofta och svänger" : "populärt, säljs ofta");
-    if (falling) why.unshift(`fallit ${String(Math.abs(ch6)).replace(".", ",")} % på 6 h, ${swing ? "populära" : "säkra"} kort har oftast studsat`);
+    if (plan) why.unshift(plan.tier === "low" ? `dygnslägsta, ${fmtK(plan.market - buyMax)} under normalpriset ${fmtK(plan.market)}: lista på normalpriset`
+      : `minst 6 % under normalpriset ${fmtK(plan.market)}: lista på ${fmtK(sell)}`);
+    if (c.peak3h && sell <= c.peak3h) why.push("säljpriset har nåtts i minst 7 av 10 tretimmarsperioder senaste dygnet");
+    if (popular) why.unshift("populärt, säljs ofta");
+    if (falling) why.unshift(`fallit ${String(Math.abs(ch6)).replace(".", ",")} % på 6 h, ${plan ? "populära" : "säkra"} kort har oftast studsat`);
     // Riktig träffchans: hur många som sålts per timme för köpgränsen eller mindre (läses när du öppnar kortet på FUT.GG).
     const hits = pv && pv.sold && pv.soldHours ? Math.round(pv.sold.filter(p => p <= buyMax).length / pv.soldHours) : null;
     // FUT.GG:s 3-dagarsgraf (läses när du öppnar kortet på FUT.GG) väger in.
@@ -580,20 +579,22 @@
     }
     const net = netProfit(buyNow ? m : buyMax, sell);
     return { idea: { c, name, m, src: live ? "FUTBIN" : c.price_ts ? "FUT.GG live" : "FUT.GG", buyMax, maxBid, sell, net, gap: +Math.max(0, (1 - buyMax / m) * 100).toFixed(1),
-      netBid: netProfit(maxBid, sell), roi: +(net / (buyNow ? m : buyMax) * 100).toFixed(1), buyNow, pos, act, why, conf, lo, hi, falling, popular, swing,
+      netBid: netProfit(maxBid, sell), roi: +(net / (buyNow ? m : buyMax) * 100).toFixed(1), buyNow, pos, act, why, conf, lo, hi, falling, popular,
+      tier: plan ? plan.tier : null, under: plan ? +((1 - m / plan.market) * 100).toFixed(1) : null,
       points: safe.points, hits, dip: dipShare(c, buyMax, k) } };
   }
 
-  // Alla köpförslag: populära kort på 30–60k först (ideaRank), sedan säkrast eller med opts.sort "hits" flest träffar.
+  // Alla köpförslag: dygnslägsta först, sedan minst 6 % under (ideaRank), med störst rabatt överst i varje steg.
+  // Störst rabatt först gav mer än slumpvis ordning i båda perioderna. Övriga: populära först, sedan säkrast, eller med opts.sort "hits" flest träffar.
   function buyIdeas(cards, s, opts = {}) {
-    const inBand = r => !opts.planOnly || (r.m >= PLAN_MIN_PRICE && r.m < PLAN_MAX_PRICE);
+    const inBand = r => !opts.planOnly || r.tier != null;
     const out = (cards || []).map(c => ideaFor(c, s, opts).idea).filter(r => r && inBand(r));
     const confRank = r => ({ "HÖG": 2, "MEDEL": 1 }[r.conf] || 0);
     const hitRank = r => (r.hits == null ? 1 : r.hits >= IDEA_GOOD_HITS ? 2 : 0);   // okänt hamnar mellan bra och dåligt
     const byDip = (a, b) => (b.dip ?? 0) - (a.dip ?? 0) || a.gap - b.gap || b.net - a.net;
-    const points = r => (r.swing ? SAFE_MEDIUM : r.points);
-    const safest = (a, b) => ideaRank(b) - ideaRank(a) || confRank(b) - confRank(a) || points(b) - points(a) || byDip(a, b);
-    const mostHits = (a, b) => ideaRank(b) - ideaRank(a) || hitRank(b) - hitRank(a) || byDip(a, b);
+    const byTier = (a, b) => ideaRank(b) - ideaRank(a) || (ideaRank(a) > 1 ? b.under - a.under : b.popular - a.popular);
+    const safest = (a, b) => byTier(a, b) || confRank(b) - confRank(a) || b.points - a.points || byDip(a, b);
+    const mostHits = (a, b) => ideaRank(b) - ideaRank(a) || b.popular - a.popular || hitRank(b) - hitRank(a) || byDip(a, b);
     return [...out].sort(opts.sort === "hits" ? mostHits : safest).slice(0, opts.limit || 40);
   }
   function fmtK(n) { return n >= 1000 ? (Math.round(n / 100) / 10).toLocaleString("sv-SE") + "k" : String(Math.round(n)); }
@@ -935,7 +936,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, ideaFor, dipShare, marketPlan, isPopular, ideaRank, nearRelease, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, ideaFor, dipShare, tierPlan, isPopular, ideaRank, nearRelease, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

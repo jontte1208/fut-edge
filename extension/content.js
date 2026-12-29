@@ -204,22 +204,28 @@
     if (!seen && idea.conf === "LÅG") return { c, skip: "osäkert", wait: idea.popular ? idea.buyMax : null };
     const src = seen || idea, price = idea ? idea.m : c.price;
     return { c, price, buyMax: src.buyMax, sell: src.sell, net: src.net, conf: idea ? idea.conf : null,
-      rank: idea ? self.Radar.ideaRank(idea) : 0, points: idea ? idea.points : 0, popular: !!idea && idea.popular, now: price <= src.buyMax && (!seen || seen.verdict === "KOP"),
+      rank: idea ? self.Radar.ideaRank(idea) : 0, tier: idea ? idea.tier : null, under: idea ? idea.under ?? 0 : 0, points: idea ? idea.points : 0, popular: !!idea && idea.popular, now: price <= src.buyMax && (!seen || seen.verdict === "KOP"),
       dip: self.Radar.dipShare(c, src.buyMax, 1) };
   }
 
   // Radarns syn på kortet du tittar på, utan budgetgräns och utan sidans eget besked
   // (annars skulle beskedet bekräfta sig självt).
-  const RISKS = ["ovanligt pris", "stort prisfall", "finns i packs", "rasar", "börjar falla", "rusar", "fallande trend", "faller", "hackig graf", "paus vid släpp"];
+  const RISKS = ["ovanligt pris", "stort prisfall", "finns i packs", "rasar", "börjar falla", "rusar", "fallande trend", "faller", "hackig graf", "orolig marknad", "paus vid släpp"];
   const MIN_SALES = 20;   // så många Köp nu-sälj på sidan krävs för att de ska styra säljpriset
-  function radarFor(id, sa) {
+  function radarFor(id, sa, current) {
     const e = ideas.get(String(id)); if (!e) return null;
     const fromSales = !!sa && sa.bin.length >= MIN_SALES;
-    const plan = self.Radar.marketPlan(e.c.med3 ?? e.c.price, fromSales ? sa.ceiling : e.c.peak3h ?? e.c.hi24 ?? e.c.p90, rset.bidMinNet);
+    const plan = self.Radar.tierPlan(e.c, current ?? e.c.price, rset.bidMinNet, fromSales ? sa.ceiling : undefined);
     const { idea, skip } = self.Radar.ideaFor(e.c, { ...rset, budget: Infinity }, { fbPrices, genTs: cards.generated_at, regime: regimeState(), events: cards.events });
     const risk = RISKS.includes(skip) ? skip : idea && idea.conf === "LÅG" ? `bara ${idea.points} av 6 säkerhetspoäng` : null;
-    return { risk, conf: idea ? idea.conf : null, points: idea ? idea.points : null, swing: !!idea && idea.swing, touches: e.c.touches,
-      plan: plan && { ...plan, fromSales } };
+    return { risk, conf: idea ? idea.conf : null, points: idea ? idea.points : null, tier: idea ? idea.tier : null, touches: e.c.touches, plan };
+  }
+  // "Normalpris 50 000: köp 4 500 under, lista på normalpriset."
+  function planHtml(p, buyMax, sell) {
+    const over = sell - p.market, near = Math.abs(over) < self.Radar.priceStep(p.market);
+    const list = near ? "lista på normalpriset" : `lista <b>${fmt(Math.abs(over))}</b> ${over > 0 ? "över" : "under"}`;
+    return `<div class="info"><span class="muted">${p.tier === "low" ? "Dygnslägsta" : "Minst 6 % under"}, normalpris ${fmt(p.market)}:</span>
+      köp <b>${fmt(p.market - buyMax)}</b> under, ${list}${p.capped ? " (sänkt efter de senaste försäljningarna)" : ""}.</div>`;
   }
   const dipText = d => d == null ? "" : d >= 0.2 ? "över 20 %" : Math.round(d * 100) + " %";
   function hitsHtml(id, buyMax, sa) {
@@ -239,8 +245,9 @@
     const added = readInfo("Added On"), addedMs = added ? Date.parse(added.replace(/,(?=\s\d{4})/, "")) : NaN;
     const sales = readSales();
     const sa = FE.analyseSales(sales);
+    const current = readCurrent();
     const r = FE.verdict({
-      current: readCurrent(),
+      current,
       graph: readGraph(),
       sales: sa,
       listings: readListings(),
@@ -248,7 +255,7 @@
       addedDaysAgo: Number.isFinite(addedMs) ? (Date.now() - addedMs) / 864e5 : null,
       own: own(id),
       market: data && data.market,
-      radar: radarFor(id, sa),
+      radar: radarFor(id, sa, current),
       minNet: rset && rset.bidMinNet,
     });
     saveGraphVerdict(id, r, sa);
@@ -263,7 +270,7 @@
         <div><small>Lista på</small><b>${fmt(r.sell)}</b></div>
         <div><small>Vinst efter skatt</small><b style="font-size:16px">+${fmt(r.net)}</b> <span class="muted">${String(r.roi).replace(".", ",")} %</span></div>
         <div><small>Lägsta pris nu</small><b style="font-size:16px">${fmt(Number.isFinite(lowest) ? lowest : null)}</b></div></div>
-        ${r.plan ? `<div class="info"><span class="muted">Marknad ${fmt(r.plan.market)}:</span> köp <b>${fmt(r.plan.market - r.buyMax)}</b> under, lista <b>${fmt(r.sell - r.plan.market)}</b> över ${r.plan.fromSales ? "efter de senaste försäljningarna" : "efter dagens priser"}.</div>` : ""}
+        ${r.plan ? planHtml(r.plan, r.buyMax, r.sell) : ""}
         ${hitsHtml(id, r.buyMax, sa)}
         <ul class="list">${shown.map(c => `<li><span class="m" style="color:${MARK[c.status][1]}">${MARK[c.status][0]}</span>
           <span class="l">${esc(c.label)}</span><span>${esc(c.text)}</span></li>`).join("")}</ul>`;
@@ -305,11 +312,12 @@
   }
 
   // ---------------------------------------------------------- köplägen på sidan och köpförslag
+  const TIER_LABEL = { low: "dygnslägsta", under: "6 % under (reserv)" };
   function rowHtml(v) {
     const [label, color] = v.now ? ["KÖP NU", "#22c55e"] : v.dip >= GOOD_DIP ? ["SÖK", "#4ade80"] : ["SÄLLAN", "#eab308"];
     return `<div class="row"><div><a href="${esc(v.c.url || "#")}">${esc(v.c.name)} ${esc(v.c.rating)}</a>${v.popular ? ` <span style="color:#facc15" title="Populärt, säljs ofta">★</span>` : ""}
       <div class="p">köp ≤ <b style="color:#22c55e">${fmt(v.buyMax)}</b> · lista på <b>${fmt(v.sell)}</b> · +${fmt(v.net)}</div>
-      <div class="p">nu ${fmt(v.price)}${v.dip == null ? "" : ` · träffar ${dipText(v.dip)}`}${v.conf ? ` · säkerhet ${v.conf}` : ""}</div></div>
+      <div class="p">nu ${fmt(v.price)}${v.dip == null ? "" : ` · träffar ${dipText(v.dip)}`}${v.now && v.tier ? ` · ${TIER_LABEL[v.tier]}` : v.conf ? ` · säkerhet ${v.conf}` : ""}</div></div>
       <span class="badge" style="color:${color};background:#1e293b">${label}</span></div>`;
   }
   const tiles = () => [...document.querySelectorAll('a[href*="/players/"]')]
@@ -319,14 +327,14 @@
   function renderPage() {
     const el = root.querySelector("#page"), ids = [...new Set(tiles().map(t => t.id))];
     if (!cards || itemId() || !ids.length) { el.hidden = true; return; }
-    const good = ids.map(view).filter(v => v && !v.skip).sort((x, y) => y.now - x.now || y.rank - x.rank || y.points - x.points || (y.dip ?? 0) - (x.dip ?? 0));
+    const good = ids.map(view).filter(v => v && !v.skip).sort((x, y) => y.now - x.now || y.rank - x.rank || y.under - x.under || y.points - x.points || (y.dip ?? 0) - (x.dip ?? 0));
     const html = `<h3>Köplägen på den här sidan · ${good.length} av ${ids.length} kort</h3>` +
       (good.map(rowHtml).join("") || `<div class="muted">Inget kort på sidan är ett säkert köp just nu. Ta ett från Köpförslag nedan.</div>`);
     el.hidden = false;
     if (html !== pageHtml) { pageHtml = html; el.innerHTML = html; }
   }
 
-  const SORTS = [["safe", "Populära och säkra"], ["hits", "Flest träffar"]];
+  const SORTS = [["safe", "Dygnslägsta först"], ["hits", "Flest träffar"]];
   async function renderCands() {
     const el = root.querySelector("#cands");
     await loadCards();
@@ -337,7 +345,7 @@
       .map(r => view(r.c.id)).filter(v => v && !v.skip).slice(0, 10);
     el.innerHTML = `<h3>Köpförslag · marknad ${esc(cards.regime.state)} · data ${age} min</h3>
       <div class="sort">${SORTS.map(([k, t]) => `<button class="btn ${k === panelSort ? "on" : ""}" data-sort="${k}">${t}</button>`).join("")}
-        <button class="btn ${panelPlan ? "on" : ""}" id="plan" title="Köp 2–3k under marknaden, lista 1–5k över">Bara 30–100k</button></div>` +
+        <button class="btn ${panelPlan ? "on" : ""}" id="plan" title="Kort på 30–200k som säljs ofta: dygnslägsta eller minst 6 % under normalpriset">Bara 30–200k</button></div>` +
       (list.map(rowHtml).join("") || `<div class="muted">Inga säkra köplägen just nu. Att inte köpa är också ett svar.</div>`) +
       `<button class="btn" id="dash2">Alla i dashboarden</button>`;
     root.querySelector("#dash2").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#ideas" });

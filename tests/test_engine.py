@@ -69,7 +69,7 @@ class Stats(unittest.TestCase):
         self.assertIsNone(s["ch"]["7d"])
         self.assertEqual(s["cur"], 9_500)
         self.assertEqual((s["low6"], s["n6"]), ([9_000] * 12 + [9_500], 13))   # bara senaste 6 h, lägst först
-        self.assertEqual((s["med3"], s["hi24"]), (9_000, 10_000))   # normalpris 3 h, högsta nivå 24 h
+        self.assertEqual((s["med3"], s["lo24"], s["hi24"]), (9_000, 9_000, 10_000))   # normalpris 3 h, lägsta och högsta nivå 24 h
 
     def test_quick_sell_level(self):
         # 5-minuterspriser: varje timme två mätningar i rad på 11 000, och en ensam topp på 20 000

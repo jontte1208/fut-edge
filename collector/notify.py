@@ -1,7 +1,7 @@
 """Pushnotiser till mobilen via ntfy (https://ntfy.sh) efter varje mätning.
 
 Samma köplogik som fliken Köpförslag i tillägget (ideaFor i lib.js): kort som inte rasar,
-inte finns i packs och säljs regelbundet, säkrast först – och där priset redan ligger på eller
+inte finns i packs och säljs regelbundet, dygnslägsta först – och där priset redan ligger på eller
 under köpgränsen. Bara säkerhet HÖG eller MEDEL. Skickar bara när ämnet (NTFY_TOPIC) finns som hemlighet i GitHub,
 bara 08–24 svensk tid, max 3 per körning och samma kort högst var 3:e timme.
 
@@ -29,7 +29,9 @@ MIN_ROI = float(os.environ.get("NOTIFY_MIN_ROI", "4"))
 POPULAR_LIQ = 0.6              # så ofta ändras lägsta priset på populära kort (isPopular i lib.js)
 MAX_VOL = 8
 RESTLESS = ("VOLATILE", "MARKET CRASH")
-RELEASE_BEFORE_H, RELEASE_AFTER_H = 24, 6     # paus för svängiga kort runt kända släpp (nearRelease i lib.js)
+RELEASE_BEFORE_H, RELEASE_AFTER_H = 24, 6     # paus runt kända släpp (nearRelease i lib.js)
+TIER_MIN_PRICE, TIER_MAX_PRICE, TIER_UNDER = 30_000, 200_000, 0.06
+TIER_RANK = {"low": 3, "under": 2}            # ordningen i ideaRank i lib.js
 QUIET = (0, 8)                 # ingen notis 00–08 svensk tid
 DEDUPE_S = 3 * 3600
 MAX_PER_RUN = 3
@@ -48,23 +50,22 @@ def safety_points(c: dict, price: int, rng: float) -> int:
                 trend is not None and -6 <= trend < 2, (c.get("touches") or 0) >= 5, 10_000 <= price < 20_000))
 
 
-def market_plan(market: float, day_level: float) -> tuple[int, int] | None:
-    """(köpgräns, säljpris) för kort på 30–100k, samma regel som marketPlan i lib.js."""
-    if not 30_000 <= market < 100_000:
-        return None
-    over = min(5000, day_level - market)
-    if over < 1000:
-        return None                                     # når inte säljpriset inom 3 h
-    under = 3000 - max(0, over - 2000) / 3
-    sell = round_down(market + over)
-    # Räcker det inte till minsta netto sänks köpgränsen, högst till 4k under
-    return min(round_down(market - under), max(max_buy_for(sell, MIN_NET), round_down(market - 4000))), sell
+def is_tier_card(c: dict) -> bool:
+    """Kort på 30–200k som säljs ofta, samma regel som isTierCard i lib.js."""
+    return TIER_MIN_PRICE <= (c.get("med3") or c["price"]) < TIER_MAX_PRICE and (c.get("liq") or 0) >= POPULAR_LIQ
 
 
-def is_swinger(c: dict, market: float, regime: str | None) -> bool:
-    """Svängigt kort på 30–100k som byter pris ofta, samma regel som isSwinger i lib.js."""
-    return (30_000 <= market < 100_000 and (c.get("liq") or 0) >= POPULAR_LIQ and (c.get("vol") or 0) <= MAX_VOL
-            and regime not in RESTLESS)
+def tier_plan(c: dict, price: int) -> tuple[str, int, int] | None:
+    """(steg, köpgräns, säljpris) om priset ligger på dygnslägsta eller minst 6 % under, samma regel som tierPlan i lib.js."""
+    market = c.get("med3") or c["price"]
+    for tier, level, target in (("low", c.get("lo24") or c.get("p10"), market), ("under", market * (1 - TIER_UNDER), c.get("peak3h"))):
+        if not level or not target:
+            continue
+        sell = round_down(target)
+        buy_max = min(round_down(level), max_buy_for(sell, MIN_NET))
+        if price <= buy_max:
+            return tier, buy_max, sell
+    return None
 
 
 def near_release(events: list[dict] | None, now: float) -> bool:
@@ -84,10 +85,12 @@ def buy_ideas(cards: list[dict], regime: str | None = None, release: bool = Fals
         ch = c.get("ch") or {}
         ch6, ch1 = ch.get("6h") or 0, ch.get("1h") or 0
         # Säkra kort som fallit 5–16 % på 6 h är med: de studsade oftast (se FALL_6H i lib.js)
-        swings = not release and is_swinger(c, c.get("med3") or m, regime)
-        if ch6 <= -16 or (ch1 < -2 and ch6 > -5 and not swings) or ch1 >= 8:
+        tiered = is_tier_card(c)
+        if tiered and (release or regime in RESTLESS):
+            continue                                    # köps när de dyker, så de pausas i orolig marknad
+        if ch6 <= -16 or (ch1 < -2 and ch6 > -5 and not tiered) or ch1 >= 8:
             continue
-        if c.get("trend") is not None and c["trend"] < -6:
+        if c.get("trend") is not None and c["trend"] < -6 and not tiered:
             continue
         act = c.get("liq3") if c.get("liq3") is not None else (c.get("liq") or 0)
         if act < 0.3:
@@ -98,20 +101,17 @@ def buy_ideas(cards: list[dict], regime: str | None = None, release: bool = Fals
         p80 = c.get("p80") or hi
         if not lo or not hi or not med or hi <= lo or hi / lo - 1 < 0.04:
             continue
-        if hi / lo - 1 > 0.3 or (c.get("vol") or 0) > MAX_VOL:
+        if (hi / lo - 1 > 0.3 and not tiered) or (c.get("vol") or 0) > MAX_VOL:
             continue                                    # hackig graf – ingen notis
         pos = max(0.0, min(1.0, (m - lo) / (hi - lo)))
-        if pos > 0.8:
+        plan = tier_plan(c, m) if tiered else None
+        if (tiered and not plan) or (pos > 0.8 and not plan):
             continue
-        market, peak = c.get("med3") or m, c.get("peak3h")
-        plan = market_plan(market, peak or c.get("hi24") or hi)
-        if 30_000 <= market < 100_000 and not plan:
-            continue
+        peak = c.get("peak3h")
         if plan:
-            buy_max, sell = plan
-            if net_profit(buy_max, sell) < MIN_NET:
-                continue
+            tier, buy_max, sell = plan
         else:
+            tier = None
             wanted = max((med + p80) / 2, m + price_step(m) * 2)
             sell = round_down(min(wanted, peak or wanted))
             if sell > hi:
@@ -123,14 +123,15 @@ def buy_ideas(cards: list[dict], regime: str | None = None, release: bool = Fals
             continue                                    # bara kort som går att köpa nu
         net = net_profit(m, sell)
         points = safety_points(c, m, hi / lo - 1)
-        if (points < 4 and not swings) or (c.get("hours") or 0) < 24:
-            continue                                    # bara säkra kort och populära svängiga som notis
-        conf = "HÖG" if points >= 5 else "MEDEL"
+        if (points < 4 and not tier) or (c.get("hours") or 0) < 24:
+            continue                                    # bara säkra kort och kort i de två stegen som notis
+        conf = "HÖG" if (tier == "low" if tier else points >= 5) else "MEDEL"
         out.append({"id": c["id"], "name": name, "rating": c.get("rating"), "rarity": c.get("rarity"), "url": c.get("url"),
                     "price": m, "buy_max": buy_max,
-                    "sell": sell, "net": net, "conf": conf, "points": points, "popular": (c.get("liq") or 0) >= POPULAR_LIQ})
-    # Populära kort på 30–60k först, sedan övriga populära (ideaRank i lib.js)
-    out.sort(key=lambda r: (-(r["popular"] and 30_000 <= r["price"] < 60_000), -r["popular"], -r["points"], -r["net"]))
+                    "sell": sell, "net": net, "conf": conf, "points": points, "popular": (c.get("liq") or 0) >= POPULAR_LIQ,
+                    "tier": tier, "under": 1 - m / (c.get("med3") or m) if tier else 0})
+    # Dygnslägsta först, sedan minst 6 % under, med störst rabatt överst (buyIdeas i lib.js)
+    out.sort(key=lambda r: (-TIER_RANK.get(r["tier"], 1), -r["under"], -r["popular"], -r["points"], -r["net"]))
     return out
 
 

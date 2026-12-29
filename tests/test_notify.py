@@ -38,30 +38,30 @@ class Notify(unittest.TestCase):
         ideas = notify.buy_ideas([card(1, 25500, ch=fall), card(2, 25500, ch=fall, vol=6, touches=1, trend=5)])
         self.assertEqual([r["id"] for r in ideas], [1])
 
-    def test_market_plan_30_to_100k(self):
-        self.assertEqual(notify.market_plan(52_000, 58_000), (50_000, 57_000))
-        self.assertEqual(notify.market_plan(52_000, 54_000), (49_000, 54_000))
-        self.assertIsNone(notify.market_plan(52_000, 52_500))   # säljs för långsamt
-        self.assertIsNone(notify.market_plan(100_000, 110_000))
-        c = card(1, 49_500, p10=49_000, low=48_000, med24=52_000, p50=52_000, p80=54_000, p90=56_000, med3=52_000, hi24=57_000)
-        self.assertEqual([(r["buy_max"], r["sell"]) for r in notify.buy_ideas([c])], [(50_000, 57_000)])
+    def tier(self, price, **kw):
+        return card(1, price, **{**dict(liq=0.8, liq3=0.9, vol=5, touches=2, ch={"1h": -3, "6h": -4}, p10=46_000, low=44_000, med24=50_000,
+                                        p50=50_000, p80=52_000, p90=54_000, med3=50_000, lo24=46_000, hi24=54_000, peak3h=53_000), **kw})
+
+    def test_day_low_first_then_six_percent_under(self):
+        # Samma siffror som i test_lib.js
+        self.assertEqual(notify.tier_plan(self.tier(45_000), 45_000), ("low", 45_500, 50_000))
+        self.assertEqual(notify.tier_plan(self.tier(46_500), 46_500), ("under", 47_000, 53_000))
+        self.assertIsNone(notify.tier_plan(self.tier(49_000), 49_000))
+        cards = [{**self.tier(p), "id": i} for i, p in ((1, 46_500), (2, 45_500), (3, 43_000), (4, 49_000))] + [card(5, 25500)]
+        self.assertEqual([(r["id"], r["tier"], r["conf"]) for r in notify.buy_ideas(cards, "STABLE")],
+                         [(3, "low", "HÖG"), (2, "low", "HÖG"), (1, "under", "MEDEL"), (5, None, "HÖG")])
 
     def test_popular_safe_cards_first(self):
         ideas = notify.buy_ideas([card(1, 25500, liq=0.3), card(2, 25500, liq=0.7, touches=2)])
         self.assertEqual([(r["id"], r["popular"]) for r in ideas], [(2, True), (1, False)])
 
-    def test_swingers_need_a_calm_market(self):
-        c = card(1, 49_500, liq=0.8, liq3=0.9, vol=6, trend=4, touches=2, ch={"1h": -5, "6h": -1}, p10=45_000, low=44_000,
-                 med24=52_000, p50=52_000, p80=54_000, p90=57_000, med3=52_000, hi24=57_000)
-        self.assertEqual([(r["buy_max"], r["sell"]) for r in notify.buy_ideas([c], "STABLE")], [(50_000, 57_000)])
+    def test_tier_cards_need_a_calm_market(self):
+        c = self.tier(45_000, ch={"1h": -6, "6h": -10}, trend=-8)          # dippen är köpläget
+        self.assertEqual([r["tier"] for r in notify.buy_ideas([c], "STABLE")], ["low"])
         self.assertEqual(notify.buy_ideas([c], "VOLATILE"), [])
         self.assertEqual(notify.buy_ideas([c], "STABLE", release=True), [])
         self.assertEqual(notify.buy_ideas([{**c, "liq": 0.4}], "STABLE"), [])
-
-    def test_sell_price_reached_within_three_hours(self):
-        c = card(1, 49_000, p10=49_000, low=48_000, med24=52_000, p50=52_000, p80=54_000, p90=56_000, med3=52_000, hi24=57_000)
-        self.assertEqual([r["sell"] for r in notify.buy_ideas([{**c, "peak3h": 54_500}])], [54_500])
-        self.assertEqual(notify.buy_ideas([{**c, "peak3h": 52_500}]), [])
+        self.assertEqual(notify.buy_ideas([{**c, "ch": {"1h": -6, "6h": -17}}], "STABLE"), [])
 
     def test_near_release(self):
         at = datetime(2027, 1, 1, 18, tzinfo=timezone.utc).timestamp()

@@ -115,14 +115,14 @@ assert.strictEqual(risky.verdict, "BEVAKA");
 assert.ok(/osäkert: hackig graf/.test(risky.reason));
 assert.strictEqual(FE.verdict(cheapGuarin).verdict, "KOP");   // utan radardata som förut
 
-// 12c. Kort på 30–100k: radarns upplägg (2–3k under, 2–5k över) styr priserna, och säkra TOTW får köpas
-const plan = { market: 56000, buyMax: 54000, sell: 61000, net: 3950, worth: true, fromSales: true };
+// 12c. Kort på 30–200k: radarns upplägg (dygnslägsta till normalpris) styr priserna, och säkra TOTW får köpas
+const plan = { market: 56000, buyMax: 54000, sell: 61000, net: 3950, tier: "under", capped: true };
 const planned = FE.verdict({ current: 54000, sales: gs, listings: [], rarity: "Team of the week", radar: { risk: null, conf: "HÖG", points: 5, touches: 9, plan } });
 assert.deepStrictEqual([planned.verdict, planned.buyMax, planned.sell], ["KOP", 54000, 61000]);
 assert.ok(/försäljningar/.test(planned.basis));
 assert.strictEqual(FE.verdict({ current: 54000, sales: gs, listings: [], rarity: "Team of the week" }).verdict, "AVSTA");
 
-assert.ok(FE.verdict({ ...cheapGuarin, radar: { risk: null, conf: "MEDEL", points: 2, swing: true, touches: 3 } }).checks.some(c => c.label === "Säkerhet" && /svänger/.test(c.text)));
+assert.ok(FE.verdict({ ...cheapGuarin, radar: { risk: null, conf: "MEDEL", points: 2, tier: "low", touches: 3 } }).checks.some(c => c.label === "Säkerhet" && /dygnslägsta/.test(c.text)));
 
 // 12d. Minsta vinst per kort: samma kort är inget köp om vinsten är lägre än du vill ha
 const netFail = c => c.label === "Marginal" && c.status === "fail";

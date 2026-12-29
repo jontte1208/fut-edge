@@ -167,9 +167,9 @@ def series_stats(ts: list[int], prices: list, now: int) -> dict | None:
     pairs3 = list(zip(last3, last3[1:]))
     out["liq3"] = round(sum(1 for a, b in pairs3 if a != b) / len(pairs3), 2) if len(pairs3) >= 5 else None
 
-    # Normalpris senaste 3 h och hur högt kortet legat det senaste dygnet (marketPlan i lib.js)
+    # Normalpris senaste 3 h och dygnets lägsta och högsta nivå (tierPlan i lib.js)
     out["med3"] = round(median(last3))
-    out["hi24"] = round(percentile(last24, 90))
+    out["lo24"], out["hi24"] = round(percentile(last24, 10)), round(percentile(last24, 90))
     out["peak3h"] = quick_sell_level(pts, cur_ts)   # nivå där kortet brukar säljas inom 3 h
 
     # Lägsta priserna senaste 6 h: visar hur ofta kortet nått ner till en köpgräns (dipShare i lib.js)

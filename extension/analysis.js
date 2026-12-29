@@ -152,8 +152,9 @@
   }
 
   // ---------------------------------------------------------- beslut
+  const TIER_TEXT = { low: "köps på dygnslägsta", under: "köps minst 6 % under normalpriset" };
   // in: { current, graph, sales, listings[], rarity, addedDaysAgo, own, market, radar, minNet }
-  // radar: { risk, conf, points, swing, touches, plan } från radarns prishistorik (ideaFor och marketPlan i lib.js)
+  // radar: { risk, conf, points, tier, touches, plan } från radarns prishistorik (ideaFor och tierPlan i lib.js)
   function verdict(inp) {
     const g = inp.graph, s = inp.sales, checks = [];
     const add = (status, label, text) => checks.push({ status, label, text });
@@ -161,7 +162,7 @@
     // säljmål: grafens tak, men aldrig över vad kortet faktiskt säljer för
     let ceiling = null, basis = null;
     const liquid = liquidPrices(g, s), plan = inp.radar ? inp.radar.plan : null;
-    if (plan) { ceiling = plan.sell; basis = `${g ? "graf + " : ""}marknadspris + ${plan.fromSales ? "försäljningar" : "dagens priser"}`; }
+    if (plan) { ceiling = plan.sell; basis = `${g ? "graf + " : ""}normalpris + ${plan.capped ? "försäljningar" : "dagens priser"}`; }
     else if (liquid) { ceiling = liquid.ceiling; basis = g ? "graf + försäljningar" : "försäljningar"; }
     else if (g && s && s.count >= 5) { ceiling = Math.min(g.ceiling, s.ceiling); basis = "graf + försäljningar"; }
     else if (g) { ceiling = g.ceiling; basis = "graf"; }
@@ -203,7 +204,7 @@
     // 3. marginal
     if (net < (inp.minNet || 0)) add("fail", "Marginal", `För liten vinst: +${fmt(net)} efter skatt, du vill ha minst ${fmt(inp.minNet)}.`);
     else if (roi >= 5) add("pass", "Marginal", `+${fmt(net)} (${roi.toFixed(1)} %) efter skatt.`);
-    else if (roi >= 3 || (plan && plan.worth)) add("warn", "Marginal", `Bara +${fmt(net)} (${roi.toFixed(1)} %).`);
+    else if (roi >= 3 || plan) add("warn", "Marginal", `Bara +${fmt(net)} (${roi.toFixed(1)} %).`);
     else add("fail", "Marginal", `För liten vinst (+${fmt(net)}).`);
 
     // 4. likviditet
@@ -258,7 +259,7 @@
     // 9. säkerhet enligt radarns prishistorik
     const risk = inp.radar ? inp.radar.risk : null;
     if (risk) add("warn", "Säkerhet", `Radarn varnar: ${risk}.`);
-    else if (inp.radar && inp.radar.conf) add("pass", "Säkerhet", `${inp.radar.conf} (${inp.radar.swing ? "byter pris ofta och svänger" : `${inp.radar.points} av 6`}).`);
+    else if (inp.radar && inp.radar.conf) add("pass", "Säkerhet", `${inp.radar.conf} (${TIER_TEXT[inp.radar.tier] || `${inp.radar.points} av 6`}).`);
 
     const fails = checks.filter(c => c.status === "fail");
     const hard = fails.find(c => ["Trend", "Spik", "Korttyp", "Egen data", "Marginal", "Marknad"].includes(c.label));
