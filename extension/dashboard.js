@@ -235,7 +235,7 @@
   const PV = { KOP: ["BRA KÖP", "pos"], BEVAKA: ["BEVAKA", ""], AVSTA: ["AVSTÅ", "neg"], OKAND: ["OKÄNT", "mut"] };
   function pv(id) {
     const v = S.pageVerdicts[id];
-    return v && now() - v.ts < 6 * 3600000 ? v : null;
+    return v && v.verdict && now() - v.ts < 6 * 3600000 ? v : null;   // utan verdict finns bara försäljningar sparade
   }
   function pvTag(id) {
     const v = pv(id);
