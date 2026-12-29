@@ -207,16 +207,18 @@
     const c = byId.get(String(id)); if (!c) return null;
     const { s, opts } = input, fb = saved.futbinSales[id], own = { ...opts, now: Date.now(), stale: false };
     const sellCap = R.pageCap(sa, fb, own.now), price = current ?? c.price;
-    const plan = R.lazyPlan(c, price, s, { ...own, sellCap }) || R.tierPlan(c, price, s.bidMinNet, sellCap);
-    const page = R.freshSales(fb, own.now), { idea, risk } = R.radarRisk(c, s, own, page ? page.sph : sa && sa.count >= 5 ? sa.perHour : null);
-    return { risk: flips.paused || risk, conf: idea ? idea.conf : null, points: idea ? idea.points : null, tier: idea ? idea.tier : null, touches: c.touches, plan,
+    const page = R.freshSales(fb, own.now) || R.pageRecord(null, sa, own.now), sph = page ? page.sph : null;
+    const plan = R.pagePlan(c, price, s, { ...own, sellCap, page }), snipe = !!plan && plan.tier === "snipe";
+    const { idea, risk } = snipe ? R.snipeRisk(c, plan.market, s, own, sph) : R.radarRisk(c, s, own, sph);
+    // Betyget för dygnslägsta och 6 % under gäller inte priserna i en snipa.
+    return { risk: flips.paused || risk, conf: idea && !(snipe && idea.tier) ? idea.conf : null, points: idea ? idea.points : null, tier: idea ? idea.tier : null, touches: c.touches, plan,
       futbinCap: R.pageCap(null, fb, own.now) };
   }
   // "Normalpris 50 000: köp 4 500 under, lista på normalpriset."
   function planHtml(p, buyMax, sell) {
     const over = sell - p.market, near = Math.abs(over) < R.priceStep(p.market);
     const list = near ? "lista på normalpriset" : `lista <b>${fmt(Math.abs(over))}</b> ${over > 0 ? "över" : "under"}`;
-    return `<div class="info"><span class="muted">${{ low: "Dygnslägsta", under: "Minst 6 % under", lazy: "Lazy" }[p.tier]}, normalpris ${fmt(p.market)}:</span>
+    return `<div class="info"><span class="muted">${{ low: "Dygnslägsta, normalpris", under: "Minst 6 % under, normalpris", lazy: "Lazy, normalpris", snipe: "Snipa, marknadspris" }[p.tier]} ${fmt(p.market)}:</span>
       köp <b>${fmt(p.market - buyMax)}</b> under, ${list}${p.capped ? " (sänkt efter de senaste försäljningarna)" : ""}.</div>`;
   }
   const dipText = d => d == null ? "" : d >= 0.2 ? "över 20 %" : Math.round(d * 100) + " %";

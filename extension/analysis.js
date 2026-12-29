@@ -202,7 +202,7 @@
     if (current) {
       const gap = (current - buyMax) / buyMax * 100;
       if (current <= buyMax) add("pass", "Läge", `Pris ${fmt(current)} är under max köp.`);
-      else if (gap <= 5) add("warn", "Läge", `Pris ${fmt(current)} är ${gap.toFixed(1)} % över max köp. Snipe eller bud.`);
+      else if (gap <= 5 || (plan && plan.tier === "snipe")) add("warn", "Läge", `Pris ${fmt(current)} är ${gap.toFixed(1)} % över max köp. Snipe eller bud.`);
       else add("fail", "Läge", `Pris ${fmt(current)} är ${gap.toFixed(0)} % över max köp.`);
     }
 
@@ -243,7 +243,7 @@
 
     // 6. korttyp
     // TOTW som radarn bedömer som säkra gav +2,3 % per köp (22–28 dec 2026), så de stoppas bara utan radardata.
-    const safeByRadar = inp.radar && (inp.radar.conf || (plan && plan.tier === "lazy")) && !inp.radar.risk;
+    const safeByRadar = inp.radar && (inp.radar.conf || (plan && /^(lazy|snipe)$/.test(plan.tier))) && !inp.radar.risk;
     if (/team of the week/i.test(inp.rarity || "") && !safeByRadar) add("fail", "Korttyp", "TOTW: videon undviker dessa.");
     else if (inp.addedDaysAgo != null && inp.addedDaysAgo < 4) add("warn", "Korttyp", `Släppt för ${Math.round(inp.addedDaysAgo)} dagar sedan. Kan vara i packs.`);
 

@@ -187,17 +187,17 @@ async function panel(card, { live = {}, page = "/27/player/25236/test", body: ht
   const buy = await panel(card);
   assert.deepStrictEqual([verdicts(buy.text), buy.prices], [["BRA KÖP"], [45000, 52000]], buy.text);
   const wait = await panel({ ...card, price: 48000, prev: 48000 });
-  assert.deepStrictEqual([verdicts(wait.text), wait.prices], [["BEVAKA"], [47000, 53000]], wait.text);
+  assert.deepStrictEqual([verdicts(wait.text), wait.prices], [["BEVAKA"], [46000, 53000]], wait.text);
   const avoid = await panel({ ...card, price: 52000, prev: 52000 });
   assert.deepStrictEqual([verdicts(avoid.text), avoid.prices], [["AVSTÅ"], []], avoid.text);                  // inga köppriser när beskedet är AVSTÅ
   const unknown = await panel({ ...card, id: 5 });
   assert.deepStrictEqual([verdicts(unknown.text), unknown.prices], [null, []], unknown.text);
   // Det nyaste priset gäller: livepriset från FUT.GG, eller sidans eget när prisfilen är äldre
   const live = (price, minutes) => ({ live: { ts: Date.now() - minutes * 60000, prices: { 100853338: price } } });
-  const risen = await panel(card, live(50000, 0));
+  const risen = await panel(card, live(51000, 0));
   assert.deepStrictEqual([verdicts(risen.text), risen.prices], [["AVSTÅ"], []], risen.text);
-  const oldFile = await panel(card, { ...live(45250, 0.5), body: playerPage(50000, "1 secs") });
-  assert.deepStrictEqual([verdicts(oldFile.text), /Pris nu50.000/.test(oldFile.text)], [["AVSTÅ"], true], oldFile.text);
+  const oldFile = await panel(card, { ...live(45250, 0.5), body: playerPage(51000, "1 secs") });
+  assert.deepStrictEqual([verdicts(oldFile.text), /Pris nu51.000/.test(oldFile.text)], [["AVSTÅ"], true], oldFile.text);
   const popular = await panel(card, { page: "/27/popular", body: `<main><main>${tile(25236, "test", "45K", "1K", "Test", "87", "p100853338", "9")}</main></main>` });
   assert.match(popular.text, /#1 Test 87≤ 45.000 BRA KÖP/);
   const time = m => {

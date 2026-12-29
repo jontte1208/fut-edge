@@ -133,6 +133,9 @@ assert.strictEqual(FE.verdict({ current: 54000, sales: gs, listings: [], rarity:
 // TOTW ur Lazy får köpas när radarn inte varnar, även utan eget säkerhetsbetyg
 const lazyTotw = risk => FE.verdict({ current: 54000, sales: gs, listings: [], rarity: "Team of the week", radar: { risk, conf: null, points: null, touches: 9, plan: { ...plan, tier: "lazy" } } }).verdict;
 assert.deepStrictEqual([lazyTotw(null), lazyTotw("hackig graf")], ["KOP", "AVSTA"]);
+// Snipa: TOTW är ok, och köpgränsen ligger alltid en bit under priset, så avståndet är inget fel
+const snipe = FE.verdict({ current: 27500, listings: [], rarity: "Team of the week", radar: { risk: null, conf: null, touches: 9, plan: { tier: "snipe", market: 27500, buyMax: 25500, sell: 32000 } } });
+assert.deepStrictEqual([snipe.verdict, snipe.checks.find(c => c.label === "Läge").status], ["BEVAKA", "warn"]);
 
 assert.ok(FE.verdict({ ...cheapGuarin, radar: { risk: null, conf: "MEDEL", points: 2, tier: "low", touches: 3 } }).checks.some(c => c.label === "Säkerhet" && /dygnslägsta/.test(c.text)));
 
