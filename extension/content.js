@@ -180,7 +180,7 @@
   const own = id => data && (data.candidates || []).find(c => String(c.id) === String(id));
 
   // Köpförslag per kort från cards.json: samma logik och priser som fliken Köpförslag
-  const DATA_MAX_MS = 5 * 60000, SEEN_MAX_MS = 2 * 3600000, GOOD_DIP = 0.05;
+  const DATA_MAX_MS = 5 * 60000, GOOD_DIP = 0.05;
   let cards = null, rset = null, cardsErr = null, cardsAt = 0, fbPrices = {}, pop = null, pageVerdicts = {}, ideas = new Map();
   async function loadCards() {
     cardsAt = Date.now();
@@ -198,7 +198,7 @@
   function view(id) {
     const e = ideas.get(String(id)); if (!e) return null;
     const { c, idea } = e, pv = pageVerdicts[id];
-    const seen = pv && pv.verdict && pv.buyMax && Date.now() - pv.ts < SEEN_MAX_MS ? pv : null;
+    const seen = self.Radar.seenVerdict(pv, Date.now());
     if (seen && seen.verdict === "AVSTA") return { c, skip: "avstå" };
     if (!idea && !(seen && seen.verdict === "KOP")) return { c, skip: e.skip, wait: e.wait };
     if (!seen && idea.conf === "LÅG") return { c, skip: "osäkert", wait: idea.popular ? idea.buyMax : null };

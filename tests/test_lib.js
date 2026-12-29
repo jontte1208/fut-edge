@@ -407,6 +407,51 @@ t("påminnelse när ett köpt kort inte sålts på 3 timmar", () => {
   assert.strictEqual(at(57000).level, "SÄLJ");
 });
 
+t("pass: listpriset i 3 timmar, sedan lägsta pris utan förlust, efter 12 timmar säljs det ändå", () => {
+  const now = Date.now(), p = { eaId: 1, buyPrice: 50000, qty: 1, targetSell: 57000, strategy: "pass", buyTs: now };
+  const at = (hours, price, { events = [], regime = "STABLE", ...extra } = {}) =>
+    R.positionStatus({ ...p, buyTs: now - hours * 3600000, ...extra }, price && { price, ch: { "6h": -8 } }, events, regime, now);
+  assert.strictEqual(at(1, 54000).level, "HÅLL");
+  assert.strictEqual(at(1, 45000).level, "HÅLL");                                  // inget stopp vid −5 %
+  assert.deepStrictEqual([at(3.1, 54000).level, at(3.1, 54000).lowerTo], ["VARNING", 54000]);
+  assert.strictEqual(at(3.1, 51000).lowerTo, 53000);                               // går jämnt ut
+  assert.strictEqual(at(3.1, 58000).level, "HÅLL");                                // listpriset är redan lägst
+  assert.strictEqual(at(4, 54000, { targetSell: 54000 }).level, "HÅLL");           // redan sänkt
+  assert.deepStrictEqual([at(12.5, 47000).level, at(12.5, 47000).lowerTo], ["SÄLJ", 47000]);
+  assert.strictEqual(at(1, null).level, "HÅLL");
+  assert.strictEqual(at(4, null).level, "VARNING");
+  assert.strictEqual(at(1, 54000, { regime: "MARKET CRASH" }).lowerTo, 54000);
+  const soon = at(1, 52000, { events: [{ at: new Date(now + 2 * 3600000).toISOString(), label: "Promo" }] });
+  assert.deepStrictEqual([soon.level, soon.lowerTo], ["SÄLJ", 52000]);
+});
+
+t("pass: kort att köpa, högst 3 av samma, och det som ska sänkas överst", () => {
+  const now = Date.now(), s = R.withDefaults({}), H = 3600000;
+  const mk = (id, extra) => ({ ...TIER, id, name: "K" + id, n6: 70, low6: [46000, 46500], ...extra });
+  const cards = [mk(1), mk(2, { price: 49000 }), mk(3, { price: 49000, low6: [48500] }), mk(4, { price: 49000, low6: [45000, 46000, 46500] })];
+  const pos = (id, eaId, hours, extra) => ({ id, eaId, strategy: "pass", qty: 1, buyPrice: 45500, targetSell: 50000, buyTs: now - hours * H, ...extra });
+  const view = (positions, opts) => R.passView(cards, s, positions, { now, regime: "STABLE", events: [], ...opts });
+  assert.deepStrictEqual(view([]).buys.map(r => r.c.id), [1, 4, 2]);               // köp nu, sedan flest träffar; 3 har aldrig varit där
+  const three = [pos("a", 1, 1), pos("b", 1, 4), pos("c", 1, 2)], v = view(three);
+  assert.ok(!v.buys.some(r => r.c.id === 1));
+  assert.deepStrictEqual(v.open.map(o => o.p.id), ["b", "c", "a"]);
+  assert.strictEqual(view(three.slice(1)).buys[0].have, 2);
+  const done = view([pos("a", 1, 5, { sellPrice: 50000, sellTs: now - H }), pos("b", 1, 40, { sellPrice: 50000, sellTs: now - 30 * H }), { ...pos("c", 1, 1), strategy: "slow" }]);
+  assert.deepStrictEqual([done.sold, done.net, done.open.length], [1, 2000, 0]);
+  assert.deepStrictEqual([view([], { regime: "VOLATILE" }).paused, view([], { stale: true }).paused, view([], { stale: true }).buys.length], ["orolig marknad", "datan är för gammal", 0]);
+  assert.strictEqual(view([], { events: [{ at: new Date(now + 5 * H).toISOString() }] }).paused, "paus vid släpp");
+});
+
+t("pass: samma besked som på FUT.GG när kortet nyss öppnats", () => {
+  const now = Date.now(), s = R.withDefaults({}), cards = [{ ...TIER }];
+  const at = pv => R.passView(cards, s, [], { now, regime: "STABLE", events: [], pageVerdicts: { 1: { ts: now, buyMax: 44500, sell: 49000, ...pv } } }).buys[0];
+  assert.deepStrictEqual([at({ verdict: "BEVAKA" }).buyMax, at({ verdict: "BEVAKA" }).sell, at({ verdict: "BEVAKA" }).buyNow], [44500, 49000, false]);
+  assert.strictEqual(at({ verdict: "KOP", buyMax: 45000 }), undefined);            // 1 550 netto är under 2 000
+  assert.strictEqual(at({ verdict: "KOP", buyMax: 45000, sell: 49500 }).buyNow, true);
+  assert.strictEqual(at({ verdict: "AVSTA" }), undefined);
+  assert.strictEqual(at({ verdict: "AVSTA", ts: now - 3 * 3600000 }).buyMax, 45500); // för gammalt besked
+});
+
 t("fodder: köpsignal när golvet ligger nära botten", () => {
   const mk = (id, price) => ({ id, name: "F" + id, rating: 86, rarity: "Rare", price, p10: 3000, low: 2950, p80: 3700, p90: 3800, med24: 3400, p50: 3400, hours: 20, flags: [], ch: { "6h": -2 } });
   const b = R.fodderBoard([mk(1, 3000), mk(2, 3050), mk(3, 3100), mk(4, 3300)], R.withDefaults({}));

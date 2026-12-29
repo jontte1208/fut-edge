@@ -884,6 +884,7 @@
   const SELL_WITHIN_H = 3;   // kort från Köpförslag ska vara sålda inom så här många timmar
   function positionStatus(p, card, events, regimeState, now) {
     if (p.sellPrice) return null;
+    if (p.strategy === "pass") return passStatus(p, card ? card.price : null, events, regimeState, now);
     const out = [];
     const price = card ? card.price : null;
     const exit = p.exitPrice || roundDown(p.buyPrice * 0.93);
@@ -902,6 +903,64 @@
     if (!out.length) return { level: "HÅLL", reasons: ["Inget att göra – låt listningen ligga"] };
     const level = out.some(x => x[0] === "SÄLJ") ? "SÄLJ" : "VARNING";
     return { level, reasons: out.map(x => x[1]) };
+  }
+
+  // ------------------------------------------------------------ Pass: köp i 1–2 h, kortet sålt inom ca 3 h
+  // Samma priser som i Köpförslag och på FUT.GG. Kortet ligger på listpriset i 3 h och sänks sedan till lägsta
+  // priset, men inte under det det går jämnt ut på. Efter 12 h säljs det ändå. Omspelat på prishistoriken
+  // 22–29 dec 2026 (pass på 2 h, högst 3 av samma kort): +62k per pass senaste 48 h och +13k över hela veckan.
+  // Att sälja när priset fallit 5 % under köppriset gav −7k och +5k, så passkort har inget sådant larm.
+  const PASS_COPIES = 3, PASS_ROWS = 12, PASS_HARD_H = 12, PASS_SOLD_H = 12, HOUR = 3600000;
+  const SEEN_MAX_H = 2;   // så länge gäller beskedet från ett kort du öppnat på FUT.GG
+
+  // Beskedet från FUT.GG-sidan om det är färskt, annars null.
+  function seenVerdict(pv, now) {
+    return pv && pv.verdict && pv.buyMax && now - pv.ts < SEEN_MAX_H * HOUR ? pv : null;
+  }
+
+  // lowerTo: priset kortet ska sänkas till nu. Saknas när listningen ska ligga kvar.
+  function passStatus(p, price, events, regimeState, now) {
+    const hours = (now - p.buyTs) / HOUR, ev = nextEvent(events, now), late = hours >= SELL_WITHIN_H;
+    const hold = { level: "HÅLL", reasons: ["Inget att göra – låt listningen ligga"] };
+    if (!price) return late ? { level: "VARNING", reasons: ["Inget aktuellt pris för kortet"] } : hold;
+    const lower = (level, why, to) => (to < p.targetSell ? { level, reasons: [`${why} – sänk till ${to}`], lowerTo: to } : hold);
+    if (ev && ev.ts - now <= 3 * HOUR) return lower("SÄLJ", `${ev.label} släpps om ${Math.round((ev.ts - now) / 60000)} min`, price);
+    if (hours >= PASS_HARD_H) return lower("SÄLJ", `Inte sålt på ${PASS_HARD_H} h`, price);
+    const even = Math.max(price, breakEven(p.buyPrice));
+    if (regimeState === "MARKET CRASH") return lower("VARNING", "Marknadskrasch", even);
+    return late ? lower("VARNING", `Inte sålt på ${SELL_WITHIN_H} h`, even) : hold;
+  }
+
+  // Köpraden med priserna från FUT.GG-sidan när du nyss öppnat kortet. null = köp inte.
+  function passRow(r, pv, s, now) {
+    const seen = seenVerdict(pv, now);
+    if (!seen) return r;
+    const buyNow = r.m <= seen.buyMax && seen.verdict === "KOP", net = netProfit(buyNow ? r.m : seen.buyMax, seen.sell);
+    if (seen.verdict === "AVSTA" || net < s.bidMinNet) return null;
+    return { ...r, buyMax: seen.buyMax, sell: seen.sell, net, buyNow, dip: dipShare(r.c, seen.buyMax, 1),
+      gap: +Math.max(0, (1 - seen.buyMax / r.m) * 100).toFixed(1) };
+  }
+
+  // Allt fliken Pass visar: kort att köpa, kort som ligger ute (de som ska sänkas först) och vad du sålt.
+  function passView(cards, s, positions, opts = {}) {
+    const now = opts.now || Date.now(), byId = new Map((cards || []).map(c => [String(c.id), c]));
+    const mine = (positions || []).filter(p => p.strategy === "pass");
+    const urgency = { "SÄLJ": 2, "VARNING": 1, "HÅLL": 0 };
+    const open = mine.filter(p => !p.sellPrice)
+      .map(p => ({ p, hoursLeft: SELL_WITHIN_H - (now - p.buyTs) / HOUR, ...positionStatus(p, byId.get(String(p.eaId)), opts.events, opts.regime, now) }))
+      .sort((a, b) => urgency[b.level] - urgency[a.level] || a.p.buyTs - b.p.buyTs);
+    const sold = mine.filter(p => p.sellPrice && now - p.sellTs <= PASS_SOLD_H * HOUR);
+    const paused = opts.stale ? "datan är för gammal" : RESTLESS.includes(opts.regime) ? "orolig marknad"
+      : nearRelease(opts.events, now) ? "paus vid släpp" : null;
+    const copies = id => open.filter(o => String(o.p.eaId) === String(id)).reduce((sum, o) => sum + o.p.qty, 0);
+    const buys = paused ? [] : buyIdeas(cards, s, { ...opts, now, planOnly: true, limit: Infinity })
+      .filter(r => r.conf !== "LÅG" && copies(r.c.id) < PASS_COPIES)
+      .map(r => passRow(r, (opts.pageVerdicts || {})[r.c.id], s, now))
+      .filter(r => r && (r.buyNow || r.dip !== 0))                       // 0 = priset har inte varit där på 6 h
+      .map(r => ({ ...r, have: copies(r.c.id) }))
+      .sort((a, b) => b.buyNow - a.buyNow || (a.buyNow ? 0 : (b.dip ?? 0) - (a.dip ?? 0) || a.gap - b.gap))
+      .slice(0, PASS_ROWS);
+    return { paused, buys, open, sold: sold.reduce((sum, p) => sum + p.qty, 0), net: sold.reduce((sum, p) => sum + tradeNet(p), 0) };
   }
 
   // ------------------------------------------------------------ FUTBIN-tolkning
@@ -936,7 +995,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, ideaFor, dipShare, tierPlan, isPopular, ideaRank, nearRelease, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, oddPrice, buyIdeas, ideaFor, dipShare, tierPlan, isPopular, ideaRank, nearRelease, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, seenVerdict, passView, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

@@ -8,7 +8,7 @@
   const pct = (n, d = 1) => (n == null ? '<span class="mut">–</span>' : `<span class="${n > 0 ? "pos" : n < 0 ? "neg" : ""}">${n > 0 ? "+" : ""}${(+n).toFixed(d)} %</span>`);
   const sigCls = s => "s-" + String(s).split(/[ /]/)[0];
   const sigTag = s => `<span class="sig ${sigCls(s)}">${esc(s)}</span>`;
-  const STRAT = { safe: "SAFE FLIP", slow: "SLOW FLIP", rebound: "REBOUND", idea: "KÖPFÖRSLAG" };
+  const STRAT = { safe: "SAFE FLIP", slow: "SLOW FLIP", rebound: "REBOUND", idea: "KÖPFÖRSLAG", pass: "PASS" };
   const REGC = { BULLISH: "#4ade80", STABLE: "#93c5fd", VOLATILE: "#eab308", "MARKET CRASH": "#ef4444", "OKÄNT": "#94a3b8" };
 
   const S = {
@@ -475,6 +475,62 @@
       <div class="note">Signalen gällde när notisen skickades – kontrollera alltid priset i spelet innan du köper.</div></div>`;
   }
 
+  // ---------------------------------------------------------- pass
+  const ideaOpts = () => ({ now: now(), nameOf, fbPrices: S.futbinPrices, genTs: S.data.generated_at, pageVerdicts: S.pageVerdicts, pop: S.pop, regime: regime().state, events: S.data.events });
+  const hoursText = h => { const m = Math.round(h * 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+  const PASS_PAUSED = { "orolig marknad": "Marknaden är orolig. Köp inget nu, sälj det du har ute.", "paus vid släpp": "Paus runt ett nytt släpp, från 24 timmar före till 6 timmar efter. Köp inget nu, sälj det du har ute.",
+    "datan är för gammal": "Priserna är för gamla. Vänta på en ny mätning innan du köper." };
+  function viewPass() {
+    const v = R.passView(S.data.cards, S.settings, S.positions, { ...ideaOpts(), stale: stale() });
+    const lower = v.open.filter(o => o.lowerTo), out = v.open.filter(o => !o.lowerTo), tied = v.open.reduce((sum, o) => sum + o.p.buyPrice * o.p.qty, 0);
+    S.passBuys = v.buys; S.passOpen = v.open;
+    const link = c => (c.url ? ` · <a href="${esc(c.url)}" target="_blank">FUT.GG</a>` : "");
+    const sold = o => `<button class="btn" data-psold="${esc(o.p.id)}">Sålt ${fmt(o.p.targetSell)}</button>`;
+    const tbl = (head, rows) => `<div class="tw"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    let h = banners() + `<div class="card"><h2>Pass <span class="mut">${v.open.length} kort ute för ${fmt(tied)} · senaste 12 h: ${v.sold} sålda, <span class="${v.net >= 0 ? "pos" : "neg"}">${v.net > 0 ? "+" : ""}${fmt(v.net)}</span></span></h2>
+      <div class="note">Sök med <b class="pos">Köp ≤</b> som max Köp nu, lista direkt på <b style="color:#60a5fa">Lista på</b> och låt ligga. Sänk bara när kortet dyker upp under Sänk priset.${Store.inExtension ? " Öppna FUT.GG-länken en gång per kort innan du söker: då ställs priserna efter de riktiga försäljningarna." : ""}</div>
+      ${S.passSold ? `<div style="margin-top:8px">${esc(S.passSold.name)} loggat som sålt för ${fmt(S.passSold.sellPrice)}. <button class="btn sm" id="pass-undo">Ångra</button></div>` : ""}</div>`;
+    if (lower.length) h += `<div class="card" style="border-color:#eab30888"><h2>Sänk priset (${lower.length})</h2>${tbl('<th class="l">Spelare</th><th class="hide-m">Köpt för</th><th>Sänk till</th><th class="hide-m">Netto</th><th></th>',
+      lower.map(o => { const net = R.netProfit(o.p.buyPrice, o.lowerTo); return `<tr><td class="l" style="white-space:normal"><b>${esc(o.p.name)}</b> ${o.p.rating || ""}<br><span class="mut">${esc(o.reasons[0].split(" – sänk")[0])}</span></td><td class="hide-m">${fmt(o.p.buyPrice)}</td>
+        <td><b style="color:#60a5fa">${fmt(o.lowerTo)}</b><br><span class="mut">ligger på ${fmt(o.p.targetSell)}</span></td><td class="hide-m ${net >= 0 ? "pos" : "neg"}">${fmt(net)}</td>
+        <td style="white-space:normal"><button class="btn pri" data-plower="${esc(o.p.id)}">Sänkt</button> ${sold(o)}</td></tr>`; }).join(""))}</div>`;
+    h += `<div class="card"><h2>Köp${v.buys.length ? ` <span class="mut">${v.buys.filter(r => r.buyNow).length} ligger under gränsen nu</span>` : ""}</h2>${v.paused ? `<div class="neg">${esc(PASS_PAUSED[v.paused])}</div>`
+      : !v.buys.length ? '<div class="mut">Inget kort når köpgränsen just nu. Listan uppdateras automatiskt.</div>'
+      : tbl('<th class="l">Spelare</th><th>Köp ≤</th><th>Lista på</th><th class="hide-m">Netto</th><th></th>',
+        v.buys.map((r, i) => `<tr><td class="l" style="white-space:normal"><b>${esc(r.name)}</b> ${r.c.rating || ""}<br>${r.buyNow ? '<span class="pos">köp nu</span>' : `<span class="mut">nu ${fmt(r.m)}</span>`}${r.have ? ` <span class="mut">· du har ${r.have}</span>` : ""}${link(r.c)}</td>
+          <td><b class="pos">${fmt(r.buyMax)}</b></td><td><b style="color:#60a5fa">${fmt(r.sell)}</b></td><td class="hide-m">${fmt(R.netProfit(r.buyMax, r.sell))}</td>
+          <td><button class="btn pri" data-pbuy="${i}">Köpt</button></td></tr>`).join(""))}
+      <div class="note" style="margin-top:8px">Kort på 30–200k som säljs ofta, minst ${fmt(S.settings.bidMinNet)} netto. Överst det som går att köpa nu, sedan kort vars pris oftast nått köpgränsen senaste 6 timmarna. Efter 3 köpta av samma kort försvinner det ur listan tills du sålt.</div></div>`;
+    if (out.length) h += `<div class="card"><h2>Ute till salu (${out.length})</h2>${tbl('<th class="l">Spelare</th><th class="hide-m">Köpt för</th><th>Ligger på</th><th>Sänks om</th><th></th>',
+      out.map(o => `<tr><td class="l" style="white-space:normal"><b>${esc(o.p.name)}</b> ${o.p.rating || ""}</td><td class="hide-m">${fmt(o.p.buyPrice)}</td><td><b style="color:#60a5fa">${fmt(o.p.targetSell)}</b></td>
+        <td>${o.hoursLeft > 0 ? hoursText(o.hoursLeft) : '<span class="mut">ligger rätt</span>'}</td><td>${sold(o)}</td></tr>`).join(""))}</div>`;
+    return h;
+  }
+  function bindPass() {
+    const change = async (id, fields) => { S.positions = S.positions.map(p => (p.id === id ? { ...p, ...fields } : p)); await save("positions", S.positions); render(); };
+    const openRow = id => S.passOpen.find(o => o.p.id === id);
+    document.querySelectorAll("[data-pbuy]").forEach(el => el.onclick = async () => { if (await logBuy(S.passBuys[+el.dataset.pbuy])) render(); });
+    document.querySelectorAll("[data-plower]").forEach(el => el.onclick = () => change(el.dataset.plower, { targetSell: openRow(el.dataset.plower).lowerTo }));
+    document.querySelectorAll("[data-psold]").forEach(el => el.onclick = () => {
+      const { p } = openRow(el.dataset.psold);
+      S.passSold = { id: p.id, name: p.name, sellPrice: p.targetSell };
+      change(p.id, { sellPrice: p.targetSell, sellTs: now() });
+    });
+    const undo = $("#pass-undo");
+    if (undo) undo.onclick = () => { const { id } = S.passSold; S.passSold = null; change(id, { sellPrice: null, sellTs: null }); };
+  }
+  // Loggar ett köp från Pass eller Köpförslag. Kort i de två stegen följs i fliken Pass.
+  async function logBuy(r) {
+    const answer = prompt(`Vad betalade du för ${r.name}?`, String(r.buyNow ? Math.min(r.m, r.buyMax) : r.buyMax));
+    if (answer == null) return false;
+    const price = R.parseCoins(answer);
+    if (!price || price < r.buyMax / 2) { alert("Skriv hela priset, till exempel 54500."); return false; }
+    const base = { id: "p" + now(), eaId: r.c.id, name: r.name, rating: r.c.rating, group: r.c.group, qty: 1, buyPrice: price, targetSell: r.sell, buyTs: now() };
+    S.positions = [...S.positions, r.tier ? { ...base, strategy: "pass" } : { ...base, strategy: "idea", exitPrice: roundDownSafe(price * 0.95) }];
+    await save("positions", S.positions);
+    return true;
+  }
+
   // ---------------------------------------------------------- köpförslag
   function ideaSpark(r) {
     const p = (r.c.spark || []).slice();
@@ -492,7 +548,7 @@
   }
   function viewIdeas() {
     const sort = S.f.ideaSort === "hits" ? "hits" : "safe";
-    const rows = R.buyIdeas(S.data.cards, S.settings, { now: now(), nameOf, fbPrices: S.futbinPrices, genTs: S.data.generated_at, pageVerdicts: S.pageVerdicts, pop: S.pop, regime: regime().state, events: S.data.events, limit: 40, sort, planOnly: !!S.f.ideaPlan });
+    const rows = R.buyIdeas(S.data.cards, S.settings, { ...ideaOpts(), limit: 40, sort, planOnly: !!S.f.ideaPlan });
     const nowN = rows.filter(r => r.buyNow).length;
     let h = banners() + `<div class="card"><h2>Köpförslag ${rows.length ? `<span class="mut">${rows.length} kort · ${nowN} går att köpa direkt</span>` : ""}</h2>
       <div class="note"><b>Kort på dygnslägsta först</b>, sedan kort minst 6 % under normalpriset som reserv (★ = säljs ofta), med störst rabatt överst och minst ${fmt(S.settings.bidMinNet)} i vinst efter skatt per kort. Därefter övriga säkra kort. Radarn läser varje korts egen prisgraf och tar bort kort som rasar, rusar, är hackiga eller finns i packs. Grön linje = köp ≤, blå = lista på. Uppdateras var 5:e minut (priser var 3:e).</div>
@@ -519,7 +575,7 @@
         <td><span class="r-${r.conf === "HÖG" ? "LÅG" : r.conf === "MEDEL" ? "MEDEL" : "HÖG"}">${r.conf}</span><br><span class="mut">${{ low: "dygnslägsta", under: "6 % under" }[r.tier] || r.points + "/6"}</span></td>
         <td class="l hide-m" style="white-space:normal;min-width:240px;max-width:320px"><span class="mut">${esc(r.why.join(" · "))}</span></td>
         <td><button class="btn sm" data-ilog="${i}">Köpt</button></td></tr>`).join("")}</tbody></table></div>
-      <div class="note">Klicka på en siffra för att kopiera. "Köpt" loggar kortet i Portföljen med målpriset, så du får en notis när det är dags att sälja eller om något går fel.</div>`;
+      <div class="note">Klicka på en siffra för att kopiera. "Köpt" loggar kortet med målpriset, så du får en notis när det är dags att sänka eller sälja. Kort på dygnslägsta eller 6 % under hamnar i fliken Pass, övriga i Portföljen.</div>`;
     S.ideaRows = rows;
     return h;
   }
@@ -531,12 +587,7 @@
     document.querySelectorAll("[data-copy]").forEach(el => el.onclick = e => { e.stopPropagation(); navigator.clipboard.writeText(el.dataset.copy); el.style.color = "#22c55e"; });
     document.querySelectorAll("[data-ilog]").forEach(el => el.onclick = async e => {
       e.stopPropagation();
-      const r = S.ideaRows[+el.dataset.ilog];
-      const price = prompt(`Vad betalade du för ${r.name}?`, String(r.buyNow ? r.m : r.buyMax));
-      if (!price || !+price) return;
-      S.positions.push({ id: "p" + now(), eaId: r.c.id, name: r.name, rating: r.c.rating, group: r.c.group, strategy: "idea",
-        qty: 1, buyPrice: +price, targetSell: r.sell, exitPrice: roundDownSafe(+price * 0.95), buyTs: now() });
-      await save("positions", S.positions);
+      if (!await logBuy(S.ideaRows[+el.dataset.ilog])) return;
       el.textContent = "Loggat ✓"; el.disabled = true;
     });
     document.querySelectorAll("a[data-ext]").forEach(a => a.onclick = e => e.stopPropagation());
@@ -941,7 +992,7 @@
   const tab = () => {
     const h = location.hash.slice(1);
     if (h.startsWith("card=")) return "radar";
-    return ["radar", "rebound", "ideas", "bids", "filters", "fodder", "lazy", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "radar";
+    return ["pass", "radar", "rebound", "ideas", "bids", "filters", "fodder", "lazy", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "pass";
   };
   let lastTab = null;
   async function render() {
@@ -954,6 +1005,7 @@
     if (!S.data && t !== "settings" && t !== "portfolio") { main.innerHTML = banners() || '<div class="mut">Laddar…</div>'; return; }
     if (t === "radar") { main.innerHTML = viewRadar(false); bindFilters(); bindTable(); bindDetail();
       document.querySelectorAll("[data-notif]").forEach(el => el.onclick = () => { S.sel = +el.dataset.notif; render(); window.scrollTo(0, 0); }); }
+    if (t === "pass") { main.innerHTML = viewPass(); bindPass(); }
     if (t === "rebound") { main.innerHTML = viewRadar(true); bindFilters(); bindTable(); bindDetail(); }
     if (t === "bids") { main.innerHTML = viewBids(); bindBids(); }
     if (t === "lazy") { main.innerHTML = viewLazy(); bindLazy(); }
