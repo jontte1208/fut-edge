@@ -44,6 +44,52 @@ async function tab(hash, cards, m24) {
   return text;
 }
 
+// Trycker på Kolla alla under Dyra kort i tillägget. bids = vunna bud som sidan sparar per kort, saknas kortet går det inte att läsa.
+// Trycker presses gånger. typing: skriver en ny budget under Inställningar medan korten läses.
+async function checkAll(cards, bids, { stop, presses = 1, typing } = {}) {
+  const dom = new JSDOM(read("dashboard.html").replace(/<script[^>]*><\/script>/g, ""), { url: "https://x.test/#big", runScripts: "outside-only" }), w = dom.window;
+  const mem = {}, open = new Set(), opened = [], changed = [];
+  let most = 0, shift = 0;
+  const set = async o => { Object.assign(mem, structuredClone(o)); changed.forEach(fn => fn({}, "local")); };
+  w.chrome = {
+    storage: { local: { get: async def => structuredClone({ ...def, ...mem }), set }, sync: { get: async def => def }, onChanged: { addListener: fn => changed.push(fn) } },
+    runtime: { sendMessage: async m => (m.type === "getFile" ? { data: structuredClone({ ...data, regime: { state: "STABLE", m24: 0 }, cards }) } : { error: "x" }) },
+    tabs: {
+      create: async o => {
+        const tab = opened.push({ ...o }), id = Number(o.url.match(/27-(\d+)/)[1]);
+        open.add(tab); most = Math.max(most, open.size);
+        if (stop) w.document.querySelector("#check-stop").click();
+        else if (bids[id]) set({ pageVerdicts: { ...mem.pageVerdicts, [id]: { bids: bids[id], bidsTs: w.Date.now() } } });
+        return { id: tab };
+      },
+      remove: async tab => { open.delete(tab); },
+    },
+  };
+  w.setInterval = () => 0;
+  w.Date.now = () => Date.now() + shift;
+  w.setTimeout = (fn, ms) => setTimeout(() => { shift += ms; fn(); }, 0);
+  for (const f of ["lib.js", "methods.js", "store.js", "checkcards.js", "dashboard.js"]) w.eval(read(f));
+  await new Promise(done => setTimeout(done, 50));
+  const main = () => w.document.querySelector("#main").textContent.replace(/\s+/g, " ");
+  const press = () => w.document.querySelector('[data-check="bids"]').click(), idle = async () => { for (let i = 0; i < 300 && w.document.querySelector("#check-stop"); i++) await new Promise(done => setTimeout(done, 10)); };
+  let budget = null;
+  for (let i = 0; i < presses; i++) {
+    press();
+    await new Promise(done => setTimeout(done, 5));
+    if (!typing) { await idle(); continue; }
+    w.location.hash = "#settings";
+    await new Promise(done => setTimeout(done, 20));
+    const field = w.document.querySelector('[data-s="budget"]');
+    field.focus(); field.value = "777";
+    for (let j = 0; j < 300 && opened.length < cards.length; j++) await new Promise(done => setTimeout(done, 10));
+    await new Promise(done => setTimeout(done, 100));
+    budget = w.document.querySelector('[data-s="budget"]').value;
+  }
+  const result = { opened, most, left: open.size, text: main(), budget };
+  w.close();
+  return result;
+}
+
 (async () => {
   const sales = { ts: now - MIN, salesTs: now - MIN, sph: 4, salesMedian: 50000, salesCount: 12 };
   const onlySales = await radarTab(sales);
@@ -62,5 +108,21 @@ async function tab(hash, cards, m24) {
   assert.match(big, /Köp nu från 1.200.000, budet är \d+ % under/);
   assert.ok(!/Dippad|Budkort/.test(stopped) && /Marknaden har fallit senaste dygnet/.test(stopped), stopped);
   for (const text of [lazy, big, stopped]) assert.ok(!/undefined|NaN/.test(text), text);
-  console.log("dashboard: 3 tester OK");
+  assert.ok(!/Kolla alla/.test(lazy + big), "mobilsidan kan inte öppna och läsa kort");
+
+  // Kolla alla: öppnar ett kort i taget i bakgrunden, stänger fliken, och listan följer det som lästes
+  const url = id => `https://www.fut.gg/players/1-x/27-${id}/`, dear = id => live({ id, name: "Bud " + id, price: 1200000, med24: 1250000, url: url(id) });
+  const all = await checkAll([dear(1), dear(2), dear(3)], { 1: [1190000, 1195000, 1198000], 2: [1000000, 1190000, 1195000] });
+  assert.deepStrictEqual(all.opened, [1, 2, 3].map(id => ({ url: url(id) + "#kolla", active: false })));
+  assert.deepStrictEqual([all.most, all.left], [1, 0]);      // aldrig två flikar samtidigt, och ingen kvar
+  assert.ok(!/Bud 1 /.test(all.text) && /Bud 2 .*1 av 3 vunna bud låg under gränsen.*Bud 3 .*Ej kollat/.test(all.text), all.text);
+  assert.match(all.text, /Kolla alla \(1\) 2 kort lästa, 1 gick inte att läsa\./);
+  const blocked = await checkAll([1, 2, 3, 4, 5].map(dear), {});
+  assert.ok(blocked.opened.length === 3 && /FUT\.GG svarar inte som väntat/.test(blocked.text), blocked.text);
+  const halted = await checkAll([1, 2, 3].map(dear), { 1: [1000000], 2: [1000000], 3: [1000000] }, { stop: true });
+  assert.deepStrictEqual([halted.opened.length, halted.left, /0 kort lästa\./.test(halted.text)], [1, 0, true], halted.text);
+  const again = await checkAll([1, 2, 3, 4, 5].map(dear), { 4: [1000000], 5: [1000000] }, { presses: 2 });
+  assert.deepStrictEqual(again.opened.slice(0, 5).map(o => Number(o.url.match(/27-(\d+)/)[1])), [1, 2, 3, 4, 5]);      // tre oläsbara överst stoppar inte resten
+  assert.strictEqual((await checkAll([1, 2, 3].map(dear), { 1: [1000000], 2: [1000000], 3: [1000000] }, { typing: true })).budget, "777");
+  console.log("dashboard: 4 tester OK");
 })().catch(e => { console.error(e); process.exit(1); });

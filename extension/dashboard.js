@@ -54,6 +54,9 @@
       else if (S.data) header();
     } catch (e) { S.liveErr = e.message; }
   }
+  // Ritar om medan Kolla alla läser kort, men inte när du skriver i ett fält.
+  const isTyping = () => /INPUT|SELECT|TEXTAREA/.test(document.activeElement ? document.activeElement.tagName : "");
+  const renderCalm = () => { if (!isTyping()) render(); };
   const save = (k, v) => Store.set(k, v);
 
   const now = () => Date.now();
@@ -668,6 +671,40 @@
   }
 
   // ---------------------------------------------------------- lazy selling
+  // Kolla alla: läser korten i listan som inte är kollade, se checkcards.js. key = listan i methods.js.
+  const UNCHECKED = { volume: r => r.hits == null, bids: r => !r.won };
+  const methodLists = () => M.lists(S.data.cards, S.settings, S.positions, { ...ideaOpts(), stale: stale() });
+  function checkHtml(key, rows) {
+    if (!Store.inExtension) return "";
+    const run = S.check, left = rows.filter(UNCHECKED[key]).length, mine = run && run.key === key;
+    if (run && run.on) return mine ? `<div style="margin-bottom:8px"><button class="btn" id="check-stop">Stoppa</button> <span class="note">Läser ${esc(run.name)} (kort ${run.n}). Låt fliken vara öppen.</span></div>` : "";
+    const done = mine && run.text ? ` <span class="note">${esc(run.text)}</span>` : "";
+    return left || done ? `<div style="margin-bottom:8px">${left ? `<button class="btn pri" data-check="${key}">Kolla alla (${left})</button>` : ""}${done}</div>` : "";
+  }
+  async function checkCards(key) {
+    if (S.check && S.check.on) return;
+    // Kort som lästes förra gången men ändå inte är kollade (inga eller för få sälj) tas sist, så att de inte stoppar de andra.
+    const before = S.checkedBefore || new Set();
+    S.check = { key, on: true, name: "", n: 0 };
+    const next = async tried => {
+      S.pageVerdicts = await Store.get("pageVerdicts", {});
+      const left = methodLists()[key].filter(r => UNCHECKED[key](r) && !tried.has(r.c.id)), row = left.find(r => !before.has(r.c.id)) || left[0];
+      return row && row.c;
+    };
+    const onStep = (c, n) => { S.check = { ...S.check, name: nameOf(c), n }; S.checkedBefore = new Set([...(S.checkedBefore || []), c.id]); renderCalm(); };
+    let text;
+    try {
+      const { read, failed, blocked } = await self.RadarCheck.checkAll({ next, onStep, stopped: () => !!S.check.stop });
+      text = `${read} kort lästa${failed ? `, ${failed} gick inte att läsa` : ""}.${blocked ? " FUT.GG svarar inte som väntat. Öppna ett kort själv och se om sidan fungerar." : ""}`;
+    } catch (e) { text = `Det gick inte att läsa korten: ${e.message}`; }
+    S.check = { key, on: false, text };
+    renderCalm();
+  }
+  function bindCheck() {
+    document.querySelectorAll("[data-check]").forEach(el => el.onclick = () => checkCards(el.dataset.check));
+    const stop = $("#check-stop");
+    if (stop) stop.onclick = () => { S.check = { ...S.check, stop: true }; };
+  }
   function viewLazy() {
     const { paused, buys } = R.lazyList(S.data.cards, S.settings, S.positions, { ...ideaOpts(), stale: stale() });
     const many = M.lists(S.data.cards, S.settings, S.positions, { ...ideaOpts(), stale: stale() });
@@ -677,10 +714,11 @@
       <div class="card">${paused ? `<div class="neg">${esc(PASS_PAUSED[paused])}</div>` : !buys.length ? '<div class="mut">Inget kort är tillräckligt billigt just nu. Listan uppdateras automatiskt.</div>' : buyTable(buys, "lbuy")}
       <div class="note" style="margin-top:8px">Kort från 10 000 som säljs ofta, ligger under normalpriset och ger minst ${fmt(S.settings.bidMinNet)} netto. Störst rabatt överst. Köp ≤ följer marknadspriset. ${Store.inExtension ? "<b>Öppna FUTBIN-länken innan du köper</b> (fliken Market eller Sales): då kollas listpriset mot riktiga försäljningar senaste 3 timmarna, och kortet försvinner om det inte säljs så högt. <b>Sålda/h</b> är hur många som säljs för listpriset eller mer, <b>% säljs</b> hur stor andel av auktionerna på den nivån som går. FUT.GG fungerar också, men visar inte osålda kort." : ""}</div></div>
       <div class="card"><h2>Många billiga kort <span class="mut">${S.volumeBuys.length} kort</span></h2>
-      ${many.paused ? `<div class="neg">${esc(METHOD_PAUSED[many.paused])}</div>` : !S.volumeBuys.length ? '<div class="mut">Inget kort passar just nu. Listan uppdateras automatiskt.</div>' : buyTable(S.volumeBuys, "vbuy")}
-      <div class="note" style="margin-top:8px">Kort på ${fmt(M.VOLUME.min)}–${fmt(M.VOLUME.max)} med liten vinst, från ${fmt(M.VOLUME.net)} netto per kort. Sök med Köp ≤ som max Köp nu och snipa: de ligger sällan ute för det priset när du söker. ${Store.inExtension ? `<b>Öppna FUT.GG-länken först.</b> Då räknas hur många som verkligen säljs för Köp ≤, och kortet försvinner om det är färre än ${M.VOLUME.hits} i timmen (två på fem minuter). Andra söker också, så du får bara en del av dem.` : `Hur ofta de går att få kollas bara av tillägget på datorn.`} Hittar du inget på fem minuter, byt kort. Köp högst ${M.VOLUME.copies} av samma, lista direkt och lista om i upp till ${M.HOLD_H} timmar. Vinsten kommer av antalet, så fyll dina platser med Lazy-korten ovanför först.</div></div>`;
+      ${many.paused ? `<div class="neg">${esc(METHOD_PAUSED[many.paused])}</div>` : checkHtml("volume", S.volumeBuys) + (S.volumeBuys.length ? buyTable(S.volumeBuys, "vbuy") : '<div class="mut">Inget kort passar just nu. Listan uppdateras automatiskt.</div>')}
+      <div class="note" style="margin-top:8px">Kort på ${fmt(M.VOLUME.min)}–${fmt(M.VOLUME.max)} med liten vinst, från ${fmt(M.VOLUME.net)} netto per kort. Sök med Köp ≤ som max Köp nu och snipa: de ligger sällan ute för det priset när du söker. ${Store.inExtension ? `<b>Tryck Kolla alla eller öppna FUT.GG-länken först.</b> Då räknas hur många som verkligen säljs för Köp ≤, och kortet försvinner om det är färre än ${M.VOLUME.hits} i timmen (två på fem minuter). Andra söker också, så du får bara en del av dem.` : `Hur ofta de går att få kollas bara av tillägget på datorn.`} Hittar du inget på fem minuter, byt kort. Köp högst ${M.VOLUME.copies} av samma, lista direkt och lista om i upp till ${M.HOLD_H} timmar. Vinsten kommer av antalet, så fyll dina platser med Lazy-korten ovanför först.</div></div>`;
   }
   function bindLazy() {
+    bindCheck();
     document.querySelectorAll("[data-vbuy]").forEach(el => el.onclick = async () => { if (await logBuy(S.volumeBuys[+el.dataset.vbuy])) render(); });
     document.querySelectorAll("[data-lbuy]").forEach(el => el.onclick = async () => { if (await logBuy(S.lazyBuys[+el.dataset.lbuy])) render(); });
   }
@@ -698,10 +736,11 @@
         <td><button class="btn pri" data-bbuy="${i}">Köpt</button></td></tr>`).join(""));
     return banners() + `<div class="card"><h2>Dyra dippar <span class="mut">${dips.length} kort</span></h2>${paused ? stop : dips.length ? buyTable(dips, "dbuy") : none}
       <div class="note" style="margin-top:8px">Kort från ${fmt(M.DIP.min)} som ligger minst ${M.DIP.under * 100} % under dygnets normalpris utan att falla på sikt. Köp ett, lista på normalpriset och låt ligga upp till ${M.HOLD_H} timmar. Taket är ${fmt(M.dipMaxPrice(S.settings))}: ett kort får ta högst ${M.DIP.budgetShare * 100} % av budgeten i Inställningar.</div></div>
-      <div class="card"><h2>Bud på dyra kort <span class="mut">${bids.length} kort</span></h2>${paused ? stop : bids.length ? bidTable() : none}
-      <div class="note" style="margin-top:8px">Kort från ${fmt(M.BID.min)}. Sök upp kortets auktioner i spelet, bjud nära slutet och gå aldrig över <b class="pos">Bjud högst</b>. Då ger kortet ca ${M.BID.roi * 100} % vinst efter skatt på priset nu. De flesta bud förlorar, det är normalt. ${Store.inExtension ? `Öppna kortet på FUT.GG först: då räknas buden som vunnit, och kortet försvinner om minst ${M.BID.minWon} vunnit och alla gick för mer än gränsen.` : "Om bud brukar vinna för gränsen kollas bara av tillägget på datorn."} Taket är ${fmt(M.bidMaxPrice(S.settings))}: budgeten minus reserven i Inställningar.</div></div>`;
+      <div class="card"><h2>Bud på dyra kort <span class="mut">${bids.length} kort</span></h2>${paused ? stop : checkHtml("bids", bids) + (bids.length ? bidTable() : none)}
+      <div class="note" style="margin-top:8px">Kort från ${fmt(M.BID.min)}. Sök upp kortets auktioner i spelet, bjud nära slutet och gå aldrig över <b class="pos">Bjud högst</b>. Då ger kortet ca ${M.BID.roi * 100} % vinst efter skatt på priset nu. De flesta bud förlorar, det är normalt. ${Store.inExtension ? `Tryck <b>Kolla alla</b> eller öppna kortet på FUT.GG först: då räknas buden som vunnit, och kortet försvinner om minst ${M.BID.minWon} vunnit och alla gick för mer än gränsen.` : "Om bud brukar vinna för gränsen kollas bara av tillägget på datorn."} Taket är ${fmt(M.bidMaxPrice(S.settings))}: budgeten minus reserven i Inställningar.</div></div>`;
   }
   function bindBig() {
+    bindCheck();
     document.querySelectorAll("[data-dbuy]").forEach(el => el.onclick = async () => { if (await logBuy(S.dipBuys[+el.dataset.dbuy])) render(); });
     document.querySelectorAll("[data-bbuy]").forEach(el => el.onclick = async () => { if (await logBuy(S.bidBuys[+el.dataset.bbuy])) render(); });
     document.querySelectorAll("[data-copy]").forEach(el => el.onclick = () => { navigator.clipboard.writeText(el.dataset.copy); el.style.color = "#22c55e"; });
@@ -1021,6 +1060,7 @@
     if (S.data) header();
   }
   window.addEventListener("hashchange", render);
+  if (Store.inExtension) window.addEventListener("pagehide", () => self.RadarCheck.closeTab());
   setInterval(() => pullLive(true), 180000);
   const flash = t => { const m = $("#refmsg"); m.textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => (m.textContent = ""), 8000); };
   $("#refresh").onclick = async () => {
@@ -1046,7 +1086,7 @@
     }
     b.disabled = false; b.textContent = "Mät nu";
   };
-  if (Store.inExtension && chrome.storage.onChanged) chrome.storage.onChanged.addListener((_c, area) => { if (area === "local") loadLocal().then(render); });
+  if (Store.inExtension && chrome.storage.onChanged) chrome.storage.onChanged.addListener((_c, area) => { if (area === "local") loadLocal().then(() => (S.check && S.check.on ? renderCalm() : render())); });
   setInterval(() => load(false), 5 * 60 * 1000);
   load(false).then(() => pullLive(true));
 })();

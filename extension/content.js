@@ -364,7 +364,7 @@
   // fut.gg byter sida utan omladdning: följ adressen, läs om när innehållet laddats
   let lastPath = location.pathname;
   chrome.storage.sync.get({ autoOpen: true }).then(({ autoOpen }) => {
-    if (autoOpen) toggle(true); else refresh();
+    if (autoOpen || location.hash === "#kolla") toggle(true); else refresh();      // #kolla: öppnad av Kolla alla i dashboarden
   });
   const timer = setInterval(() => {
     if (!alive()) { clearInterval(timer); host.remove(); return; }
