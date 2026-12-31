@@ -3,7 +3,7 @@
 //
 // Omspelat på prishistoriken 24–30 dec 2026. Listan gjordes var tredje timme, köp på nästa mätning, sålt först när lägsta
 // priset nådde listpriset, annars sålt till lägsta priset efter 24 h. Pauserna nedan var på:
-//   volume: köpgränsen höjdes efteråt för att korten ska gå att få, se volumeIdea
+//   volume: ersatt av en regel på riktiga sälj, se volumeIdea
 //   dip:    8 köp, alla sålda, ca +10 000 per köp. Med svagare trendkrav (−6 %) 13 köp och 15 % förluster
 //   bid:    144 bud (kort upp till 8 miljoner, samma kort högst en gång per 12 h), 99 % sålda, ca 2 % vinst OM budet vinner. Hur ofta det vinner: se bidIdea
 // Det är få köp från en enda julvecka, och reglerna valdes på samma data. Räkna med sämre utfall framåt.
@@ -12,7 +12,7 @@
   "use strict";
   const R = typeof module !== "undefined" && module.exports ? require("./lib.js") : root.Radar;
   const HOLD_H = 24, MIN_HOURS = 12, MAX_VOL = 8, CRASH_6H = -16, RUSH_1H = 8, MIN_MARKET_24H = -1;
-  const VOLUME = { min: 10000, max: 30000, liq: 0.4, trend: -6, sellCap: 1.1, net: 500, hits: 24, minHits: 5, rows: 15, copies: 5 };
+  const VOLUME = { min: 10000, max: 30000, liq: 0.4, trend: -6, over: 1.12, band: 1.08, net: 500, minOut: 3, minSold: 3, perHour: 10, readMs: 30 * 60000, rows: 10, copies: 5 };
   const DIP = { min: 200000, max: 1000000, liq: 0.3, trend: -3, under: 0.05, roi: 0.01, rows: 10, budgetShare: 0.25 };
   const BID = { min: 500000, trend: -6, roi: 0.02, maxUnder: 0.08, rows: 15, minWon: 3, wonMs: 12 * 3600000, endsMin: 5 };
   const FROM = { volume: "Lazy, många billiga", dip: "Dyra dippar", bid: "Bud" };
@@ -21,10 +21,11 @@
   const pauseReason = (opts, now) => R.pauseReason(opts, now) || (opts.m24 == null ? "okänd marknad" : opts.m24 < MIN_MARKET_24H ? "marknaden faller" : null);
 
   // Kortets sida avråder av ett skäl som gäller även här. Liten vinst och fel pris gör det inte, för priserna är egna.
-  // Dyra kort säljs alltid sällan.
+  // Dyra kort säljs alltid sällan, och billiga kort listas över andra med flit och har ett eget krav på sälj.
   const OWN_PRICES = ["Marginal", "Läge", "FUTBIN"], RARE = ["Säljer", "Konkurrens"];
   const FAILS_MS = 2 * 3600000;
-  const blocked = (fails, price) => fails.some(f => !OWN_PRICES.includes(f) && !(price >= DIP.min && RARE.includes(f)));
+  const ignores = (fail, price) => OWN_PRICES.includes(fail) || (RARE.includes(fail) && (price >= DIP.min || price <= VOLUME.max));
+  const blocked = (fails, price) => fails.some(f => !ignores(f, price));
 
   // Kortets namn, pris nu och säljtak, eller null när kortet inte ska köpas.
   function tradable(c, s, opts, now) {
@@ -42,20 +43,26 @@
   const row = (tier, c, { name, m, page }, buyMax, sell, rest) => ({ tier, holdH: HOLD_H, c, name, m, buyMax, sell, net: R.netProfit(buyMax, sell),
     ...R.soldAt(page, sell, buyMax), ...rest });
 
-  // Köpgränsen är det högsta priset som ger 500 netto, men aldrig över normalpriset. Radarns lägsta pris är ofta en snipa som
-  // redan är såld: på 8 av 8 kort ur listan låg inget ute för gränsen eller mindre (FUT.GG 31 dec 2026). Därför är det aldrig
-  // "köp nu", och har kortets sida öppnats krävs VOLUME.hits sälj i timmen för gränsen, två på fem minuter.
-  // Uppmätt 31 dec 2026 på 48 aktiva kort: av 1 411 som låg ute klarade inget gränsen, och kort med minst två sälj för gränsen
-  // gav i snitt 7 i timmen strax efteråt, på alla som snipar. Därför krävs minst VOLUME.minHits sälj, och okollade kort (hits null)
-  // är bara kort att läsa med Kolla alla, aldrig ett köpförslag.
-  function volumeIdea(c, s, card) {
-    const { m, cap } = card;
+  // Som i videon: köp ett av de billigaste som ligger ute nu, lista VOLUME.over över och lista om i upp till ett dygn. Det säljs till
+  // köpare som inte letar efter det billigaste. Därför gäller varken peak3h eller sidans säljtak här: de följer lägsta priset.
+  // Köpgränsen är det tredje billigaste på kortets sida, så att det finns fler än ett att köpa. Radarns eget pris är ofta en redan såld snipa.
+  // Kortet kräver VOLUME.minSold Köp nu-sälj, och VOLUME.perHour i timmen, från listpriset till VOLUME.band över. Dyrare sälj
+  // har oftast en kemistil. Prövat 31 dec 2026: 11 kort valda kl 17:22 sålde 30 i timmen i nivån då och 27 i timmen den
+  // närmaste halvtimmen, de 34 bortvalda 5. Hur många som blir osålda visar FUT.GG inte.
+  // sold null = kortets sida är inte läst: ett kort för Kolla alla, aldrig ett köpförslag.
+  function volumeIdea(c, s, card, pv, now) {
+    const { m, page } = card;
     if (m < VOLUME.min || m > VOLUME.max || (c.liq ?? 0) < VOLUME.liq || (c.trend ?? 0) < VOLUME.trend) return null;
-    const sell = R.roundDown(Math.min(c.peak3h, c.med3 * VOLUME.sellCap, cap)), buyMax = Math.min(R.roundDown(c.med3), R.maxBuyFor(sell, VOLUME.net));
-    if (!buyMax || m > buyMax) return null;
-    const r = row("volume", c, card, buyMax, sell, { buyNow: false, under: 1 - buyMax / c.med3 });
-    const seen = r.hits == null ? 0 : card.page.bin.filter(p => p <= buyMax).length;
-    return r.hits != null && (r.hits < VOLUME.hits || seen < VOLUME.minHits) ? null : r;      // riktiga sälj visar att kortet sällan går att få för priset
+    const unread = () => row("volume", c, card, m, R.roundDown(m * VOLUME.over), { buyNow: false, sold: null });
+    if (!pv || !pv.auctions || now - pv.auctionsTs >= VOLUME.readMs) return unread();
+    const out = pv.auctions.filter(a => a.ends > now).map(a => a.bin).sort((x, y) => x - y);
+    if (out.length < VOLUME.minOut && pv.auctions.length >= VOLUME.minOut) return unread();      // auktionerna har slutat sedan sidan lästes
+    // Säljen får inte vara äldre än priserna: ett nytt besök med för få sälj behåller de gamla.
+    if (!page || !page.bin || out.length < VOLUME.minOut || (page.salesTs ?? page.ts) < pv.auctionsTs) return null;
+    const buyMax = out[VOLUME.minOut - 1], sell = R.roundDown(buyMax * VOLUME.over);
+    const count = page.bin.filter(p => p >= sell && p <= sell * VOLUME.band).length, sold = count / page.soldHours;
+    if (count < VOLUME.minSold || sold < VOLUME.perHour || R.netProfit(buyMax, sell) < VOLUME.net) return null;
+    return row("volume", c, { ...card, m: out[0] }, buyMax, sell, { buyNow: true, sold, soldCount: count, soldMin: page.soldHours * 60, listSold: sold, readTs: pv.auctionsTs });
   }
   const dipMaxPrice = s => Math.min(DIP.max, s.budget * DIP.budgetShare);
   function dipIdea(c, s, card) {
@@ -73,7 +80,7 @@
   }
   const beaten = won => !!won && !won.under && won.count >= BID.minWon;
   // Pågående auktioner på kortets sida där startbudet är gränsen eller mindre. Andra kan ha bjudit över startbudet, det visar FUT.GG inte.
-  const openAuctions = (pv, r, now) => ((pv && pv.auctions) || []).filter(a => a.ends > now && a.start <= r.buyMax).map(a => ({ ...r, auction: a }));
+  const openAuctions = (pv, r, now) => ((pv && pv.auctions) || []).filter(a => !a.rough && a.ends > now && a.start <= r.buyMax).map(a => ({ ...r, auction: a }));
   // Uppmätt 31 dec 2026 på 12 kort ur listan: av 42 vunna bud låg bara 2 under den gamla gränsen (5 % vinst på dygnets normalpris),
   // och listpriset låg över priset nu. Med den här gränsen: 6 av 42. Har minst tre bud vunnit, alla för mer, försvinner kortet.
   function bidIdea(c, s, card, pv, now) {
@@ -85,16 +92,15 @@
   }
 
   const deepest = (a, b) => b.under - a.under, closest = (a, b) => a.under - b.under;
-  // Kort vars sida visar flest sälj för köpgränsen först, sedan de billigaste: kort för 10–13 000 såldes ca 10 gånger så ofta som
-  // de för 18–29 000. Radarns egen siffra (liq) visade inte skillnaden (10 kort, 31 dec 2026).
-  const reachable = (a, b) => (b.hits ?? -1) - (a.hits ?? -1) || a.m - b.m;
+  // Lästa kort med flest sälj kring listpriset först, sedan de olästa som säljs oftast enligt radarn.
+  const sellsMost = (a, b) => (b.sold ?? -1) - (a.sold ?? -1) || b.c.liq - a.c.liq;
   // Kort där bud har vunnit för gränsen först, sedan närmast lägsta priset.
   const winnable = (a, b) => (b.won && b.won.under > 0) - (a.won && a.won.under > 0) || closest(a, b);
   // Passar kortet i Lazy, Pass eller Köpförslag gäller priserna där, så att ett kort aldrig får två olika besked.
   // Radarns varningar (faller, låg säkerhetspoäng) stoppar inte: i omspelningen gav sådana kort lika bra utfall som de andra.
   // Kopiorna du har räknas inte in: ett Pass-kort du har tre av ska inte dyka upp här i stället.
   const free = (c, s, opts) => R.cardAdvice(c, s, [], opts).verdict === "AVSTA";
-  // Alla tre listorna och pågående auktioner att bjuda på, den som slutar först överst. Dippar: störst rabatt först. Volym: se reachable. Bud: se winnable.
+  // Alla tre listorna och pågående auktioner att bjuda på, den som slutar först överst. Dippar: störst rabatt först. Volym: flest sälj kring listpriset. Bud: se winnable.
   function lists(cards, s, positions, opts = {}) {
     const now = opts.now || Date.now(), paused = pauseReason(opts, now);
     if (paused) return { paused, volume: [], dips: [], bids: [], auctions: [], nextAuction: null, bidIds: [] };
@@ -106,25 +112,26 @@
     // Bara auktioner du kan vinna: minst ett bud på kortet har vunnit för gränsen, och högst BID.endsMin minuter är kvar.
     const open = bids.filter(r => r.won && r.won.under).flatMap(r => openAuctions((opts.pageVerdicts || {})[r.c.id], r, now)).sort((a, b) => a.auction.ends - b.auction.ends);
     const isSoon = r => r.auction.ends - now <= BID.endsMin * 60000;
-    return { paused: null, volume: list(volumeIdea, reachable, VOLUME.rows, VOLUME.copies), dips: list(dipIdea, deepest, DIP.rows), bids: bids.filter(r => !beaten(r.won)).slice(0, BID.rows),
+    return { paused: null, volume: list(volumeIdea, sellsMost, VOLUME.rows, VOLUME.copies), dips: list(dipIdea, deepest, DIP.rows), bids: bids.filter(r => !beaten(r.won)).slice(0, BID.rows),
       auctions: open.filter(isSoon), nextAuction: open.find(r => !isSoon(r)) || null, bidIds: bids.map(r => r.c.id) };
   }
 
+  const soldTime = min => (min < 90 ? `${Math.max(1, Math.round(min))} min` : `${Math.round(min / 60)} h`);
   const kr = n => n.toLocaleString("sv-SE");
   const REASON = {
-    volume: r => `Billigt kort med liten vinst: snipa flera för ${kr(r.buyMax)} eller mindre (ca ${Math.round(r.hits)} säljs i timmen för det), lista direkt och låt ligga upp till ett dygn.`,
+    volume: r => `Köp det billigaste, högst ${kr(r.buyMax)}, och lista över de andra på ${kr(r.sell)}. ${r.soldCount} såldes kring det priset på ${soldTime(r.soldMin)}. Lista om osålda i upp till ett dygn.`,
     dip: r => `Har dippat ${Math.round(r.under * 100)} % under dygnets normalpris. Köp för ${kr(r.buyMax)} eller mindre och låt ligga upp till ett dygn.`,
     bid: r => `Köp inte direkt. Bjud högst ${kr(r.buyMax)} på auktioner.`,
   };
   // Byter ett AVSTÅ från cardAdvice mot metoden kortet passar i, så att kortets sida säger samma sak som listorna.
   function adviceWithMethods(advice, c, s, positions, opts = {}) {
     if (advice.verdict !== "AVSTA") return advice;
-    const { volume, dips, bids } = lists([c], s, positions, opts), r = volume.find(v => v.hits != null) || dips[0] || bids[0];
-    return !r ? advice : { verdict: r.buyNow ? "KOP" : "BEVAKA", price: r.m, buyMax: r.buyMax, sell: r.sell, net: r.net, hits: r.tier === "volume" ? r.hits : null, listSold: r.listSold, listShare: r.listShare,
+    const { volume, dips, bids } = lists([c], s, positions, opts), r = volume.find(v => v.sold != null) || dips[0] || bids[0];
+    return !r ? advice : { verdict: r.buyNow ? "KOP" : "BEVAKA", price: r.m, buyMax: r.buyMax, sell: r.sell, net: r.net, hits: null, listSold: r.listSold, listShare: r.listShare,
       reason: REASON[r.tier](r), risk: null, wait: null, from: FROM[r.tier], method: r.tier };
   }
 
-  const api = { VOLUME, DIP, BID, HOLD_H, OWN_PRICES, pauseReason, lists, dipMaxPrice, bidMaxPrice, adviceWithMethods };
+  const api = { VOLUME, DIP, BID, HOLD_H, soldTime, ignores, pauseReason, lists, dipMaxPrice, bidMaxPrice, adviceWithMethods };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RadarMethods = api;
 })(typeof self !== "undefined" ? self : this);

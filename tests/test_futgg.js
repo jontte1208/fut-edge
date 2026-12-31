@@ -117,32 +117,40 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", m24 = null, 
   assert.ok(/äldre än 30 minuter/.test(tab.later[1].card) && /äldre än 30 minuter/.test(tab.later[1].list), tab.later[1].list);
   assert.strictEqual(tab.later[2].salesAge, 0);
 
-  // Ett billigt kort med för liten vinst för Lazy: köp i Lazy med många billiga, på sidan och på etiketten, men inte när marknaden faller
+  // Ett billigt kort med för liten vinst för Lazy: köp det billigaste och lista över de andra, på sidan och på etiketten, men inte när marknaden faller
   const many = { price: 20000, prev: 20000, med3: 21000, med24: 21000, p50: 21000, p10: 19750, p80: 22250, p90: 22500, low: 19500, high: 23000, peak3h: 22500, low6: [] };
-  const manyPage = m24 => listPage({ first: many, m24, body: cardPage(1, [22500, 20500], 20000), later: [{ min: 2 }] });
+  const outNow = "<div><h2>Live Auctions</h2>\n<table>" + [20000, 20250, 20500, 21000].map(p => `<tr><td>in 30 minutes</td><td>1,000</td><td>${p.toLocaleString("en-US")}</td></tr>`).join("\n") + "</table></div>";
+  const manyBody = (every = 1, high = 23000) => cardPage(every, [high, 20500], 20000) + outNow, manyPage = m24 => listPage({ first: many, m24, body: manyBody(), later: [{ min: 2 }] });
   const calm = await manyPage(0), falls = await manyPage(-5);
-  assert.deepStrictEqual([calm.verdict, calm.later[0].verdict, falls.verdict], ["BEVAKA", "BEVAKA", "AVSTÅ"], calm.card);
-  assert.strictEqual((await listPage({ first: many, m24: 0, body: cardPage(3, [22500, 22500, 20500], 20000) })).verdict, "AVSTÅ");      // säljs bara 7 gånger i timmen för gränsen
-  assert.match(calm.card, /Billigt kort med liten vinst: snipa flera för 20.750 eller mindre \(ca 3\d säljs i timmen för det\)/);
-  assert.match(calm.card, /Köp för högst20.750 Lista på22.500 Vinst efter skatt\+625/);
-  assert.ok(!/du vill ha minst|undefined|NaN/.test(calm.card), calm.card);
+  assert.deepStrictEqual([calm.verdict, calm.later[0].verdict, falls.verdict], ["BRA KÖP", "BRA KÖP", "AVSTÅ"], calm.card);
+  assert.notStrictEqual((await listPage({ first: many, m24: 0, body: manyBody(1, 22000) })).verdict, "BRA KÖP");      // inget säljs för listpriset
+  assert.match(calm.card, /Köp det billigaste, högst 20.500, och lista över de andra på 22.750\. \d+ såldes kring det priset på \d+ min\./);
+  assert.match(calm.card, /Köp för högst20.500 Lista på22.750 Vinst efter skatt\+1.112/);
+  assert.ok(!/du vill ha minst|listade under ditt säljpris|undefined|NaN/.test(calm.card), calm.card);
+  // De billigaste har över en timme kvar: de räknas med. Och nya priser med för få sälj får inte låna säljen från förra besöket.
+  const listed = rows => "<div><h2>Live Auctions</h2>\n<table>" + rows.map(([t, p]) => `<tr><td>in ${t}</td><td>1,000</td><td>${p.toLocaleString("en-US")}</td></tr>`).join("\n") + "</table></div>";
+  const hours = await listPage({ first: many, m24: 0, body: cardPage(1, [23000, 20500], 20000) + listed([["1 hour", 20000], ["1 hour", 20250], ["2 hours", 20500], ["30 minutes", 21500], ["40 minutes", 21750], ["50 minutes", 22000]]) });
+  assert.match(hours.card, /Köp för högst20.500 Lista på22.750/);
+  const before = { ts: now - 25 * 60000, salesTs: now - 25 * 60000, sph: 60, bin: Array(12).fill(23000), soldHours: 0.2, ceiling: 23000, auctions: [], auctionsTs: now - 25 * 60000 };
+  const quiet = outNow + "<div><h2>Recent Sales</h2>\n<table><tr><td>5 minutes ago</td><td>Buy Now</td><td>20,000</td></tr>\n<tr><td>50 minutes ago</td><td>Buy Now</td><td>20,000</td></tr></table></div>";
+  assert.notStrictEqual((await listPage({ first: many, m24: 0, body: quiet, saved: { pageVerdicts: { 1: before } } })).verdict, "BRA KÖP");
   // Sidan har inte laddat graf eller sälj än: skälen från förra besöket gäller. Och ett oförändrat pris på en öppen sida går inte före radarns nyare.
   const warned = { ts: now - 300000, failsTs: now - 300000, verdict: "AVSTA", buyMax: 20000, sell: 21000, price: 20000, fails: ["Trend"] };
-  assert.notStrictEqual((await listPage({ first: many, m24: 0, body: "<p></p>", saved: { pageVerdicts: { 1: warned } } })).verdict, "BEVAKA");
-  const moved = await listPage({ first: many, m24: 0, body: cardPage(1, [22500, 20500], 20000), live: { ts: now + 9 * 60000, prices: { 1: 21000 } }, later: [{ min: 10 }] });
-  assert.notStrictEqual(moved.later[0].verdict, "BEVAKA", moved.later[0].card);
+  assert.notStrictEqual((await listPage({ first: many, m24: 0, body: "<p></p>", saved: { pageVerdicts: { 1: warned } } })).verdict, "BRA KÖP");
+  const moved = await listPage({ first: many, m24: 0, body: manyBody(), live: { ts: now + 9 * 60000, prices: { 1: 21000 } }, later: [{ min: 40 }] });
+  assert.notStrictEqual(moved.later[0].verdict, "BRA KÖP", moved.later[0].card);      // läst för över en halvtimme sedan
   assert.strictEqual((await listPage({ first: many, m24: 0 })).tags[0], null);      // okollat billigt kort får ingen köpetikett
 
   // Budtips: bara auktioner med högst 5 minuter kvar, och tiden räknas ned på en öppen sida
   const auctions = ends => `${cardPage(3)}<div><h2>Live Auctions</h2>\n<table>${ends.map(e => `<tr><td>in ${e}</td><td>30,000</td><td>60,000</td></tr>`).join("\n")}</table></div>`;
   const bidText = t => t.replace(/\s/g, " ").match(/Budtips.*/)[0], ending = await listPage({ body: auctions(["37 minutes", "2 minutes", "40 seconds", "1 hour"]), later: [{ min: 2 }] });
-  // Dashboarden får sluttiderna. "in 1 hour" är för grovt, och en slutad auktion försvinner.
-  const left = mem => [...mem.pageVerdicts[1].auctions].map(a => [Math.ceil((a.ends - now) / 60000), a.start, a.bin]);
+  // Dashboarden får sluttiderna. "in 1 hour" är för grovt att bjuda på men går att köpa, och en slutad auktion behåller sin tid.
+  const left = mem => [...mem.pageVerdicts[1].auctions].filter(a => !a.rough).map(a => [Math.ceil((a.ends - now) / 60000), a.start, a.bin]);
   assert.deepStrictEqual(left((await listPage({ body: auctions(["1 hour", "37 minutes", "20 minutes"]) })).mem).map(([m, ...x]) => [m >= 38 ? 37 : m >= 21 ? 20 : m, ...x]), [[37, 30000, 60000], [20, 30000, 60000]]);
-  assert.strictEqual(left(ending.mem).length, 2);      // den med 40 sekunder kvar är slut två minuter senare
+  assert.strictEqual(left(ending.mem).filter(([m]) => m > 1).length, 2);      // den med 40 sekunder kvar är slut två minuter senare
   // En flik som står öppen räknas inte som nyläst, och ersätter inte auktioner som lästs senare i en annan flik
   const stay = await listPage({ body: auctions(["1 minute", "20 minutes"]), later: [{ min: 3 }] }), kept = stay.mem.pageVerdicts[1];
-  assert.ok(kept.auctions.length === 1 && kept.auctionsTs - now < 60000, JSON.stringify(kept));
+  assert.ok(kept.auctions.filter(a => a.ends > now + 3 * 60000).length === 1 && kept.auctions.length === 2 && kept.auctionsTs - now < 60000, JSON.stringify(kept));
   const newer = { auctions: [{ ends: now + 9e5, start: 1, bin: 2 }], auctionsTs: now + 9e5 };
   assert.deepStrictEqual(JSON.parse(JSON.stringify((await listPage({ body: auctions(["20 minutes"]), saved: { pageVerdicts: { 1: newer } } })).mem.pageVerdicts[1].auctions)), newer.auctions);
   assert.strictEqual((await listPage({ body: cardPage(3) })).mem.pageVerdicts[1].auctions.length, 0);      // sidan visar inga auktioner: kortet är ändå läst

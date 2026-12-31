@@ -93,7 +93,7 @@
   }
   const salesReadAt = (id, sales) => firstRead([id, ...sales.map(x => x.type + x.price)].join());
   // Live Auctions som [{ endsMin, startBid, bin }]. Tiden räknas ned från när tabellen lästes, så att en öppen sida inte visar slutade auktioner.
-  function readAuctions() {
+  function auctionRows() {
     const box = section("Live Auctions"); if (!box) return [];
     const rows = rowsOf(box), waited = Math.floor((Date.now() - firstRead(["auktioner", itemId(), ...rows].join())) / 60000);
     return rows.map(c => {
@@ -103,10 +103,12 @@
       const endsMin = u.startsWith("sec") ? 0 : u.startsWith("h") ? n * 60 : n;
       const nums = c.slice(1).map(FE.parsePrice).filter(Boolean);
       return nums.length >= 2 ? { endsMin: endsMin - waited, inHours: u.startsWith("h"), startBid: nums[0], bin: nums[nums.length - 1] } : null;
-    }).filter(x => x && x.endsMin >= 0);
+    }).filter(Boolean);
   }
-  // Auktionerna med sluttid, för dashboarden. Tomt när sidan inte visar några. "in 1 hour" är för grovt för att visa en tid.
-  const auctionTimes = now => readAuctions().filter(a => !a.inHours).map(a => ({ ends: now + Math.max(a.endsMin, 0.5) * 60000, start: a.startBid, bin: a.bin }));
+  const readAuctions = () => auctionRows().filter(x => x.endsMin >= 0);
+  // Auktionerna med sluttid, för dashboarden. Tomt när sidan inte visar några. "in 1 hour" (rough) är för grovt för att bjuda på, men kortet
+  // går att köpa. Slutade auktioner sparas med sin gamla tid, så att det syns att sidan behöver läsas om.
+  const auctionTimes = now => auctionRows().map(a => ({ ends: now + (a.endsMin === 0 ? 0.5 : a.endsMin) * 60000, start: a.startBid, bin: a.bin, ...(a.inHours && { rough: true }) }));
   const BID_MAX_MIN = M.BID.endsMin;      // bud på auktioner med längre tid kvar visas inte
   function bidTips(buyMax) {
     if (!buyMax) return "";
@@ -239,7 +241,7 @@
     if (!c) return r;
     const { s, positions, opts } = input, at = Date.now(), own = { ...opts, now: at, pageVerdicts: R.withFutbinSales({ [c.id]: seen }, saved.futbinSales, at) };
     const a = M.adviceWithMethods(R.cardAdvice(c, s, positions, own), c, s, positions, own);
-    return !a.method ? r : { ...r, ...a, plan: null, roi: Math.round(a.net / a.buyMax * 1000) / 10, breakEven: R.breakEven(a.buyMax), checks: (r.checks || []).filter(x => !M.OWN_PRICES.includes(x.label)) };
+    return !a.method ? r : { ...r, ...a, plan: null, roi: Math.round(a.net / a.buyMax * 1000) / 10, breakEven: R.breakEven(a.buyMax), checks: (r.checks || []).filter(x => !M.ignores(x.label, a.price)) };
   }
 
   // ---------------------------------------------------------- kortet du tittar på

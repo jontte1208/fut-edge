@@ -140,19 +140,26 @@ async function checkAll(cards, bids, { stop, presses = 1, typing, auctions = {},
     press(); await new Promise(done => setTimeout(done, 5)); await idle();
     assert.strictEqual(opened.length, 3);
   } });
-  // Många billiga kort: bara lästa kort som säljs ofta nog för gränsen visas, Kolla alla läser de andra, och Köpt sparar rätt kort
-  const small = id => live({ id, name: "Billig " + id, price: 20000, med24: 22500, url: url(id) }), often = { ts: now, salesTs: now, sph: 30, bin: Array(30).fill(20000), soldHours: 1, ceiling: 23000 };
+  // Många billiga kort: bara lästa kort som säljs ofta nog över lägsta priset visas, Kolla alla läser de andra, och Köpt sparar rätt kort
+  const small = id => live({ id, name: "Billig " + id, price: 20000, med24: 22500, url: url(id) }), often = { ts: now, salesTs: now, sph: 30, bin: Array(30).fill(23000), soldHours: 1, ceiling: 23000, auctionsTs: now, auctions: [20000, 20250, 20500].map(bin => ({ ends: now + 9e5, start: 1000, bin })) };
   await checkAll([small(1), small(2)], {}, { presses: 0, saved: { pageVerdicts: { 2: often } }, after: async ({ w, main, mem, opened }) => {
     const lazyTab = async () => { w.location.hash = "#big"; await new Promise(done => setTimeout(done, 20)); w.location.hash = "#lazy"; await new Promise(done => setTimeout(done, 20)); };
     await lazyTab();
-    assert.match(main(), /Många billiga kort 1 kort Kolla alla \(1\).*Billig 2 /);
+    assert.match(main(), /Många billiga kort 1 kort Kolla alla \(1\).*Billig 2 .*köp nu 20.000 · läst \d+ min sedan.*20.50022.75030 sålda på 60 min/);
     assert.ok(!/Billig 1 /.test(main()), main());
     w.document.querySelector('[data-vbuy="0"]').click();
     await new Promise(done => setTimeout(done, 20));
-    assert.deepStrictEqual(mem.positions.map(p => p.eaId), [2]);
-    mem.pageVerdicts = Object.fromEntries([1, 2].map(id => [id, { bids: [], bidsTs: w.Date.now() }]));      // läst, men sidan hade för få sälj: be inte om samma tryck igen
+    assert.deepStrictEqual(mem.positions.map(p => [p.eaId, p.buyPrice, p.targetSell]), [[2, 20000, 22750]]);
+    const past = w.Date.now() - 11 * 60000;
+    mem.pageVerdicts = { 1: { bids: [], bidsTs: w.Date.now(), auctions: [], auctionsTs: w.Date.now() }, 2: { ...often, salesTs: past, auctionsTs: past } };      // visas än, men går att läsa om efter tio minuter
     await w.chrome.storage.local.set({}); await lazyTab();
-    assert.ok(/Inget billigt kort går att få ofta nog just nu/.test(main()) && !/Tryck Kolla alla|Billig 1 /.test(main()), main());
+    assert.match(main(), /Många billiga kort 1 kort Kolla alla \(1\).*Billig 2 /);
+    mem.pageVerdicts = Object.fromEntries([1, 2].map(id => [id, { bids: [], bidsTs: w.Date.now(), auctions: [], auctionsTs: w.Date.now() }]));      // läst, men sidan hade för få sälj: be inte om samma tryck igen
+    await w.chrome.storage.local.set({}); await lazyTab();
+    assert.ok(/Inget billigt kort säljs ofta nog över lägsta priset just nu/.test(main()) && !/Tryck Kolla alla|Billig 1 /.test(main()), main());
+    mem.pageVerdicts = { 2: { ...often, auctionsTs: w.Date.now(), auctions: often.auctions.map(a => ({ ...a, ends: 1 })) } };      // nyss läst, men auktionerna har slutat: går att läsa om
+    await w.chrome.storage.local.set({}); await lazyTab();
+    assert.match(main(), /Kolla alla \(2\)/);
     assert.strictEqual(opened.length, 0);
   } });
   // Bara budkort räknas som lästa, och Kolla alla nämns bara när knappen finns
