@@ -122,15 +122,23 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", m24 = null, 
   const manyPage = m24 => listPage({ first: many, m24, body: cardPage(3, [22500, 22500, 20500], 20000), later: [{ min: 2 }] });
   const calm = await manyPage(0), falls = await manyPage(-5);
   assert.deepStrictEqual([calm.verdict, calm.later[0].verdict, falls.verdict], ["BRA KÖP", "BRA KÖP", "AVSTÅ"], calm.card);
-  assert.match(calm.card, /Billigt kort med liten vinst: köp flera för 20.000 eller mindre/);
-  assert.match(calm.card, /Köp för högst20.000 Lista på22.250 Vinst efter skatt\+1.137/);
+  assert.match(calm.card, /Billigt kort med liten vinst: köp flera för 20.750 eller mindre/);
+  assert.match(calm.card, /Köp för högst20.750 Lista på22.500 Vinst efter skatt\+625/);
   assert.ok(!/du vill ha minst|undefined|NaN/.test(calm.card), calm.card);
   // Sidan har inte laddat graf eller sälj än: skälen från förra besöket gäller. Och ett oförändrat pris på en öppen sida går inte före radarns nyare.
   const warned = { ts: now - 300000, failsTs: now - 300000, verdict: "AVSTA", buyMax: 20000, sell: 21000, price: 20000, fails: ["Trend"] };
   assert.notStrictEqual((await listPage({ first: many, m24: 0, body: "<p></p>", saved: { pageVerdicts: { 1: warned } } })).verdict, "BRA KÖP");
-  const moved = await listPage({ first: many, m24: 0, body: cardPage(3, [22500, 22500, 20500], 20000), live: { ts: now + 9 * 60000, prices: { 1: 19750 } }, later: [{ min: 10 }] });
-  assert.match(moved.later[0].card.replace(/\s/g, " "), /köp flera för 19 750 eller mindre/);
-  assert.strictEqual((await listPage({ first: many, m24: 0 })).tags[0], "★ KÖP NU ≤ 20 000");
+  const moved = await listPage({ first: many, m24: 0, body: cardPage(3, [22500, 22500, 20500], 20000), live: { ts: now + 9 * 60000, prices: { 1: 21000 } }, later: [{ min: 10 }] });
+  assert.notStrictEqual(moved.later[0].verdict, "BRA KÖP", moved.later[0].card);
+  assert.strictEqual((await listPage({ first: many, m24: 0 })).tags[0], "★ KÖP NU ≤ 20 750");
+
+  // Budtips: bara auktioner med högst 3 minuter kvar, och tiden räknas ned på en öppen sida
+  const auctions = ends => `${cardPage(3)}<div><h2>Live Auctions</h2>\n<table>${ends.map(e => `<tr><td>in ${e}</td><td>30,000</td><td>60,000</td></tr>`).join("\n")}</table></div>`;
+  const bidText = t => t.replace(/\s/g, " ").match(/Budtips.*/)[0], ending = await listPage({ body: auctions(["37 minutes", "2 minutes", "40 seconds", "1 hour"]), later: [{ min: 2 }] });
+  assert.match(bidText(ending.card), /2 auktion\(er\) slutar inom 3 min .*Närmast slutar om under 1 min/);
+  assert.match(bidText(ending.later[0].card), /1 auktion\(er\) slutar inom 3 min/);
+  const long = bidText((await listPage({ body: auctions(["37 minutes", "4 minutes"]) })).card);
+  assert.ok(/Ingen auktion under max köp slutar inom 3 minuter/.test(long) && !/37|30 000/.test(long), long);
 
   assert.strictEqual((await listPage({ live: "aldrig" })).rows.length, 2);      // livepriserna svarar inte: insamlingens gäller
   assert.match((await listPage({ regime: "MARKET CRASH" })).text, /Köp inget nu: orolig marknad\./);

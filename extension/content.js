@@ -87,34 +87,36 @@
   }
   // När just de här försäljningarna lästes första gången. En gammal flik ska inte göra gamla försäljningar färska.
   const readAt = new Map();
-  function salesReadAt(id, sales) {
-    const key = [id, ...sales.map(x => x.type + x.price)].join();
+  function firstRead(key) {
     if (!readAt.has(key)) readAt.set(key, Date.now());
     return readAt.get(key);
   }
-  // Live Auctions som [{ endsMin, startBid, bin }]
+  const salesReadAt = (id, sales) => firstRead([id, ...sales.map(x => x.type + x.price)].join());
+  // Live Auctions som [{ endsMin, startBid, bin }]. Tiden räknas ned från när tabellen lästes, så att en öppen sida inte visar slutade auktioner.
   function readAuctions() {
     const box = section("Live Auctions"); if (!box) return [];
-    return rowsOf(box).map(c => {
+    const rows = rowsOf(box), waited = Math.floor((Date.now() - firstRead(["auktioner", itemId(), ...rows].join())) / 60000);
+    return rows.map(c => {
       const m = (c[0] || "").match(/in\s+(\d+)\s*(second|sec|minute|min|hour|hr)/i);
       if (!m) return null;
       const n = Number(m[1]), u = m[2].toLowerCase();
       const endsMin = u.startsWith("sec") ? 0 : u.startsWith("h") ? n * 60 : n;
       const nums = c.slice(1).map(FE.parsePrice).filter(Boolean);
-      return nums.length >= 2 ? { endsMin, startBid: nums[0], bin: nums[nums.length - 1] } : null;
-    }).filter(Boolean);
+      return nums.length >= 2 ? { endsMin: endsMin - waited, startBid: nums[0], bin: nums[nums.length - 1] } : null;
+    }).filter(x => x && x.endsMin >= 0);
   }
+  const BID_MAX_MIN = 3;      // bud på auktioner med längre tid kvar visas inte
   function bidTips(buyMax) {
     if (!buyMax) return "";
     const a = readAuctions();
     if (!a.length) return "";
     const binUnder = a.filter(x => x.bin <= buyMax).sort((x, y) => x.bin - y.bin);
-    const bids = a.filter(x => x.startBid <= buyMax).sort((x, y) => x.endsMin - y.endsMin);
+    const bids = a.filter(x => x.startBid <= buyMax && x.endsMin <= BID_MAX_MIN).sort((x, y) => x.endsMin - y.endsMin);
     let h = `<div style="background:#121821;border-radius:10px;padding:8px 10px;margin-top:8px"><b>Budtips</b>`;
     if (binUnder.length) h += `<div style="color:#22c55e">${binUnder.length} listad(e) med Köp nu ≤ ${fmt(buyMax)} – billigast ${fmt(binUnder[0].bin)}.</div>`;
-    if (bids.length) h += `<div>${bids.length} auktion(er) har startbud under max köp. Bjud högst <b>${fmt(buyMax)}</b>. Närmast slutar om ${bids[0].endsMin} min (startbud ${fmt(bids[0].startBid)}).</div>
+    if (bids.length) h += `<div>${bids.length} auktion(er) slutar inom ${BID_MAX_MIN} min med startbud under max köp. Bjud högst <b>${fmt(buyMax)}</b>. Närmast slutar om ${bids[0].endsMin || "under 1"} min (startbud ${fmt(bids[0].startBid)}).</div>
       <div class="muted">FUT.GG visar startbud, inte nuvarande bud – andra kan redan ha bjudit högre.</div>`;
-    if (!binUnder.length && !bids.length) h += `<div class="muted">Inga auktioner under max köp just nu. Sök själv på marknaden med max Köp nu ${fmt(buyMax)}.</div>`;
+    else h += `<div class="muted">Ingen auktion under max köp slutar inom ${BID_MAX_MIN} minuter.</div>`;
     return h + `</div>`;
   }
   function readListings() {

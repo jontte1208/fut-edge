@@ -3,7 +3,7 @@
 //
 // Omspelat på prishistoriken 24–30 dec 2026. Listan gjordes var tredje timme, köp på nästa mätning, sålt först när lägsta
 // priset nådde listpriset, annars sålt till lägsta priset efter 24 h. Pauserna nedan var på:
-//   volume: 16 köp, 94 % sålda inom ett dygn, ca +650 per köp. Med minst 1 000 netto i stället för 500: bara 2 köp
+//   volume: köpgränsen höjdes efteråt för att korten ska gå att få, se volumeIdea
 //   dip:    8 köp, alla sålda, ca +10 000 per köp. Med svagare trendkrav (−6 %) 13 köp och 15 % förluster
 //   bid:    201 bud (budget 8 miljoner, samma kort högst en gång per 12 h), 97 % sålda, ca 5 % vinst OM budet vinner. Hur ofta det vinner går inte att mäta
 // Det är få köp från en enda julvecka, och reglerna valdes på samma data. Räkna med sämre utfall framåt.
@@ -12,7 +12,7 @@
   "use strict";
   const R = typeof module !== "undefined" && module.exports ? require("./lib.js") : root.Radar;
   const HOLD_H = 24, MIN_HOURS = 12, MAX_VOL = 8, CRASH_6H = -16, RUSH_1H = 8, MIN_MARKET_24H = -1;
-  const VOLUME = { min: 10000, max: 30000, liq: 0.4, trend: -6, sellCap: 1.06, net: 500, rows: 15, copies: 5 };
+  const VOLUME = { min: 10000, max: 30000, liq: 0.4, trend: -6, sellCap: 1.1, net: 500, easy: 0.98, rows: 15, copies: 5 };
   const DIP = { min: 200000, max: 1000000, liq: 0.3, trend: -3, under: 0.05, roi: 0.01, rows: 10, budgetShare: 0.25 };
   const BID = { min: 500000, trend: -6, roi: 0.05, maxUnder: 0.12, rows: 15 };
   const FROM = { volume: "Lazy, många billiga", dip: "Dyra dippar", bid: "Bud" };
@@ -42,11 +42,17 @@
   const row = (tier, c, { name, m, page }, buyMax, sell, rest) => ({ tier, holdH: HOLD_H, c, name, m, buyMax, sell, net: R.netProfit(buyMax, sell),
     ...R.soldAt(page, sell, buyMax), ...rest });
 
+  // Köpgränsen är det högsta priset som ger 500 netto, men aldrig över normalpriset. Med gränsen på lägsta priset nu fanns bara
+  // 37 % av korten kvar efter 5 minuter och 57 % dök upp inom 30 (29–31 dec 2026). Med den här gränsen: 50 % och 72 %.
+  // easy: gränsen ligger högst 2 % under normalpriset. De gick att få i 72 % och 92 % av fallen, men gav ca 140 per köp
+  // och 22 % förluster (27 köp). De svårare: 40 % och 61 %, ca 380 per köp och 11 % förluster (103 köp).
   function volumeIdea(c, s, card) {
     const { m, steady, cap } = card;
-    if (m < VOLUME.min || m > VOLUME.max || (c.liq ?? 0) < VOLUME.liq || (c.trend ?? 0) < VOLUME.trend || steady > c.med3) return null;
-    const sell = R.roundDown(Math.min(c.peak3h, c.med3 * VOLUME.sellCap, cap)), buyMax = R.marketLimit(c, m);
-    return R.netProfit(buyMax, sell) < VOLUME.net ? null : row("volume", c, card, buyMax, sell, { buyNow: true, under: 1 - steady / c.med3 });
+    if (m < VOLUME.min || m > VOLUME.max || (c.liq ?? 0) < VOLUME.liq || (c.trend ?? 0) < VOLUME.trend) return null;
+    const sell = R.roundDown(Math.min(c.peak3h, c.med3 * VOLUME.sellCap, cap)), buyMax = Math.min(R.roundDown(c.med3), R.maxBuyFor(sell, VOLUME.net));
+    if (!buyMax || m > buyMax) return null;
+    const r = row("volume", c, card, buyMax, sell, { buyNow: steady <= buyMax, under: 1 - buyMax / c.med3, easy: buyMax >= c.med3 * VOLUME.easy });
+    return r.hits != null && r.hits < R.MIN_HITS ? null : r;      // riktiga sälj visar att kortet sällan går att få för priset
   }
   const dipMaxPrice = s => Math.min(DIP.max, s.budget * DIP.budgetShare);
   function dipIdea(c, s, card) {
@@ -69,7 +75,7 @@
   // Radarns varningar (faller, låg säkerhetspoäng) stoppar inte: i omspelningen gav sådana kort lika bra utfall som de andra.
   // Kopiorna du har räknas inte in: ett Pass-kort du har tre av ska inte dyka upp här i stället.
   const free = (c, s, opts) => R.cardAdvice(c, s, [], opts).verdict === "AVSTA";
-  // Alla tre listorna. Dippar och volym: störst rabatt först. Bud: närmast lägsta priset först, för de vinner oftast.
+  // Alla tre listorna. Dippar: störst rabatt först. Volym: lättast att få först. Bud: närmast lägsta priset först, för de vinner oftast.
   function lists(cards, s, positions, opts = {}) {
     const now = opts.now || Date.now(), paused = pauseReason(opts, now);
     if (paused) return { paused, volume: [], dips: [], bids: [] };
@@ -77,12 +83,12 @@
     const list = (idea, order, rows, copies = 1) => known.map(({ c, card }) => idea(c, s, card)).filter(Boolean)
       .map(r => ({ ...r, have: R.openCopies(positions, r.c.id) })).filter(r => r.have < copies && free(r.c, s, { ...opts, now })).sort(order).slice(0, rows);
     const dipped = new Set(known.filter(({ c, card }) => dipIdea(c, s, card)).map(({ c }) => c.id));      // köp nu går före bud
-    return { paused: null, volume: list(volumeIdea, deepest, VOLUME.rows, VOLUME.copies), dips: list(dipIdea, deepest, DIP.rows), bids: list((c, ...rest) => (dipped.has(c.id) ? null : bidIdea(c, ...rest)), closest, BID.rows) };
+    return { paused: null, volume: list(volumeIdea, closest, VOLUME.rows, VOLUME.copies), dips: list(dipIdea, deepest, DIP.rows), bids: list((c, ...rest) => (dipped.has(c.id) ? null : bidIdea(c, ...rest)), closest, BID.rows) };
   }
 
   const kr = n => n.toLocaleString("sv-SE");
   const REASON = {
-    volume: r => `Billigt kort med liten vinst: köp flera för ${kr(r.buyMax)} eller mindre, lista direkt och låt ligga upp till ett dygn.`,
+    volume: r => `Billigt kort med liten vinst${r.easy ? "" : ", kan vara svårt att få"}: köp flera för ${kr(r.buyMax)} eller mindre, lista direkt och låt ligga upp till ett dygn.`,
     dip: r => `Har dippat ${Math.round(r.under * 100)} % under dygnets normalpris. Köp för ${kr(r.buyMax)} eller mindre och låt ligga upp till ett dygn.`,
     bid: r => `Köp inte direkt. Bjud högst ${kr(r.buyMax)} på auktioner.`,
   };
