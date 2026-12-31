@@ -12,7 +12,7 @@
   "use strict";
   const R = typeof module !== "undefined" && module.exports ? require("./lib.js") : root.Radar;
   const HOLD_H = 24, MIN_HOURS = 12, MAX_VOL = 8, CRASH_6H = -16, RUSH_1H = 8, MIN_MARKET_24H = -1;
-  const VOLUME = { min: 10000, max: 30000, liq: 0.4, trend: -6, sellCap: 1.1, net: 500, hits: 24, rows: 15, copies: 5 };
+  const VOLUME = { min: 10000, max: 30000, liq: 0.4, trend: -6, sellCap: 1.1, net: 500, hits: 24, minHits: 5, rows: 15, copies: 5 };
   const DIP = { min: 200000, max: 1000000, liq: 0.3, trend: -3, under: 0.05, roi: 0.01, rows: 10, budgetShare: 0.25 };
   const BID = { min: 500000, trend: -6, roi: 0.02, maxUnder: 0.08, rows: 15, minWon: 3, wonMs: 12 * 3600000, endsMin: 5 };
   const FROM = { volume: "Lazy, många billiga", dip: "Dyra dippar", bid: "Bud" };
@@ -45,13 +45,17 @@
   // Köpgränsen är det högsta priset som ger 500 netto, men aldrig över normalpriset. Radarns lägsta pris är ofta en snipa som
   // redan är såld: på 8 av 8 kort ur listan låg inget ute för gränsen eller mindre (FUT.GG 31 dec 2026). Därför är det aldrig
   // "köp nu", och har kortets sida öppnats krävs VOLUME.hits sälj i timmen för gränsen, två på fem minuter.
+  // Uppmätt 31 dec 2026 på 48 aktiva kort: av 1 411 som låg ute klarade inget gränsen, och kort med minst två sälj för gränsen
+  // gav i snitt 7 i timmen strax efteråt, på alla som snipar. Därför krävs minst VOLUME.minHits sälj, och okollade kort (hits null)
+  // är bara kort att läsa med Kolla alla, aldrig ett köpförslag.
   function volumeIdea(c, s, card) {
     const { m, cap } = card;
     if (m < VOLUME.min || m > VOLUME.max || (c.liq ?? 0) < VOLUME.liq || (c.trend ?? 0) < VOLUME.trend) return null;
     const sell = R.roundDown(Math.min(c.peak3h, c.med3 * VOLUME.sellCap, cap)), buyMax = Math.min(R.roundDown(c.med3), R.maxBuyFor(sell, VOLUME.net));
     if (!buyMax || m > buyMax) return null;
     const r = row("volume", c, card, buyMax, sell, { buyNow: false, under: 1 - buyMax / c.med3 });
-    return r.hits != null && r.hits < VOLUME.hits ? null : r;      // riktiga sälj visar att kortet sällan går att få för priset
+    const seen = r.hits == null ? 0 : card.page.bin.filter(p => p <= buyMax).length;
+    return r.hits != null && (r.hits < VOLUME.hits || seen < VOLUME.minHits) ? null : r;      // riktiga sälj visar att kortet sällan går att få för priset
   }
   const dipMaxPrice = s => Math.min(DIP.max, s.budget * DIP.budgetShare);
   function dipIdea(c, s, card) {
@@ -108,14 +112,14 @@
 
   const kr = n => n.toLocaleString("sv-SE");
   const REASON = {
-    volume: r => `Billigt kort med liten vinst: snipa flera för ${kr(r.buyMax)} eller mindre${r.hits == null ? "" : ` (ca ${Math.round(r.hits)} säljs i timmen för det)`}, lista direkt och låt ligga upp till ett dygn.`,
+    volume: r => `Billigt kort med liten vinst: snipa flera för ${kr(r.buyMax)} eller mindre (ca ${Math.round(r.hits)} säljs i timmen för det), lista direkt och låt ligga upp till ett dygn.`,
     dip: r => `Har dippat ${Math.round(r.under * 100)} % under dygnets normalpris. Köp för ${kr(r.buyMax)} eller mindre och låt ligga upp till ett dygn.`,
     bid: r => `Köp inte direkt. Bjud högst ${kr(r.buyMax)} på auktioner.`,
   };
   // Byter ett AVSTÅ från cardAdvice mot metoden kortet passar i, så att kortets sida säger samma sak som listorna.
   function adviceWithMethods(advice, c, s, positions, opts = {}) {
     if (advice.verdict !== "AVSTA") return advice;
-    const { volume, dips, bids } = lists([c], s, positions, opts), r = volume[0] || dips[0] || bids[0];
+    const { volume, dips, bids } = lists([c], s, positions, opts), r = volume.find(v => v.hits != null) || dips[0] || bids[0];
     return !r ? advice : { verdict: r.buyNow ? "KOP" : "BEVAKA", price: r.m, buyMax: r.buyMax, sell: r.sell, net: r.net, hits: r.tier === "volume" ? r.hits : null, listSold: r.listSold, listShare: r.listShare,
       reason: REASON[r.tier](r), risk: null, wait: null, from: FROM[r.tier], method: r.tier };
   }

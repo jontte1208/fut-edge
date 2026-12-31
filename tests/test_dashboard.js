@@ -105,7 +105,8 @@ async function checkAll(cards, bids, { stop, presses = 1, typing, auctions = {},
   const live = o => ({ ...card, peak3h: o.med24, prev: o.price, med3: o.med24, flags: [], ...o });
   const cards = [live({ id: 1, name: "Billig", price: 20000, med24: 22500 }), live({ id: 2, name: "Dippad", price: 400000, med3: 402000, med24: 430000 }), live({ id: 3, name: "Budkort", price: 1200000, med24: 1250000 })];
   const lazy = await tab("lazy", cards, 0), big = await tab("big", cards, 0), stopped = await tab("big", cards, -5);
-  assert.match(lazy, /Många billiga kort 1 kort.*Billig/);
+  assert.ok(/Många billiga kort 0 kort/.test(lazy) && !/Billig /.test(lazy), "okollade kort är inga köpförslag");
+  assert.match(lazy, /Kollas bara av tillägget på datorn/);
   assert.match(big, /Dyra dippar 1 kort.*Dippad.*Bud på dyra kort 1 kort.*Budkort/);
   assert.match(big, /Köp nu från 1.200.000, budet är \d+ % under/);
   assert.ok(!/Dippad|Budkort/.test(stopped) && /Marknaden har fallit senaste dygnet/.test(stopped), stopped);
@@ -138,6 +139,21 @@ async function checkAll(cards, bids, { stop, presses = 1, typing, auctions = {},
     assert.match(main(), /Kolla alla \(1\)/);
     press(); await new Promise(done => setTimeout(done, 5)); await idle();
     assert.strictEqual(opened.length, 3);
+  } });
+  // Många billiga kort: bara lästa kort som säljs ofta nog för gränsen visas, Kolla alla läser de andra, och Köpt sparar rätt kort
+  const small = id => live({ id, name: "Billig " + id, price: 20000, med24: 22500, url: url(id) }), often = { ts: now, salesTs: now, sph: 30, bin: Array(30).fill(20000), soldHours: 1, ceiling: 23000 };
+  await checkAll([small(1), small(2)], {}, { presses: 0, saved: { pageVerdicts: { 2: often } }, after: async ({ w, main, mem, opened }) => {
+    const lazyTab = async () => { w.location.hash = "#big"; await new Promise(done => setTimeout(done, 20)); w.location.hash = "#lazy"; await new Promise(done => setTimeout(done, 20)); };
+    await lazyTab();
+    assert.match(main(), /Många billiga kort 1 kort Kolla alla \(1\).*Billig 2 /);
+    assert.ok(!/Billig 1 /.test(main()), main());
+    w.document.querySelector('[data-vbuy="0"]').click();
+    await new Promise(done => setTimeout(done, 20));
+    assert.deepStrictEqual(mem.positions.map(p => p.eaId), [2]);
+    mem.pageVerdicts = Object.fromEntries([1, 2].map(id => [id, { bids: [], bidsTs: w.Date.now() }]));      // läst, men sidan hade för få sälj: be inte om samma tryck igen
+    await w.chrome.storage.local.set({}); await lazyTab();
+    assert.ok(/Inget billigt kort går att få ofta nog just nu/.test(main()) && !/Tryck Kolla alla|Billig 1 /.test(main()), main());
+    assert.strictEqual(opened.length, 0);
   } });
   // Bara budkort räknas som lästa, och Kolla alla nämns bara när knappen finns
   const other = { auctions: [], auctionsTs: now, bids: [], bidsTs: now }, see = o => checkAll([dear(1)], {}, { presses: 0, ...o });

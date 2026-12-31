@@ -107,6 +107,10 @@ t("billiga kort: aldrig köp nu, flest riktiga sälj för köpgränsen överst, 
   assert.strictEqual(lists([{ ...cheap, price: 21500, prev: 21500 }]).volume.length, 0);      // priset nu är över köpgränsen
   const sold = (low, count = 24) => ({ 1: { ts: now, salesTs: now, sph: 24, bin: Array(count).fill(low), soldHours: 1, ceiling: 23000 } });
   assert.deepStrictEqual([[20000], [23000], [20000, 23]].map(x => lists([cheap], { pageVerdicts: sold(...x) }).volume.length), [1, 0, 0]);
+  const quick = count => ({ 1: { ...sold(20000, count)[1], soldHours: 0.1 } });
+  assert.deepStrictEqual([4, 5].map(n => lists([cheap], { pageVerdicts: quick(n) }).volume.length), [0, 1]);      // fyra sälj på sex minuter kan vara tur
+  const advise = pageVerdicts => M.adviceWithMethods({ verdict: "AVSTA" }, cheap, s, [], { ...calm, now, pageVerdicts }).method;
+  assert.deepStrictEqual([advise({}), advise(sold(20000))], [undefined, "volume"]);      // okollat kort får inget köpråd
   assert.deepStrictEqual(lists([cheap, small], { pageVerdicts: sold(20000) }).volume.map(r => r.c.id), [1, 4]);
 });
 
@@ -142,11 +146,12 @@ t("egna kopior: fem av de billiga, ett av de dyra", () => {
 
 t("beskedet på kortets sida följer listorna, men byter aldrig ut ett köp", () => {
   const no = { verdict: "AVSTA", reason: "x" }, ask = (c, opts) => M.adviceWithMethods(no, c, s, [], { ...calm, ...opts });
-  assert.deepStrictEqual([ask(cheap).verdict, ask(dear).verdict, ask(rare).verdict], ["BEVAKA", "KOP", "BEVAKA"]);
+  const read = { pageVerdicts: { 1: { ts: now, salesTs: now, sph: 24, bin: Array(24).fill(20000), soldHours: 1, ceiling: 23000 } } };
+  assert.deepStrictEqual([ask(cheap, read).verdict, ask(dear).verdict, ask(rare).verdict], ["BEVAKA", "KOP", "BEVAKA"]);
   assert.match(ask(rare).reason, /Bjud högst/);
-  assert.strictEqual(ask(cheap, { m24: -5 }), no);
+  assert.strictEqual(ask(cheap, { ...read, m24: -5 }), no);
   const buy = { verdict: "KOP" };
-  assert.strictEqual(M.adviceWithMethods(buy, cheap, s, [], calm), buy);
+  assert.strictEqual(M.adviceWithMethods(buy, cheap, s, [], { ...calm, ...read }), buy);
 });
 
 t("ett loggat köp får ligga ett dygn innan priset sänks", () => {

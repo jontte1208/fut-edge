@@ -473,7 +473,7 @@
     : `<br><span class="${r.listSold >= 3 ? "pos" : r.listSold >= 1 ? "mut" : "neg"}">${Math.round(r.listSold)} sålda/h</span>${r.listShare === null ? "" : `<br><span class="mut">${Math.round(r.listShare * 100)} % säljs</span>`}`);
   // Köplistan i Pass och Lazy. attr = knappens data-attribut. Netto räknas på Köp ≤, och på snipepriset på raden under.
   // Hur ofta ett billigt kort säljs för köpgränsen eller mindre, alltså hur ofta det går att snipa.
-  const hitsNote = r => r.tier !== "volume" ? "" : r.hits != null ? ` · <span class="pos">ca ${Math.round(r.hits)} i timmen för köpgränsen</span>` : Store.inExtension ? ' · <span style="color:#eab308">ej kollat: öppna kortet på FUT.GG</span>' : "";
+  const hitsNote = r => r.tier !== "volume" ? "" : ` · <span class="pos">ca ${Math.round(r.hits)} i timmen för köpgränsen</span>`;
   const buyTable = (rows, attr) => tbl('<th class="l">Spelare</th><th>Köp ≤</th><th>Lista på</th><th class="hide-m">Netto</th><th></th>',
     rows.map((r, i) => `<tr><td class="l" style="white-space:normal"><b>${esc(r.name)}</b> ${r.c.rating || ""} <span class="mut">${esc(r.c.rarity || "")}</span><br>${r.risk ? `<span style="color:#eab308">nu ${fmt(r.m)}, osäkert: ${esc(r.risk)}</span>` : r.buyNow ? `<span class="pos">köp nu ${fmt(r.m)}</span>` : `<span class="mut">nu ${fmt(r.m)}${r.wait ? ". " + esc(r.wait) : ""}</span>`}${hitsNote(r)}${r.have ? ` <span class="mut">· du har ${r.have}</span>` : ""}${cardLink(r.c)} · <a href="${esc(fbSalesUrl(r.c))}" target="_blank">FUTBIN</a></td>
       <td><b class="pos">${fmt(r.buyMax)}</b>${r.snipe ? `<br><span class="mut">snipa ${fmt(r.snipe)}</span>` : ""}</td><td><b style="color:#60a5fa">${fmt(r.sell)}</b>${soldNote(r)}</td><td class="hide-m">${fmt(R.netProfit(r.buyMax, r.sell))}${r.snipe ? `<br><span class="mut">${fmt(R.netProfit(r.snipe, r.sell))}</span>` : ""}</td>
@@ -672,9 +672,10 @@
 
   // ---------------------------------------------------------- lazy selling
   // Kolla alla: läser korten i listan som inte är kollade, se checkcards.js. key = listan i methods.js.
-  // Auktionerna på dyra kort byts hela tiden, så de läses om efter AUCTIONS_MS.
+  // Auktionerna på dyra kort byts hela tiden, så de läses om efter AUCTIONS_MS. Ett billigt kort med för få sälj (hits null) räknas också som läst så länge.
   const AUCTIONS_MS = 10 * 60000;
-  const UNCHECKED = { volume: r => r.hits == null, bids: r => !r.won || now() - ((S.pageVerdicts[r.c.id] || {}).auctionsTs ?? 0) > AUCTIONS_MS };
+  const isOld = (r, key) => now() - ((S.pageVerdicts[r.c.id] || {})[key] ?? 0) > AUCTIONS_MS;
+  const UNCHECKED = { volume: r => r.hits == null && isOld(r, "bidsTs"), bids: r => !r.won || isOld(r, "auctionsTs") };
   const methodLists = () => M.lists(S.data.cards, S.settings, S.positions, { ...ideaOpts(), stale: stale() });
   function checkHtml(key, rows) {
     if (!Store.inExtension) return "";
@@ -710,14 +711,15 @@
   function viewLazy() {
     const { paused, buys } = R.lazyList(S.data.cards, S.settings, S.positions, { ...ideaOpts(), stale: stale() });
     const many = M.lists(S.data.cards, S.settings, S.positions, { ...ideaOpts(), stale: stale() });
-    S.lazyBuys = buys; S.volumeBuys = many.volume;
+    S.lazyBuys = buys; S.volumeBuys = many.volume.filter(r => r.hits != null);      // okollade kort är inga köpförslag, se volumeIdea
+    const noneText = !Store.inExtension ? "Kollas bara av tillägget på datorn." : S.check && S.check.on ? "Vänta medan korten läses." : many.volume.some(UNCHECKED.volume) ? "Inget kollat kort går att få ofta nog. Tryck Kolla alla, så prövas de som kan passa." : "Inget billigt kort går att få ofta nog just nu.";
     return banners() + `<div class="card"><h2>Lazy: köp direkt, snipa sedan fler <span class="mut">${buys.length} kort</span></h2>
       <div class="note">Sök kortet med <b class="pos">Köp ≤</b> som max Köp nu, köp det billigaste och lista på <b style="color:#60a5fa">Lista på</b>. Börja överst. Vill du ha fler av samma kort: byt max Köp nu till <b>snipa</b>-priset och sök några minuter. Tryck Köpt, så säger fliken Pass till när priset ska sänkas.</div></div>
       <div class="card">${paused ? `<div class="neg">${esc(PASS_PAUSED[paused])}</div>` : !buys.length ? '<div class="mut">Inget kort är tillräckligt billigt just nu. Listan uppdateras automatiskt.</div>' : buyTable(buys, "lbuy")}
       <div class="note" style="margin-top:8px">Kort från 10 000 som säljs ofta, ligger under normalpriset och ger minst ${fmt(S.settings.bidMinNet)} netto. Störst rabatt överst. Köp ≤ följer marknadspriset. ${Store.inExtension ? "<b>Öppna FUTBIN-länken innan du köper</b> (fliken Market eller Sales): då kollas listpriset mot riktiga försäljningar senaste 3 timmarna, och kortet försvinner om det inte säljs så högt. <b>Sålda/h</b> är hur många som säljs för listpriset eller mer, <b>% säljs</b> hur stor andel av auktionerna på den nivån som går. FUT.GG fungerar också, men visar inte osålda kort." : ""}</div></div>
       <div class="card"><h2>Många billiga kort <span class="mut">${S.volumeBuys.length} kort</span></h2>
-      ${many.paused ? `<div class="neg">${esc(METHOD_PAUSED[many.paused])}</div>` : checkHtml("volume", S.volumeBuys) + (S.volumeBuys.length ? buyTable(S.volumeBuys, "vbuy") : '<div class="mut">Inget kort passar just nu. Listan uppdateras automatiskt.</div>')}
-      <div class="note" style="margin-top:8px">Kort på ${fmt(M.VOLUME.min)}–${fmt(M.VOLUME.max)} med liten vinst, från ${fmt(M.VOLUME.net)} netto per kort. Sök med Köp ≤ som max Köp nu och snipa: de ligger sällan ute för det priset när du söker. ${Store.inExtension ? `<b>Tryck Kolla alla eller öppna FUT.GG-länken först.</b> Då räknas hur många som verkligen säljs för Köp ≤, och kortet försvinner om det är färre än ${M.VOLUME.hits} i timmen (två på fem minuter). Andra söker också, så du får bara en del av dem.` : `Hur ofta de går att få kollas bara av tillägget på datorn.`} Hittar du inget på fem minuter, byt kort. Köp högst ${M.VOLUME.copies} av samma, lista direkt och lista om i upp till ${M.HOLD_H} timmar. Vinsten kommer av antalet, så fyll dina platser med Lazy-korten ovanför först.</div></div>`;
+      ${many.paused ? `<div class="neg">${esc(METHOD_PAUSED[many.paused])}</div>` : checkHtml("volume", many.volume) + (S.volumeBuys.length ? buyTable(S.volumeBuys, "vbuy") : `<div class="mut">${noneText}${buys.length ? " Köp Lazy-korten ovanför i stället." : ""}</div>`)}
+      <div class="note" style="margin-top:8px">Kort på ${fmt(M.VOLUME.min)}–${fmt(M.VOLUME.max)} med liten vinst, från ${fmt(M.VOLUME.net)} netto per kort. ${Store.inExtension ? `Bara kort där minst ${M.VOLUME.hits} i timmen säljs för Köp ≤ enligt FUT.GG visas, så listan är ofta tom. Sök med Köp ≤ som max Köp nu och snipa. Andra söker också, så du får bara en del av dem.` : ""} Hittar du inget på fem minuter, byt kort. Köp högst ${M.VOLUME.copies} av samma, lista direkt och lista om i upp till ${M.HOLD_H} timmar. Vinsten kommer av antalet, så fyll dina platser med Lazy-korten ovanför först.</div></div>`;
   }
   function bindLazy() {
     bindCheck();

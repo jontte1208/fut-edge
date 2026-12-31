@@ -131,7 +131,7 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", m24 = null, 
   assert.notStrictEqual((await listPage({ first: many, m24: 0, body: "<p></p>", saved: { pageVerdicts: { 1: warned } } })).verdict, "BEVAKA");
   const moved = await listPage({ first: many, m24: 0, body: cardPage(1, [22500, 20500], 20000), live: { ts: now + 9 * 60000, prices: { 1: 21000 } }, later: [{ min: 10 }] });
   assert.notStrictEqual(moved.later[0].verdict, "BEVAKA", moved.later[0].card);
-  assert.strictEqual((await listPage({ first: many, m24: 0 })).tags[0], "★ SÖK ≤ 20 750");
+  assert.strictEqual((await listPage({ first: many, m24: 0 })).tags[0], null);      // okollat billigt kort får ingen köpetikett
 
   // Budtips: bara auktioner med högst 5 minuter kvar, och tiden räknas ned på en öppen sida
   const auctions = ends => `${cardPage(3)}<div><h2>Live Auctions</h2>\n<table>${ends.map(e => `<tr><td>in ${e}</td><td>30,000</td><td>60,000</td></tr>`).join("\n")}</table></div>`;
