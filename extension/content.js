@@ -265,7 +265,9 @@
       minNet: input && input.s.bidMinNet,
     });
     const pricedAt = read.plan && page ? page.salesTs ?? page.ts : salesAt;
-    const seen = saveGraphVerdict(id, read, sa, salesAt, pricedAt);     // utan listans krav, för de prövas igen när priset ändras
+    // Vunna bud räknas först när korten laddats, för innan dess går holokortets sälj inte att skilja ut.
+    const bids = cards && sales.length && !tooOld ? (sa ? sa.bids : []) : null;
+    const seen = saveGraphVerdict(id, read, sa, salesAt, pricedAt, bids);     // utan listans krav, för de prövas igen när priset ändras
     const checked = R.pageVerdict(read, c, page, radar && radar.risk, at, salesAt);
     const usual = tooOld && checked.verdict === "OKAND" ? { ...checked, reason: "Försäljningarna är för gamla. Ladda om sidan." } : checked;
     const r = withMethod(usual, c, seen);
@@ -302,23 +304,25 @@
   }
 
   // Sparar beskedet från sidans graf så att dashboarden kan visa det.
-  let lastSaved = "", lastFails = "";
+  let lastSaved = "", lastFails = "", lastBids = "";
   const FAILS_SAVE_MS = 30 * 60000;     // skälen att avstå sparas om så ofta medan sidan är öppen, så att listorna inte glömmer dem
   // Returnerar det som är sparat för kortet. Oförändrat innehåll behåller tiden då det lästes, så att radarns nyare pris gäller.
   const setSeen = v => { saved = { ...saved, pageVerdicts: v }; judge(); renderFlips(); };
-  function saveGraphVerdict(id, r, sa, salesAt, pricedAt) {
+  function saveGraphVerdict(id, r, sa, salesAt, pricedAt, bids) {
     const now = Date.now(), fails = failsOf(r), page = R.pageRecord(r, sa, now, salesAt, pricedAt) || {};
     const old = saved.pageVerdicts[id] || {};
-    if (!r.sell && !page.ts) return old;      // sidan gav inget underlag: skälen från förra gången gäller
+    const empty = !r.sell && !page.ts;      // sidan gav inget underlag: skälen från förra gången gäller, men buden sparas
     const key = [id, page.verdict, page.buyMax, page.sell, page.price, page.salesCount, page.sph, page.salesTs, page.pricedTs, page.tier, page.sales].join(":");
     const failsKey = [id, fails, Math.floor(now / FAILS_SAVE_MS)].join(":");
-    if ((key === lastSaved && failsKey === lastFails) || !alive()) return old;
-    const record = { ...(key === lastSaved ? {} : page), fails, failsTs: now };
-    lastSaved = key; lastFails = failsKey;
+    const bidsKey = [id, salesAt, bids].join(":"), newBids = !!bids && bidsKey !== lastBids, newPage = !empty && !(key === lastSaved && failsKey === lastFails);
+    if ((!newPage && !newBids) || !alive()) return old;
+    const record = { ...(newPage ? { ...(key === lastSaved ? {} : page), fails, failsTs: now } : {}), ...(newBids ? { bids, bidsTs: salesAt } : {}) };
+    if (newPage) { lastSaved = key; lastFails = failsKey; }
+    if (newBids) lastBids = bidsKey;
     chrome.storage.local.get({ pageVerdicts: {} }).then(({ pageVerdicts }) => {
       pageVerdicts[id] = { ...pageVerdicts[id], ...record };
       setSeen(pageVerdicts);
-      for (const k of Object.keys(pageVerdicts)) if (Date.now() - (pageVerdicts[k].ts ?? pageVerdicts[k].failsTs) > 2 * 86400000) delete pageVerdicts[k];
+      for (const [k, v] of Object.entries(pageVerdicts)) if (Date.now() - Math.max(v.ts ?? 0, v.failsTs ?? 0, v.bidsTs ?? 0) > 2 * 86400000) delete pageVerdicts[k];
       chrome.storage.local.set({ pageVerdicts });
     });
     return { ...old, ...record };

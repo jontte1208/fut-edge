@@ -121,6 +121,7 @@
   // ---------------------------------------------------------- försäljningar
   const MIN_SALE_SHARE = 0.5;
   // minutes: hur lång tid sidan täcker, när det är känt. Annars räknas det från det äldsta sälj som visas.
+  const BIDS_MAX_MIN = 24 * 60;      // äldre vunna bud säger inget om priset nu
   function analyseSales(all, minutes) {
     if (!all || !all.length) return null;
     // Enstaka sälj långt under de andra (12 250 på ett kort för 62 000) är inga riktiga marknadspriser.
@@ -132,6 +133,7 @@
     return {
       count: sales.length,
       perHour: Math.round(sales.length / hours * 10) / 10,
+      bids: sales.filter(s => /bid/i.test(s.type) && s.minutesAgo <= BIDS_MAX_MIN).map(s => s.price),
       hours, bin, binPerHour: bin.length / hours, prices: sales.map(s => s.price),
       floor: percentile(use, 20), ceiling: percentile(use, 80),
       median: median(use), lazyLevel: percentile(use, 95),

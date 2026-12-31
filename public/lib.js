@@ -1094,7 +1094,7 @@
     const old = pages || {};
     const merge = (gg, r) => {
       const newer = gg && gg.bin && salesTime(gg) >= r.salesTs ? gg : null;
-      return { ...(gg && now - gg.ts < PAGE_MAX_H * HOUR ? gg : { ts: r.salesTs, ...(gg && gg.fails && { fails: gg.fails, failsTs: gg.failsTs }) }), ...r,
+      return { ...(gg && now - gg.ts < PAGE_MAX_H * HOUR ? gg : { ts: r.salesTs, ...(gg && gg.fails && { fails: gg.fails, failsTs: gg.failsTs }), ...(gg && gg.bids && { bids: gg.bids, bidsTs: gg.bidsTs }) }), ...r,
         ...(newer && { salesTs: salesTime(newer), sph: newer.sph, salesMedian: newer.salesMedian, salesCount: newer.salesCount, bin: newer.bin, soldHours: newer.soldHours, unsold: null }),
         ceiling: Math.min(r.ceiling, (newer && newer.ceiling) || Infinity) };
     };

@@ -119,18 +119,19 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", m24 = null, 
 
   // Ett billigt kort med för liten vinst för Lazy: köp i Lazy med många billiga, på sidan och på etiketten, men inte när marknaden faller
   const many = { price: 20000, prev: 20000, med3: 21000, med24: 21000, p50: 21000, p10: 19750, p80: 22250, p90: 22500, low: 19500, high: 23000, peak3h: 22500, low6: [] };
-  const manyPage = m24 => listPage({ first: many, m24, body: cardPage(3, [22500, 22500, 20500], 20000), later: [{ min: 2 }] });
+  const manyPage = m24 => listPage({ first: many, m24, body: cardPage(1, [22500, 20500], 20000), later: [{ min: 2 }] });
   const calm = await manyPage(0), falls = await manyPage(-5);
-  assert.deepStrictEqual([calm.verdict, calm.later[0].verdict, falls.verdict], ["BRA KÖP", "BRA KÖP", "AVSTÅ"], calm.card);
-  assert.match(calm.card, /Billigt kort med liten vinst: köp flera för 20.750 eller mindre/);
+  assert.deepStrictEqual([calm.verdict, calm.later[0].verdict, falls.verdict], ["BEVAKA", "BEVAKA", "AVSTÅ"], calm.card);
+  assert.strictEqual((await listPage({ first: many, m24: 0, body: cardPage(3, [22500, 22500, 20500], 20000) })).verdict, "AVSTÅ");      // säljs bara 7 gånger i timmen för gränsen
+  assert.match(calm.card, /Billigt kort med liten vinst: snipa flera för 20.750 eller mindre \(ca 3\d säljs i timmen för det\)/);
   assert.match(calm.card, /Köp för högst20.750 Lista på22.500 Vinst efter skatt\+625/);
   assert.ok(!/du vill ha minst|undefined|NaN/.test(calm.card), calm.card);
   // Sidan har inte laddat graf eller sälj än: skälen från förra besöket gäller. Och ett oförändrat pris på en öppen sida går inte före radarns nyare.
   const warned = { ts: now - 300000, failsTs: now - 300000, verdict: "AVSTA", buyMax: 20000, sell: 21000, price: 20000, fails: ["Trend"] };
-  assert.notStrictEqual((await listPage({ first: many, m24: 0, body: "<p></p>", saved: { pageVerdicts: { 1: warned } } })).verdict, "BRA KÖP");
-  const moved = await listPage({ first: many, m24: 0, body: cardPage(3, [22500, 22500, 20500], 20000), live: { ts: now + 9 * 60000, prices: { 1: 21000 } }, later: [{ min: 10 }] });
-  assert.notStrictEqual(moved.later[0].verdict, "BRA KÖP", moved.later[0].card);
-  assert.strictEqual((await listPage({ first: many, m24: 0 })).tags[0], "★ KÖP NU ≤ 20 750");
+  assert.notStrictEqual((await listPage({ first: many, m24: 0, body: "<p></p>", saved: { pageVerdicts: { 1: warned } } })).verdict, "BEVAKA");
+  const moved = await listPage({ first: many, m24: 0, body: cardPage(1, [22500, 20500], 20000), live: { ts: now + 9 * 60000, prices: { 1: 21000 } }, later: [{ min: 10 }] });
+  assert.notStrictEqual(moved.later[0].verdict, "BEVAKA", moved.later[0].card);
+  assert.strictEqual((await listPage({ first: many, m24: 0 })).tags[0], "★ SÖK ≤ 20 750");
 
   // Budtips: bara auktioner med högst 3 minuter kvar, och tiden räknas ned på en öppen sida
   const auctions = ends => `${cardPage(3)}<div><h2>Live Auctions</h2>\n<table>${ends.map(e => `<tr><td>in ${e}</td><td>30,000</td><td>60,000</td></tr>`).join("\n")}</table></div>`;
@@ -139,6 +140,20 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", m24 = null, 
   assert.match(bidText(ending.later[0].card), /1 auktion\(er\) slutar inom 3 min/);
   const long = bidText((await listPage({ body: auctions(["37 minutes", "4 minutes"]) })).card);
   assert.ok(/Ingen auktion under max köp slutar inom 3 minuter/.test(long) && !/37|30 000/.test(long), long);
+
+  // Maldini 94 den 31 dec 2026, avläst på FUT.GG: alla tre buden vann för mer än gränsen, så sidan avråder. Vinner ett för gränsen gäller budet.
+  const maldini = { price: 1650000, prev: 1650000, med3: 1690000, med24: 1700000, peak3h: 1745000, liq: 0.47, trend: 6, vol: 1.62, p50: 1649000, p10: 1580000, p80: 1710000, p90: 1745000, low: 1455000, high: 1819000, low6: [] };
+  const maldiniSales = [[4, 1650], [11, 1665], [15, 1650], [21, 1656], [60, 1630], [60, 1669, 1], [60, 1700], [60, 1690], [120, 1608], [120, 1670], [120, 1714], [120, 1749], [120, 1720], [120, 1687, 1], [120, 1690], [180, 1729], [180, 1674], [180, 1699], [180, 1618], [180, 1690], [180, 1731], [240, 1686], [240, 1711], [240, 1707], [240, 1530], [300, 1726], [300, 1687, 1], [420, 498]];
+  const bidPage = low => listPage({ first: maldini, m24: 0, saved: { settings: { budget: 8000000 } }, later: [{ min: 2 }], body: `<div><h2>Lowest BIN</h2>\n<p>1,648,000</p>\n<p>1,665,000</p>\n<p>1,670,000</p></div><div><h2>Recent Sales</h2>\n<table>${maldiniSales.map(([m, p, bid], i) => `<tr><td>${m} minutes ago</td><td>${bid ? "Bid" : "Buy Now"}</td><td>${(low && i === 5 ? low : p * 1000).toLocaleString("en-US")}</td></tr>`).join("\n")}</table></div>` });
+  const [lost, won] = [await bidPage(), await bidPage(1500000)];
+  assert.deepStrictEqual([[...lost.mem.pageVerdicts[1].bids], lost.verdict, lost.later[0].verdict], [[1669000, 1687000, 1687000], "AVSTÅ", "AVSTÅ"], lost.card);
+  // Få sälj räcker när tre bud vunnit, men bud äldre än ett dygn räknas inte, och inte holokortets
+  const rows = (list, pageVerdicts = {}) => listPage({ first: maldini, m24: 0, later: [{ min: 2 }], saved: { settings: { budget: 8000000 }, pageVerdicts }, body: `<div><h2>Recent Sales</h2>\n<table>${list.map(([ago, p, bid]) => `<tr><td>${ago} ago</td><td>${bid ? "Bid" : "Buy Now"}</td><td>${(p * 1000).toLocaleString("en-US")}</td></tr>`).join("\n")}</table></div>` });
+  const three = [["1 hour", 1669, 1], ["2 hours", 1687, 1], ["5 hours", 1687, 1], ["6 hours", 1690]], few = await rows(three), old = await rows([["10 minutes", 1650], ["3 days", 1800, 1], ["3 days", 1810, 1], ["4 days", 1820, 1]]);
+  assert.deepStrictEqual([few, old].map(x => [[...x.mem.pageVerdicts[1].bids], /Bjud högst/.test(x.card)]), [[[1669000, 1687000, 1687000], false], [[], true]], few.card + old.card);
+  const again = await rows(three, { 1: { ts: now - 72 * 3600000, failsTs: now - 72 * 3600000, fails: [], verdict: "AVSTA" } });      // ett gammalt sparat besked tar inte med sig buden
+  assert.ok(again.mem.pageVerdicts[1].bids.length === 3 && !/Bjud högst/.test(again.later[0].card), again.later[0].card);
+  assert.match(won.card, /Köp inte direkt\. Bjud högst 1.5\d\d.000 på auktioner/);
 
   assert.strictEqual((await listPage({ live: "aldrig" })).rows.length, 2);      // livepriserna svarar inte: insamlingens gäller
   assert.match((await listPage({ regime: "MARKET CRASH" })).text, /Köp inget nu: orolig marknad\./);
