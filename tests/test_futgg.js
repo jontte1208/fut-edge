@@ -14,10 +14,10 @@ const cardPage = (minutes, prices = [52000, 50000, 45000], current = 45000) => `
   `<tr><td>${i * minutes + 1} minutes ago</td><td>Buy Now</td><td>${prices[i % prices.length].toLocaleString("en-US")}</td></tr>`).join("\n")}</table></div>`;
 
 // Öppnar listsidan, eller ett kort (body), och returnerar panelens lista, kortets besked och etiketten på varje kort.
-async function listPage({ saved = {}, live = {}, regime = "STABLE", window: buyWindow = { buy_ok: true }, age = 0, file, body, first, later = [] } = {}) {
+async function listPage({ saved = {}, live = {}, regime = "STABLE", m24 = null, window: buyWindow = { buy_ok: true }, age = 0, file, body, first, later = [] } = {}) {
   const tile = c => `<a href="/players/${c.id}-x/27-${c.id}/"><img></a>`;
   const dom = new JSDOM(`<body>${body || cards.map(tile).join("")}</body>`, { url: "https://www.fut.gg/players/" + (body ? "1-a/27-1/" : ""), runScripts: "outside-only", pretendToBeVisual: true });
-  const w = dom.window, data = { generated_at: sec - age, last_snapshot: sec - age, events: [], regime: { state: regime }, window: buyWindow, cards: cards.map((c, i) => (i ? c : { ...c, ...first })) }, mem = structuredClone(saved);
+  const w = dom.window, data = { generated_at: sec - age, last_snapshot: sec - age, events: [], regime: { state: regime, m24 }, window: buyWindow, cards: cards.map((c, i) => (i ? c : { ...c, ...first })) }, mem = structuredClone(saved);
   const answers = { getFile: file || { data }, getLive: live, getData: { data: { market: { window: buyWindow } } } };
   const aged = a => (a.data && a.data.cards ? { data: { ...a.data, generated_at: a.data.generated_at + shift / 1000, last_snapshot: a.data.last_snapshot + shift / 1000 } } : a);
   w.chrome = { runtime: { id: "x", onMessage: { addListener() {} }, sendMessage: m => (answers[m.type] === "aldrig" ? new Promise(() => {}) : Promise.resolve(aged(structuredClone(answers[m.type])))) },
@@ -27,7 +27,7 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", window: buyW
   w.setInterval = fn => { tick = fn; return 0; };
   w.Date.now = () => Date.now() + shift;
   w.setTimeout = (fn, ms, ...args) => setTimeout(fn, ms / 100, ...args);
-  for (const f of ["lib.js", "analysis.js", "flips.js", "content.js"]) w.eval(read(f));
+  for (const f of ["lib.js", "methods.js", "analysis.js", "flips.js", "content.js"]) w.eval(read(f));
   await new Promise(done => setTimeout(done, 80));
   const root = [...w.document.documentElement.children].map(e => e.shadowRoot).find(Boolean);
   const rows = [...root.querySelectorAll(".flip")].map(e => e.textContent.replace(/\s+/g, " ").trim());
@@ -116,6 +116,21 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", window: buyW
   assert.deepStrictEqual([tab.verdict, ...tab.later.map(x => x.verdict === "BRA KÖP")], ["BRA KÖP", true, false, true, false, false], JSON.stringify(tab.later));
   assert.ok(/äldre än 30 minuter/.test(tab.later[1].card) && /äldre än 30 minuter/.test(tab.later[1].list), tab.later[1].list);
   assert.strictEqual(tab.later[2].salesAge, 0);
+
+  // Ett billigt kort med för liten vinst för Lazy: köp i Lazy med många billiga, på sidan och på etiketten, men inte när marknaden faller
+  const many = { price: 20000, prev: 20000, med3: 21000, med24: 21000, p50: 21000, p10: 19750, p80: 22250, p90: 22500, low: 19500, high: 23000, peak3h: 22500, low6: [] };
+  const manyPage = m24 => listPage({ first: many, m24, body: cardPage(3, [22500, 22500, 20500], 20000), later: [{ min: 2 }] });
+  const calm = await manyPage(0), falls = await manyPage(-5);
+  assert.deepStrictEqual([calm.verdict, calm.later[0].verdict, falls.verdict], ["BRA KÖP", "BRA KÖP", "AVSTÅ"], calm.card);
+  assert.match(calm.card, /Billigt kort med liten vinst: köp flera för 20.000 eller mindre/);
+  assert.match(calm.card, /Köp för högst20.000 Lista på22.250 Vinst efter skatt\+1.137/);
+  assert.ok(!/du vill ha minst|undefined|NaN/.test(calm.card), calm.card);
+  // Sidan har inte laddat graf eller sälj än: skälen från förra besöket gäller. Och ett oförändrat pris på en öppen sida går inte före radarns nyare.
+  const warned = { ts: now - 300000, failsTs: now - 300000, verdict: "AVSTA", buyMax: 20000, sell: 21000, price: 20000, fails: ["Trend"] };
+  assert.notStrictEqual((await listPage({ first: many, m24: 0, body: "<p></p>", saved: { pageVerdicts: { 1: warned } } })).verdict, "BRA KÖP");
+  const moved = await listPage({ first: many, m24: 0, body: cardPage(3, [22500, 22500, 20500], 20000), live: { ts: now + 9 * 60000, prices: { 1: 19750 } }, later: [{ min: 10 }] });
+  assert.match(moved.later[0].card.replace(/\s/g, " "), /köp flera för 19 750 eller mindre/);
+  assert.strictEqual((await listPage({ first: many, m24: 0 })).tags[0], "★ KÖP NU ≤ 20 000");
 
   assert.strictEqual((await listPage({ live: "aldrig" })).rows.length, 2);      // livepriserna svarar inte: insamlingens gäller
   assert.match((await listPage({ regime: "MARKET CRASH" })).text, /Köp inget nu: orolig marknad\./);

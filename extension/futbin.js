@@ -5,7 +5,7 @@
 (() => {
   // Efter en uppdatering av tillägget slutar gamla flikar prata med det: stäng av tyst.
   const alive = () => { try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; } };
-  const R = self.Radar, Store = self.RadarStore, FE = self.FutEdge, F = self.RadarFlips, { esc } = F;
+  const R = self.Radar, M = self.RadarMethods, Store = self.RadarStore, FE = self.FutEdge, F = self.RadarFlips, { esc } = F;
   const fmt = n => (n == null || Number.isNaN(n) ? "–" : Math.round(n).toLocaleString("sv-SE"));
   const VERDICT = { KOP: ["BRA KÖP", "#22c55e"], BEVAKA: ["BEVAKA", "#eab308"], AVSTA: ["AVSTÅ", "#ef4444"] };   // samma ord som på FUT.GG
 
@@ -68,7 +68,7 @@
   // Ger beskedet för ett kort.
   async function adviser(d) {
     const { s, positions, opts } = await savedInput(d);
-    return c => R.cardAdvice(c, s, positions, opts);
+    return c => M.adviceWithMethods(R.cardAdvice(c, s, positions, opts), c, s, positions, opts);
   }
   const soldText = a => `${String(+a.listSold.toFixed(1)).replace(".", ",")}/h${a.listShare == null ? "" : ` · ${Math.round(a.listShare * 100)} % säljs`}`;
   function adviceHtml(a, tooFew) {

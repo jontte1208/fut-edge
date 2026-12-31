@@ -1094,7 +1094,7 @@
     const old = pages || {};
     const merge = (gg, r) => {
       const newer = gg && gg.bin && salesTime(gg) >= r.salesTs ? gg : null;
-      return { ...(gg && now - gg.ts < PAGE_MAX_H * HOUR ? gg : { ts: r.salesTs }), ...r,
+      return { ...(gg && now - gg.ts < PAGE_MAX_H * HOUR ? gg : { ts: r.salesTs, ...(gg && gg.fails && { fails: gg.fails, failsTs: gg.failsTs }) }), ...r,
         ...(newer && { salesTs: salesTime(newer), sph: newer.sph, salesMedian: newer.salesMedian, salesCount: newer.salesCount, bin: newer.bin, soldHours: newer.soldHours, unsold: null }),
         ceiling: Math.min(r.ceiling, (newer && newer.ceiling) || Infinity) };
     };
@@ -1125,17 +1125,20 @@
   const seenWait = (seen, c, now) => (seen.sales ? notYet(c, seen.sell, pricedTime(seen), now) : null);
   const seenBuyNow = (seen, price, c, now) => price <= seen.buyMax && !seenWait(seen, c, now) && (seen.verdict === "KOP" || (seen.verdict === "BEVAKA" && seen.price > seen.buyMax));
 
+  // Så länge kortet får ligga innan priset sänks. Metoderna i methods.js sparar en egen tid (holdH).
+  const holdHours = p => p.holdH ?? SELL_WITHIN_H;
   // lowerTo: priset kortet ska sänkas till nu. Saknas när listningen ska ligga kvar.
   function passStatus(p, price, events, regimeState, now) {
-    const hours = (now - p.buyTs) / HOUR, ev = nextEvent(events, now), late = hours >= SELL_WITHIN_H;
+    const within = holdHours(p), hard = Math.max(PASS_HARD_H, within);
+    const hours = (now - p.buyTs) / HOUR, ev = nextEvent(events, now), late = hours >= within;
     const hold = { level: "HÅLL", reasons: ["Inget att göra – låt listningen ligga"] };
     if (!price) return late ? { level: "VARNING", reasons: ["Inget aktuellt pris för kortet"] } : hold;
     const lower = (level, why, to) => (to < p.targetSell ? { level, reasons: [`${why} – sänk till ${to}`], lowerTo: to } : hold);
     if (ev && ev.ts - now <= 3 * HOUR) return lower("SÄLJ", `${ev.label} släpps om ${Math.round((ev.ts - now) / 60000)} min`, price);
-    if (hours >= PASS_HARD_H) return lower("SÄLJ", `Inte sålt på ${PASS_HARD_H} h`, price);
+    if (hours >= hard) return lower("SÄLJ", `Inte sålt på ${hard} h`, price);
     const even = Math.max(price, breakEven(p.buyPrice));
     if (regimeState === "MARKET CRASH") return lower("VARNING", "Marknadskrasch", even);
-    return late ? lower("VARNING", `Inte sålt på ${SELL_WITHIN_H} h`, even) : hold;
+    return late ? lower("VARNING", `Inte sålt på ${within} h`, even) : hold;
   }
 
   // Väntande kort visas bara när köpgränsen är rimlig att nå. Prishistorik 27–29 dec 2026, andel som nådde gränsen
@@ -1224,7 +1227,7 @@
     const mine = (positions || []).filter(p => p.strategy === "pass"), pages = opts.pageVerdicts || {};
     const urgency = { "SÄLJ": 2, "VARNING": 1, "HÅLL": 0 };
     const open = mine.filter(p => !p.sellPrice)
-      .map(p => ({ p, hoursLeft: SELL_WITHIN_H - (now - p.buyTs) / HOUR, ...positionStatus(p, byId.get(String(p.eaId)), opts.events, opts.regime, now) }))
+      .map(p => ({ p, hoursLeft: holdHours(p) - (now - p.buyTs) / HOUR, ...positionStatus(p, byId.get(String(p.eaId)), opts.events, opts.regime, now) }))
       .sort((a, b) => urgency[b.level] - urgency[a.level] || a.p.buyTs - b.p.buyTs);
     const sold = mine.filter(p => p.sellPrice && now - p.sellTs <= PASS_SOLD_H * HOUR);
     const paused = pauseReason(opts, now), copies = id => openCopies(positions, id);
@@ -1280,7 +1283,7 @@
   function adviceInput(d, saved, now) {
     const s = withDefaults(saved.settings);
     return { s, positions: saved.positions, opts: { now, fbPrices: saved.futbinPrices, pop: saved.futbinPopular, genTs: d.generated_at, events: d.events,
-      window: d.window, regime: marketState(d.regime, saved.futbinMarket, s, now).state, stale: (now / 1000 - d.last_snapshot) / 60 > s.staleMinutes,
+      window: d.window, regime: marketState(d.regime, saved.futbinMarket, s, now).state, m24: d.regime ? d.regime.m24 : null, stale: (now / 1000 - d.last_snapshot) / 60 > s.staleMinutes,
       pageVerdicts: withFutbinSales(saved.pageVerdicts, saved.futbinSales, now) } };
   }
 
@@ -1332,7 +1335,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, lazyPlan, pagePlan, salesCap, oddPrice, buyIdeas, ideaFor, dipShare, tierPlan, isPopular, ideaRank, nearRelease, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, pageRecord, futbinSales, withFutbinSales, soldShare, pageCap, sellCeiling, seenVerdict, seenPrice, seenBuyNow, seenWait, hitsPerHour, pageVerdict, passView, cardAdvice, radarRisk, snipeRisk, topFlips, SAVED, adviceInput, withLivePrices, liveOrNull, freshSales, marketState, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, lazyPlan, pagePlan, salesCap, oddPrice, buyIdeas, ideaFor, dipShare, tierPlan, isPopular, ideaRank, nearRelease, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, pageRecord, futbinSales, withFutbinSales, soldShare, pageCap, sellCeiling, seenVerdict, seenPrice, seenBuyNow, seenWait, hitsPerHour, pageVerdict, passView, pauseReason, openCopies, steadyPrice, marketLimit, soldAt, cardAdvice, radarRisk, snipeRisk, topFlips, SAVED, adviceInput, withLivePrices, liveOrNull, freshSales, marketState, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg, futbinSalesUrl,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

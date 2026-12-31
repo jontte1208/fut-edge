@@ -201,7 +201,7 @@ async function panel(card, { live = {}, page = "/27/player/25236/test", body: ht
     storage: { local: { get: async def => ({ ...def, ...Object.fromEntries(Object.keys(def).filter(k => k in mem).map(k => [k, mem[k]])) }), set: async o => { Object.assign(mem, o); } } } };
   Object.defineProperty(w.navigator, "locks", { value: { request: async (name, fn) => fn() } });
   w.setInterval = () => 0;
-  for (const f of ["lib", "store", "analysis", "flips", "futbin-parse", "futbin"]) w.eval(fs.readFileSync(path.join(__dirname, "../extension", f + ".js"), "utf8"));
+  for (const f of ["lib", "methods", "store", "analysis", "flips", "futbin-parse", "futbin"]) w.eval(fs.readFileSync(path.join(__dirname, "../extension", f + ".js"), "utf8"));
   const root = [...w.document.documentElement.children].find(e => e.shadowRoot).shadowRoot;
   root.querySelector(".fab").click();
   await new Promise(done => setTimeout(done, 50));

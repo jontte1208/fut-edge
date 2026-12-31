@@ -1,0 +1,123 @@
+// Tester för extension/methods.js (node tests/test_methods.js)
+const assert = require("assert");
+const R = require("../extension/lib.js"), M = require("../extension/methods.js");
+
+let n = 0;
+const t = (name, fn) => { fn(); n++; };
+const now = Date.now(), s = R.withDefaults({});
+const card = (o = {}) => ({ id: 1, name: "Test", rating: 88, rarity: "Rare", hours: 100, ch: {}, flags: [], vol: 3, liq: 0.7, trend: 0, ...o });
+const cheap = card({ price: 20000, prev: 20000, med3: 21250, med24: 21250, peak3h: 23000 });
+const dear = card({ id: 2, price: 400000, prev: 400000, med3: 402000, med24: 430000, peak3h: 440000, liq: 0.4 });
+const rare = card({ id: 3, price: 1200000, prev: 1200000, med3: 1200000, med24: 1250000, peak3h: 1260000, liq: 0.2 });
+const calm = { now, genTs: (now - 60000) / 1000, regime: "STABLE", m24: 0, events: [] };
+const lists = (cards, opts, positions = []) => M.lists(cards, s, positions, { ...calm, ...opts });
+const ids = l => [l.volume, l.dips, l.bids].map(rows => rows.map(r => r.c.id));
+
+t("varje kort hamnar i rätt lista med pris, netto och ett dygns tid", () => {
+  const l = lists([cheap, dear, rare]);
+  assert.deepStrictEqual(ids(l), [[1], [2], [3]]);
+  const [v, d, b] = [l.volume[0], l.dips[0], l.bids[0]];
+  assert.deepStrictEqual([v.buyMax, v.sell, v.net], [20000, 22500, R.netProfit(20000, 22500)]);    // tak 6 % över normalpriset
+  assert.deepStrictEqual([d.buyMax, d.sell, d.buyNow], [400000, 430000, true]);
+  assert.deepStrictEqual([b.sell, b.buyNow], [1250000, false]);
+  assert.ok(b.buyMax < b.m && b.net / b.buyMax >= 0.0499 && b.net / b.buyMax < 0.052, String(b.net / b.buyMax));
+  assert.ok([v, d, b].every(r => r.holdH === 24));
+});
+
+t("paus när marknaden faller, är orolig eller okänd, och före släpp", () => {
+  for (const [opts, why] of [[{ m24: -1.1 }, "marknaden faller"], [{ m24: null }, "okänd marknad"], [{ regime: "VOLATILE" }, "orolig marknad"],
+    [{ events: [{ at: new Date(now + 5 * 3600000).toISOString() }] }, "paus vid släpp"], [{ stale: true }, "datan är för gammal"]]) {
+    const l = lists([cheap, dear, rare], opts);
+    assert.strictEqual(l.paused, why);
+    assert.deepStrictEqual(ids(l), [[], [], []]);
+  }
+  assert.strictEqual(lists([cheap], { m24: -1 }).paused, null);
+});
+
+t("kort som faller, saknar trend eller är opålitliga kommer inte med", () => {
+  assert.deepStrictEqual(ids(lists([{ ...cheap, trend: -7 }, { ...dear, trend: -4 }, { ...rare, trend: -7 }])), [[], [], []]);
+  assert.deepStrictEqual(ids(lists([{ ...dear, trend: null }, { ...rare, trend: null }])), [[], [], []]);
+  for (const bad of [{ holo: "x" }, { in_packs: true }, { flags: ["PRISHOPP"] }, { hours: 5 }, { vol: 9 }, { ch: { "6h": -20 } }, { name: "" }])
+    assert.deepStrictEqual(ids(lists([cheap, dear, rare].map(c => ({ ...c, ...bad })))), [[], [], []], JSON.stringify(bad));
+});
+
+t("en enda billig listning räcker inte: priset ska ha hållit i två mätningar", () => {
+  assert.deepStrictEqual(ids(lists([{ ...cheap, prev: 21500 }, { ...dear, prev: 425000 }])), [[], [], []]);
+});
+
+t("taket följer budgeten", () => {
+  assert.deepStrictEqual([M.dipMaxPrice(s), M.bidMaxPrice(s)], [500000, 1500000]);
+  const small = { ...s, budget: 1000000 };
+  const l = M.lists([cheap, dear, rare], small, [], calm);
+  assert.deepStrictEqual(ids(l), [[1], [], []]);
+});
+
+t("riktiga sälj sänker listpriset, och kortet försvinner när vinsten tar slut", () => {
+  const page = ceiling => ({ 1: { ts: now, salesTs: now, sph: 12, bin: Array(24).fill(21000), soldHours: 2, ceiling } });
+  assert.strictEqual(lists([cheap], { pageVerdicts: page(22300) }).volume[0].sell, 22250);
+  assert.strictEqual(lists([cheap], { pageVerdicts: page(21500) }).volume.length, 0);      // 425 netto räcker inte
+});
+
+t("sidan får avråda för liten vinst, men inte av andra skäl", () => {
+  const seen = (id, price, fails) => ({ [id]: { ts: now, verdict: "AVSTA", buyMax: 1000, sell: 2000, price, ...(fails && { fails, failsTs: now }) } });
+  assert.strictEqual(lists([cheap], { pageVerdicts: seen(1, 20000, ["Marginal"]) }).volume.length, 1);
+  assert.strictEqual(lists([cheap], { pageVerdicts: seen(1, 20000, ["Marginal", "Trend"]) }).volume.length, 0);
+  assert.strictEqual(lists([cheap], { pageVerdicts: seen(1, 20000, ["Säljer"]) }).volume.length, 0);
+  assert.strictEqual(lists([rare], { pageVerdicts: seen(3, 1200000, ["Säljer", "Marginal"]) }).bids.length, 1);   // dyra kort säljs alltid sällan
+  assert.strictEqual(lists([dear], { pageVerdicts: { 2: { fails: ["Korttyp"], failsTs: now - 60000 } } }).dips.length, 0);   // sidan saknade graf och sälj
+  assert.strictEqual(lists([cheap], { pageVerdicts: seen(1, 20000, undefined) }).volume.length, 0);               // sparat av en äldre version
+});
+
+t("kort som passar i Lazy eller Pass får bara de priserna", () => {
+  const lazy = { ...cheap, price: 20000, prev: 20000, med3: 22500, med24: 22500, peak3h: 26000 };
+  assert.strictEqual(R.cardAdvice(lazy, s, [], calm).from, "Lazy");
+  assert.deepStrictEqual(ids(lists([lazy])), [[], [], []]);
+  const more = Array.from({ length: 15 }, (_, i) => ({ ...lazy, id: 10 + i, price: 50000, prev: 50000, med3: 58000, med24: 58000, peak3h: 65000 }));
+  assert.strictEqual(lists([...more, lazy]).volume.length, 0);      // får inte plats bland Lazy-raderna, men är ändå ett Lazy-kort
+});
+
+t("skälen från kortets sida finns kvar när FUTBIN-sälj läggs till", () => {
+  const sales = { 2: { salesTs: now, bin: [430000], unsold: [], soldHours: 3, sph: 1, salesCount: 5, ceiling: 430000 } };
+  const pages = R.withFutbinSales({ 2: { fails: ["Korttyp"], failsTs: now } }, sales, now);
+  assert.strictEqual(lists([dear], { pageVerdicts: pages }).dips.length, 0);
+  assert.strictEqual(lists([dear], { pageVerdicts: R.withFutbinSales({}, sales, now) }).dips.length, 1);
+});
+
+t("ett kort som dippat får inget bud, och ett Pass-kort du har tre av byter inte lista", () => {
+  const both = { ...dear, price: 900000, prev: 900000, med3: 910000, med24: 970000, peak3h: 980000 }, rich = { ...s, budget: 8000000 };
+  assert.deepStrictEqual(ids(M.lists([both], rich, [], calm)), [[], [2], []]);
+  assert.strictEqual(M.lists([{ ...both, trend: -5 }], rich, [], calm).bids.length, 1);
+  const lazy = { ...cheap, med3: 22500, med24: 22500, peak3h: 26000 }, own = [{ eaId: 1, qty: 3, strategy: "pass", buyPrice: 1, buyTs: now }];
+  assert.deepStrictEqual(ids(lists([lazy], {}, own)), [[], [], []]);
+});
+
+t("dippens köpgräns ryms i taket", () => {
+  assert.strictEqual(lists([{ ...dear, price: 498000, prev: 504000, med3: 505000, med24: 540000, peak3h: 545000 }]).dips.length, 0);
+});
+
+t("egna kopior: fem av de billiga, ett av de dyra", () => {
+  const own = (id, qty) => [{ eaId: id, qty, strategy: "pass", buyPrice: 1, buyTs: now }];
+  assert.strictEqual(lists([cheap], {}, own(1, 4)).volume[0].have, 4);
+  assert.strictEqual(lists([cheap], {}, own(1, 5)).volume.length, 0);
+  assert.strictEqual(lists([dear], {}, own(2, 1)).dips.length, 0);
+});
+
+t("beskedet på kortets sida följer listorna, men byter aldrig ut ett köp", () => {
+  const no = { verdict: "AVSTA", reason: "x" }, ask = (c, opts) => M.adviceWithMethods(no, c, s, [], { ...calm, ...opts });
+  assert.deepStrictEqual([ask(cheap).verdict, ask(dear).verdict, ask(rare).verdict], ["KOP", "KOP", "BEVAKA"]);
+  assert.match(ask(rare).reason, /Bjud högst/);
+  assert.strictEqual(ask(cheap, { m24: -5 }), no);
+  const buy = { verdict: "KOP" };
+  assert.strictEqual(M.adviceWithMethods(buy, cheap, s, [], calm), buy);
+});
+
+t("ett loggat köp får ligga ett dygn innan priset sänks", () => {
+  const pos = h => ({ id: "a", eaId: 1, name: "Test", strategy: "pass", holdH: 24, qty: 1, buyPrice: 20000, targetSell: 22250, buyTs: now - h * 3600000 });
+  const at = p => R.positionStatus(p, { ...cheap, price: 20250 }, [], "STABLE", now);
+  assert.strictEqual(at(pos(13)).level, "HÅLL");
+  assert.deepStrictEqual([at(pos(25)).level, at(pos(25)).lowerTo], ["SÄLJ", 20250]);
+  const { holdH, ...usual } = pos(4);
+  assert.strictEqual(at(usual).level, "VARNING");
+});
+
+console.log(`methods: ${n} tester OK`);

@@ -21,7 +21,7 @@ async function radarTab(record) {
   w.fetch = async () => ({ ok: true, status: 200, json: async () => structuredClone(data) });
   w.setInterval = () => 0;
   w.scrollTo = () => {};
-  for (const f of ["lib.js", "store.js", "dashboard.js"]) w.eval(read(f));
+  for (const f of ["lib.js", "methods.js", "store.js", "dashboard.js"]) w.eval(read(f));
   await new Promise(done => setTimeout(done, 50));
   const row = w.document.querySelector('tr[data-id="1"]');
   assert.ok(row, "kortet ska synas i Radar-fliken");
@@ -30,6 +30,18 @@ async function radarTab(record) {
   const details = w.document.querySelector("#main").textContent;
   w.close();
   return { rowText, details };
+}
+
+// Texten i en flik med de här korten.
+async function tab(hash, cards, m24) {
+  const dom = new JSDOM(read("dashboard.html").replace(/<script[^>]*><\/script>/g, ""), { url: "https://x.test/#" + hash, runScripts: "outside-only" }), w = dom.window;
+  w.fetch = async () => ({ ok: true, status: 200, json: async () => structuredClone({ ...data, regime: { state: "STABLE", m24 }, cards }) });
+  w.setInterval = () => 0;
+  for (const f of ["lib.js", "methods.js", "store.js", "dashboard.js"]) w.eval(read(f));
+  await new Promise(done => setTimeout(done, 50));
+  const text = w.document.querySelector("#main").textContent.replace(/\s+/g, " ");
+  w.close();
+  return text;
 }
 
 (async () => {
@@ -41,5 +53,14 @@ async function radarTab(record) {
 
   const withVerdict = await radarTab({ ...sales, verdict: "KOP", buyMax: 48000, sell: 53000, basis: "graf + försäljningar", reason: "" });
   for (const text of Object.values(withVerdict)) assert.match(text, /FUT\.GG: BRA KÖP ≤ 48\s000 → 53\s000 \(1 min\)/);
-  console.log("dashboard: 2 tester OK");
+  // Metoderna i methods.js: billiga kort i fliken Lazy, dippar och bud i fliken Dyra kort
+  const live = o => ({ ...card, peak3h: o.med24, prev: o.price, med3: o.med24, flags: [], ...o });
+  const cards = [live({ id: 1, name: "Billig", price: 20000, med24: 22500 }), live({ id: 2, name: "Dippad", price: 400000, med3: 402000, med24: 430000 }), live({ id: 3, name: "Budkort", price: 1200000, med24: 1250000 })];
+  const lazy = await tab("lazy", cards, 0), big = await tab("big", cards, 0), stopped = await tab("big", cards, -5);
+  assert.match(lazy, /Många billiga kort 1 kort.*Billig/);
+  assert.match(big, /Dyra dippar 1 kort.*Dippad.*Bud på dyra kort 1 kort.*Budkort/);
+  assert.match(big, /Köp nu från 1.200.000, budet är \d+ % under/);
+  assert.ok(!/Dippad|Budkort/.test(stopped) && /Marknaden har fallit senaste dygnet/.test(stopped), stopped);
+  for (const text of [lazy, big, stopped]) assert.ok(!/undefined|NaN/.test(text), text);
+  console.log("dashboard: 3 tester OK");
 })().catch(e => { console.error(e); process.exit(1); });

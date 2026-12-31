@@ -1,7 +1,7 @@
 // FC27 Trading Radar – dashboard (tillägget och mobilsidan).
 (() => {
   "use strict";
-  const R = self.Radar, Store = self.RadarStore, fetchData = self.RadarFetch;
+  const R = self.Radar, M = self.RadarMethods, Store = self.RadarStore, fetchData = self.RadarFetch;
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = n => (n == null || Number.isNaN(+n) ? "–" : Math.round(n).toLocaleString("sv-SE"));
@@ -213,7 +213,9 @@
     if (!v) return "";
     const page = pages()[id];
     if (v.sales && page && page.salesTs > v.ts) return "";      // nyare sälj från FUTBIN: priserna gäller inte längre
-    const wait = v.verdict === "KOP" ? R.seenWait(v, S.data.cards.find(c => String(c.id) === String(id)), now()) : null;
+    const c = S.data.cards.find(x => String(x.id) === String(id)), opts = { ...ideaOpts(), stale: stale() };
+    if (c && M.adviceWithMethods(R.cardAdvice(c, S.settings, S.positions, opts), c, S.settings, S.positions, opts).method) return "";      // priserna står i Lazy eller Dyra kort
+    const wait = v.verdict === "KOP" ? R.seenWait(v, c, now()) : null;
     const [t, cls] = PV[wait ? "BEVAKA" : v.verdict] || [v.verdict, "mut"];
     return `<br><span class="${cls}" title="${esc(wait || v.reason || "")}">FUT.GG: ${t} ≤ ${fmt(v.buyMax)} → ${fmt(v.sell)} (${Math.round((now() - v.ts) / 60000)} min)</span>`;
   }
@@ -456,10 +458,11 @@
   }
 
   // ---------------------------------------------------------- pass
-  const ideaOpts = () => ({ now: now(), nameOf, fbPrices: S.futbinPrices, genTs: S.data.generated_at, pageVerdicts: pages(), pop: S.pop, regime: regime().state, events: S.data.events, window: S.data.window });
+  const ideaOpts = () => ({ now: now(), nameOf, fbPrices: S.futbinPrices, genTs: S.data.generated_at, pageVerdicts: pages(), pop: S.pop, regime: regime().state, m24: regime().m24, events: S.data.events, window: S.data.window });
   const hoursText = h => { const m = Math.round(h * 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
   const PASS_PAUSED = { "orolig marknad": "Marknaden är orolig. Köp inget nu, sälj det du har ute.", "paus vid släpp": "Paus runt ett nytt släpp, från 24 timmar före till 6 timmar efter. Köp inget nu, sälj det du har ute.",
     "datan är för gammal": "Priserna är för gamla. Vänta på en ny mätning innan du köper." };
+  const METHOD_PAUSED = { ...PASS_PAUSED, "marknaden faller": "Marknaden har fallit senaste dygnet. Köp inget nu: då säljs fler kort med förlust.", "okänd marknad": "Marknadens rörelse senaste dygnet är okänd. Köp inget nu." };
   const cardLink = c => (c.url ? ` · <a href="${esc(c.url)}" target="_blank">FUT.GG</a>` : "");
   const tbl = (head, rows) => `<div class="tw"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
   // Hur ofta kortet faktiskt säljs för listpriset eller mer. Bara när du öppnat kortet på FUTBIN eller FUT.GG.
@@ -511,7 +514,7 @@
     const price = R.parseCoins(answer);
     if (!price || price < r.buyMax / 2) { alert("Skriv hela priset, till exempel 54500."); return false; }
     const base = { id: "p" + now(), eaId: r.c.id, name: r.name, rating: r.c.rating, group: r.c.group, qty: 1, buyPrice: price, targetSell: r.sell, buyTs: now() };
-    S.positions = [...S.positions, r.tier ? { ...base, strategy: "pass" } : { ...base, strategy: "idea", exitPrice: roundDownSafe(price * 0.95) }];
+    S.positions = [...S.positions, r.tier ? { ...base, strategy: "pass", ...(r.holdH ? { holdH: r.holdH } : {}) } : { ...base, strategy: "idea", exitPrice: roundDownSafe(price * 0.95) }];
     await save("positions", S.positions);
     return true;
   }
@@ -665,14 +668,39 @@
   // ---------------------------------------------------------- lazy selling
   function viewLazy() {
     const { paused, buys } = R.lazyList(S.data.cards, S.settings, S.positions, { ...ideaOpts(), stale: stale() });
-    S.lazyBuys = buys;
+    const many = M.lists(S.data.cards, S.settings, S.positions, { ...ideaOpts(), stale: stale() });
+    S.lazyBuys = buys; S.volumeBuys = many.volume;
     return banners() + `<div class="card"><h2>Lazy: köp direkt, snipa sedan fler <span class="mut">${buys.length} kort</span></h2>
       <div class="note">Sök kortet med <b class="pos">Köp ≤</b> som max Köp nu, köp det billigaste och lista på <b style="color:#60a5fa">Lista på</b>. Börja överst. Vill du ha fler av samma kort: byt max Köp nu till <b>snipa</b>-priset och sök några minuter. Tryck Köpt, så säger fliken Pass till när priset ska sänkas.</div></div>
       <div class="card">${paused ? `<div class="neg">${esc(PASS_PAUSED[paused])}</div>` : !buys.length ? '<div class="mut">Inget kort är tillräckligt billigt just nu. Listan uppdateras automatiskt.</div>' : buyTable(buys, "lbuy")}
-      <div class="note" style="margin-top:8px">Kort från 10 000 som säljs ofta, ligger under normalpriset och ger minst ${fmt(S.settings.bidMinNet)} netto. Störst rabatt överst. Köp ≤ följer marknadspriset. ${Store.inExtension ? "<b>Öppna FUTBIN-länken innan du köper</b> (fliken Market eller Sales): då kollas listpriset mot riktiga försäljningar senaste 3 timmarna, och kortet försvinner om det inte säljs så högt. <b>Sålda/h</b> är hur många som säljs för listpriset eller mer, <b>% säljs</b> hur stor andel av auktionerna på den nivån som går. FUT.GG fungerar också, men visar inte osålda kort." : ""}</div></div>`;
+      <div class="note" style="margin-top:8px">Kort från 10 000 som säljs ofta, ligger under normalpriset och ger minst ${fmt(S.settings.bidMinNet)} netto. Störst rabatt överst. Köp ≤ följer marknadspriset. ${Store.inExtension ? "<b>Öppna FUTBIN-länken innan du köper</b> (fliken Market eller Sales): då kollas listpriset mot riktiga försäljningar senaste 3 timmarna, och kortet försvinner om det inte säljs så högt. <b>Sålda/h</b> är hur många som säljs för listpriset eller mer, <b>% säljs</b> hur stor andel av auktionerna på den nivån som går. FUT.GG fungerar också, men visar inte osålda kort." : ""}</div></div>
+      <div class="card"><h2>Många billiga kort <span class="mut">${S.volumeBuys.length} kort</span></h2>
+      ${many.paused ? `<div class="neg">${esc(METHOD_PAUSED[many.paused])}</div>` : !S.volumeBuys.length ? '<div class="mut">Inget kort passar just nu. Listan uppdateras automatiskt.</div>' : buyTable(S.volumeBuys, "vbuy")}
+      <div class="note" style="margin-top:8px">Kort på ${fmt(M.VOLUME.min)}–${fmt(M.VOLUME.max)} med liten vinst, från ${fmt(M.VOLUME.net)} netto per kort. Köp högst ${M.VOLUME.copies} av samma, lista direkt och lista om i upp till ${M.HOLD_H} timmar. Vinsten kommer av antalet, så fyll dina platser med Lazy-korten ovanför först.</div></div>`;
   }
   function bindLazy() {
+    document.querySelectorAll("[data-vbuy]").forEach(el => el.onclick = async () => { if (await logBuy(S.volumeBuys[+el.dataset.vbuy])) render(); });
     document.querySelectorAll("[data-lbuy]").forEach(el => el.onclick = async () => { if (await logBuy(S.lazyBuys[+el.dataset.lbuy])) render(); });
+  }
+
+  // ---------------------------------------------------------- dyra kort: dippar och bud
+  function viewBig() {
+    const { paused, dips, bids } = M.lists(S.data.cards, S.settings, S.positions, { ...ideaOpts(), stale: stale() });
+    S.dipBuys = dips; S.bidBuys = bids;
+    const stop = `<div class="neg">${esc(METHOD_PAUSED[paused])}</div>`, none = '<div class="mut">Inget kort passar just nu. Listan uppdateras automatiskt.</div>';
+    const bidTable = () => tbl('<th class="l">Spelare</th><th>Bjud högst</th><th>Lista på</th><th class="hide-m">Netto</th><th></th>',
+      bids.map((r, i) => `<tr><td class="l" style="white-space:normal"><b>${esc(r.name)}</b> ${r.c.rating || ""} <span class="mut">${esc(r.c.rarity || "")}</span><br><span class="mut">Köp nu från ${fmt(r.m)}, budet är ${Math.round(r.under * 100)} % under</span>${cardLink(r.c)} · <a href="${esc(fbSalesUrl(r.c))}" target="_blank">FUTBIN</a></td>
+        <td><b class="pos" data-copy="${r.buyMax}" style="cursor:pointer">${fmt(r.buyMax)}</b></td><td><b style="color:#60a5fa">${fmt(r.sell)}</b>${soldNote(r)}</td><td class="hide-m">${fmt(r.net)}</td>
+        <td><button class="btn pri" data-bbuy="${i}">Köpt</button></td></tr>`).join(""));
+    return banners() + `<div class="card"><h2>Dyra dippar <span class="mut">${dips.length} kort</span></h2>${paused ? stop : dips.length ? buyTable(dips, "dbuy") : none}
+      <div class="note" style="margin-top:8px">Kort från ${fmt(M.DIP.min)} som ligger minst ${M.DIP.under * 100} % under dygnets normalpris utan att falla på sikt. Köp ett, lista på normalpriset och låt ligga upp till ${M.HOLD_H} timmar. Taket är ${fmt(M.dipMaxPrice(S.settings))}: ett kort får ta högst ${M.DIP.budgetShare * 100} % av budgeten i Inställningar.</div></div>
+      <div class="card"><h2>Bud på dyra kort <span class="mut">${bids.length} kort</span></h2>${paused ? stop : bids.length ? bidTable() : none}
+      <div class="note" style="margin-top:8px">Kort från ${fmt(M.BID.min)}. Sök upp kortets auktioner i spelet, bjud nära slutet och gå aldrig över <b class="pos">Bjud högst</b>. Då ger kortet ca ${M.BID.roi * 100} % vinst efter skatt på normalpriset. De flesta bud förlorar, det är normalt. Taket är ${fmt(M.bidMaxPrice(S.settings))}: budgeten minus reserven i Inställningar.</div></div>`;
+  }
+  function bindBig() {
+    document.querySelectorAll("[data-dbuy]").forEach(el => el.onclick = async () => { if (await logBuy(S.dipBuys[+el.dataset.dbuy])) render(); });
+    document.querySelectorAll("[data-bbuy]").forEach(el => el.onclick = async () => { if (await logBuy(S.bidBuys[+el.dataset.bbuy])) render(); });
+    document.querySelectorAll("[data-copy]").forEach(el => el.onclick = () => { navigator.clipboard.writeText(el.dataset.copy); el.style.color = "#22c55e"; });
   }
 
   // ---------------------------------------------------------- populärt & marknad
@@ -960,7 +988,7 @@
   const tab = () => {
     const h = location.hash.slice(1);
     if (h.startsWith("card=")) return "radar";
-    return ["pass", "radar", "rebound", "ideas", "bids", "filters", "fodder", "lazy", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "pass";
+    return ["pass", "radar", "rebound", "ideas", "bids", "filters", "fodder", "lazy", "big", "popular", "watch", "portfolio", "paper", "settings", "market"].includes(h) ? (h === "market" ? "popular" : h) : "pass";
   };
   let lastTab = null;
   async function render() {
@@ -977,6 +1005,7 @@
     if (t === "rebound") { main.innerHTML = viewRadar(true); bindFilters(); bindTable(); bindDetail(); }
     if (t === "bids") { main.innerHTML = viewBids(); bindBids(); }
     if (t === "lazy") { main.innerHTML = viewLazy(); bindLazy(); }
+    if (t === "big") { main.innerHTML = viewBig(); bindBig(); }
     if (t === "filters") { main.innerHTML = viewFilters(); bindFilterTab(); }
     if (t === "ideas") { main.innerHTML = viewIdeas(); bindIdeas(); }
     if (t === "fodder") { main.innerHTML = viewFodder(); bindFodder(); }

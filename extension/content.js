@@ -4,7 +4,7 @@
 (() => {
   // Efter en uppdatering av tillägget slutar gamla flikar prata med det: stäng av tyst.
   const alive = () => { try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; } };
-  const FE = self.FutEdge, R = self.Radar, F = self.RadarFlips, { esc } = F, fmt = FE.fmt;
+  const FE = self.FutEdge, R = self.Radar, M = self.RadarMethods, F = self.RadarFlips, { esc } = F, fmt = FE.fmt;
   const V = { KOP: ["BRA KÖP", "#22c55e", "#052e16"], BEVAKA: ["BEVAKA", "#eab308", "#2a2205"],
     AVSTA: ["AVSTÅ", "#ef4444", "#2c0b0e"], OKAND: ["LÄSER…", "#94a3b8", "#1e293b"],
     KOLLA_GRAF: ["KOLLA GRAF", "#38bdf8", "#082f49"], VANTA: ["VÄNTA", "#94a3b8", "#1e293b"],
@@ -196,7 +196,7 @@
     judgedAt = Date.now();
     input = R.adviceInput(cards, saved, Date.now());
     const { s, positions, opts } = input;
-    advice = new Map(cards.cards.map(c => [String(c.id), R.cardAdvice(c, s, positions, opts)]));
+    advice = new Map(cards.cards.map(c => [String(c.id), M.adviceWithMethods(R.cardAdvice(c, s, positions, opts), c, s, positions, opts)]));
     flips = R.topFlips(cards.cards, s, positions, opts);
   }
 
@@ -229,6 +229,15 @@
     return parts.length ? `<div class="info"><span class="muted">Träffar:</span> ${parts.join(", ")}.</div>` : "";
   }
 
+  // Passar kortet i någon av metoderna i methods.js gäller den, räknad på samma underlag som listorna: det sparade för kortet (seen).
+  const failsOf = r => (r.checks || []).filter(x => x.status === "fail").map(x => x.label);
+  function withMethod(r, c, seen) {
+    if (!c) return r;
+    const { s, positions, opts } = input, at = Date.now(), own = { ...opts, now: at, pageVerdicts: R.withFutbinSales({ [c.id]: seen }, saved.futbinSales, at) };
+    const a = M.adviceWithMethods(R.cardAdvice(c, s, positions, own), c, s, positions, own);
+    return !a.method ? r : { ...r, ...a, plan: null, roi: Math.round(a.net / a.buyMax * 1000) / 10, breakEven: R.breakEven(a.buyMax), checks: (r.checks || []).filter(x => !M.OWN_PRICES.includes(x.label)) };
+  }
+
   // ---------------------------------------------------------- kortet du tittar på
   let showAll = false, lastHtml = "";
   function renderCard() {
@@ -253,9 +262,11 @@
       radar,
       minNet: input && input.s.bidMinNet,
     });
-    saveGraphVerdict(id, read, sa, salesAt, read.plan && page ? page.salesTs ?? page.ts : salesAt);     // utan listans krav, för de prövas igen när priset ändras
+    const pricedAt = read.plan && page ? page.salesTs ?? page.ts : salesAt;
+    const seen = saveGraphVerdict(id, read, sa, salesAt, pricedAt);     // utan listans krav, för de prövas igen när priset ändras
     const checked = R.pageVerdict(read, c, page, radar && radar.risk, at, salesAt);
-    const r = tooOld && checked.verdict === "OKAND" ? { ...checked, reason: "Försäljningarna är för gamla. Ladda om sidan." } : checked;
+    const usual = tooOld && checked.verdict === "OKAND" ? { ...checked, reason: "Försäljningarna är för gamla. Ladda om sidan." } : checked;
+    const r = withMethod(usual, c, seen);
     const [vt, vc, vb] = V[r.verdict] || V.OKAND;
     let html = `<div class="verdict" style="background:${vb};border:1px solid ${vc}55">
       <div class="v" style="color:${vc}">${vt}</div><div class="r">${esc(r.reason)}</div></div>`;
@@ -289,20 +300,26 @@
   }
 
   // Sparar beskedet från sidans graf så att dashboarden kan visa det.
-  let lastSaved = "";
+  let lastSaved = "", lastFails = "";
+  const FAILS_SAVE_MS = 30 * 60000;     // skälen att avstå sparas om så ofta medan sidan är öppen, så att listorna inte glömmer dem
+  // Returnerar det som är sparat för kortet. Oförändrat innehåll behåller tiden då det lästes, så att radarns nyare pris gäller.
   const setSeen = v => { saved = { ...saved, pageVerdicts: v }; judge(); renderFlips(); };
   function saveGraphVerdict(id, r, sa, salesAt, pricedAt) {
-    const record = R.pageRecord(r, sa, Date.now(), salesAt, pricedAt);
-    if (!record) return;
-    const key = [id, record.verdict, record.buyMax, record.sell, record.price, record.salesCount, record.sph, record.salesTs, record.pricedTs, record.tier, record.sales].join(":");
-    if (key === lastSaved || !alive()) return;
-    lastSaved = key;
+    const now = Date.now(), fails = failsOf(r), page = R.pageRecord(r, sa, now, salesAt, pricedAt) || {};
+    const old = saved.pageVerdicts[id] || {};
+    if (!r.sell && !page.ts) return old;      // sidan gav inget underlag: skälen från förra gången gäller
+    const key = [id, page.verdict, page.buyMax, page.sell, page.price, page.salesCount, page.sph, page.salesTs, page.pricedTs, page.tier, page.sales].join(":");
+    const failsKey = [id, fails, Math.floor(now / FAILS_SAVE_MS)].join(":");
+    if ((key === lastSaved && failsKey === lastFails) || !alive()) return old;
+    const record = { ...(key === lastSaved ? {} : page), fails, failsTs: now };
+    lastSaved = key; lastFails = failsKey;
     chrome.storage.local.get({ pageVerdicts: {} }).then(({ pageVerdicts }) => {
       pageVerdicts[id] = { ...pageVerdicts[id], ...record };
       setSeen(pageVerdicts);
-      for (const k of Object.keys(pageVerdicts)) if (Date.now() - pageVerdicts[k].ts > 2 * 86400000) delete pageVerdicts[k];
+      for (const k of Object.keys(pageVerdicts)) if (Date.now() - (pageVerdicts[k].ts ?? pageVerdicts[k].failsTs) > 2 * 86400000) delete pageVerdicts[k];
       chrome.storage.local.set({ pageVerdicts });
     });
+    return { ...old, ...record };
   }
 
   // ---------------------------------------------------------- bästa korten just nu
@@ -322,7 +339,7 @@
     for (const { a, id } of tiles()) {
       const v = advice.get(id), buy = v && !v.risk && F.BUY[v.verdict], old = a.querySelector(".fe-tag");
       if (!buy) { if (old) old.remove(); continue; }
-      const [label, color, back] = buy, text = `${R.isPopular(byId.get(id)) ? "★ " : ""}${label} ≤ ${fmt(v.buyMax)}`;
+      const [verb, color, back] = buy, label = v.method === "bid" ? "BUD" : verb, text = `${R.isPopular(byId.get(id)) ? "★ " : ""}${label} ≤ ${fmt(v.buyMax)}`;
       if (old && old.textContent === text) continue;
       const tag = old || document.createElement("span");
       if (!old) {

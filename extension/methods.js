@@ -1,0 +1,100 @@
+// Tre sätt att handla från EnaffCoins video (31 dec 2026), vid sidan av Lazy och Pass i lib.js:
+// många billiga kort med liten vinst (volume), dyra kort som dippat (dip) och maxbud på dyra kort (bid).
+//
+// Omspelat på prishistoriken 24–30 dec 2026. Listan gjordes var tredje timme, köp på nästa mätning, sålt först när lägsta
+// priset nådde listpriset, annars sålt till lägsta priset efter 24 h. Pauserna nedan var på:
+//   volume: 16 köp, 94 % sålda inom ett dygn, ca +650 per köp. Med minst 1 000 netto i stället för 500: bara 2 köp
+//   dip:    8 köp, alla sålda, ca +10 000 per köp. Med svagare trendkrav (−6 %) 13 köp och 15 % förluster
+//   bid:    201 bud (budget 8 miljoner, samma kort högst en gång per 12 h), 97 % sålda, ca 5 % vinst OM budet vinner. Hur ofta det vinner går inte att mäta
+// Det är få köp från en enda julvecka, och reglerna valdes på samma data. Räkna med sämre utfall framåt.
+// När marknaden fallit senaste dygnet förlorade dipparna 14 000–22 000 per köp, därav MIN_MARKET_24H.
+(function (root) {
+  "use strict";
+  const R = typeof module !== "undefined" && module.exports ? require("./lib.js") : root.Radar;
+  const HOLD_H = 24, MIN_HOURS = 12, MAX_VOL = 8, CRASH_6H = -16, RUSH_1H = 8, MIN_MARKET_24H = -1;
+  const VOLUME = { min: 10000, max: 30000, liq: 0.4, trend: -6, sellCap: 1.06, net: 500, rows: 15, copies: 5 };
+  const DIP = { min: 200000, max: 1000000, liq: 0.3, trend: -3, under: 0.05, roi: 0.01, rows: 10, budgetShare: 0.25 };
+  const BID = { min: 500000, trend: -6, roi: 0.05, maxUnder: 0.12, rows: 15 };
+  const FROM = { volume: "Lazy, många billiga", dip: "Dyra dippar", bid: "Bud" };
+
+  // Varför inget ska köpas, annars null. opts.m24: hur mycket marknaden rört sig senaste dygnet, i procent.
+  const pauseReason = (opts, now) => R.pauseReason(opts, now) || (opts.m24 == null ? "okänd marknad" : opts.m24 < MIN_MARKET_24H ? "marknaden faller" : null);
+
+  // Kortets sida avråder av ett skäl som gäller även här. Liten vinst och fel pris gör det inte, för priserna är egna.
+  // Dyra kort säljs alltid sällan.
+  const OWN_PRICES = ["Marginal", "Läge", "FUTBIN"], RARE = ["Säljer", "Konkurrens"];
+  const FAILS_MS = 2 * 3600000;
+  const blocked = (fails, price) => fails.some(f => !OWN_PRICES.includes(f) && !(price >= DIP.min && RARE.includes(f)));
+
+  // Kortets namn, pris nu och säljtak, eller null när kortet inte ska köpas.
+  function tradable(c, s, opts, now) {
+    const name = opts.nameOf ? opts.nameOf(c) : c.name, ch = c.ch || {};
+    if (!name || /^Kort #/.test(name) || !c.price || !c.med3 || !c.med24 || !c.peak3h || (c.hours || 0) < MIN_HOURS) return null;
+    if ((c.flags || []).length || c.holo || c.in_packs || (c.vol ?? 0) > MAX_VOL) return null;
+    if ((ch["6h"] ?? 0) <= CRASH_6H || (ch["1h"] ?? 0) >= RUSH_1H) return null;
+    const pv = (opts.pageVerdicts || {})[c.id], warned = pv && now - pv.failsTs < FAILS_MS ? pv.fails : null, seen = R.seenVerdict(pv, now), page = R.freshSales(pv, now);
+    const live = R.liveFor(c, opts.fbPrices, now, s.liveMaxMin, opts.genTs), latest = live ? live.price : c.price;
+    const m = seen ? R.seenPrice(seen, c, latest, opts.genTs) : latest;
+    // Kort sparade av en äldre version saknar skälen (fails): då räcker det att sidan avrådde.
+    if (R.oddPrice(c, m) === "far" || (warned ? blocked(warned, m) : seen && seen.verdict === "AVSTA")) return null;
+    return { name, m, page, steady: R.steadyPrice(c, m), cap: (page && page.ceiling) ?? Infinity };
+  }
+  const row = (tier, c, { name, m, page }, buyMax, sell, rest) => ({ tier, holdH: HOLD_H, c, name, m, buyMax, sell, net: R.netProfit(buyMax, sell),
+    ...R.soldAt(page, sell, buyMax), ...rest });
+
+  function volumeIdea(c, s, card) {
+    const { m, steady, cap } = card;
+    if (m < VOLUME.min || m > VOLUME.max || (c.liq ?? 0) < VOLUME.liq || (c.trend ?? 0) < VOLUME.trend || steady > c.med3) return null;
+    const sell = R.roundDown(Math.min(c.peak3h, c.med3 * VOLUME.sellCap, cap)), buyMax = R.marketLimit(c, m);
+    return R.netProfit(buyMax, sell) < VOLUME.net ? null : row("volume", c, card, buyMax, sell, { buyNow: true, under: 1 - steady / c.med3 });
+  }
+  const dipMaxPrice = s => Math.min(DIP.max, s.budget * DIP.budgetShare);
+  function dipIdea(c, s, card) {
+    const { m, steady, cap } = card, under = 1 - steady / c.med24;
+    if (m < DIP.min || m > DIP.max || (c.liq ?? 0) < DIP.liq || (c.trend ?? -Infinity) < DIP.trend || under < DIP.under) return null;
+    const sell = R.roundDown(Math.min(c.med24, cap)), buyMax = R.marketLimit(c, m);
+    return buyMax > dipMaxPrice(s) || R.netProfit(buyMax, sell) < buyMax * DIP.roi ? null : row("dip", c, card, buyMax, sell, { buyNow: true, under });
+  }
+  // Ett bud binder hela summan i ett kort, så taket är det som är kvar av budgeten efter reserven.
+  const bidMaxPrice = s => s.budget * (1 - s.reservePct / 100);
+  function bidIdea(c, s, card) {
+    const { m, cap } = card, sell = R.roundDown(Math.min(c.med24, c.peak3h, cap)), buyMax = R.maxBuyFor(sell, sell * 0.95 * BID.roi / (1 + BID.roi));
+    if (m < BID.min || buyMax > bidMaxPrice(s) || (c.trend ?? -Infinity) < BID.trend) return null;
+    // Över lägsta priset nu är budet meningslöst, och för långt under vinner det aldrig.
+    return !buyMax || buyMax >= m || buyMax < m * (1 - BID.maxUnder) ? null : row("bid", c, card, buyMax, sell, { buyNow: false, under: 1 - buyMax / m });
+  }
+
+  const deepest = (a, b) => b.under - a.under, closest = (a, b) => a.under - b.under;
+  // Passar kortet i Lazy, Pass eller Köpförslag gäller priserna där, så att ett kort aldrig får två olika besked.
+  // Radarns varningar (faller, låg säkerhetspoäng) stoppar inte: i omspelningen gav sådana kort lika bra utfall som de andra.
+  // Kopiorna du har räknas inte in: ett Pass-kort du har tre av ska inte dyka upp här i stället.
+  const free = (c, s, opts) => R.cardAdvice(c, s, [], opts).verdict === "AVSTA";
+  // Alla tre listorna. Dippar och volym: störst rabatt först. Bud: närmast lägsta priset först, för de vinner oftast.
+  function lists(cards, s, positions, opts = {}) {
+    const now = opts.now || Date.now(), paused = pauseReason(opts, now);
+    if (paused) return { paused, volume: [], dips: [], bids: [] };
+    const known = (cards || []).map(c => ({ c, card: tradable(c, s, opts, now) })).filter(x => x.card);
+    const list = (idea, order, rows, copies = 1) => known.map(({ c, card }) => idea(c, s, card)).filter(Boolean)
+      .map(r => ({ ...r, have: R.openCopies(positions, r.c.id) })).filter(r => r.have < copies && free(r.c, s, { ...opts, now })).sort(order).slice(0, rows);
+    const dipped = new Set(known.filter(({ c, card }) => dipIdea(c, s, card)).map(({ c }) => c.id));      // köp nu går före bud
+    return { paused: null, volume: list(volumeIdea, deepest, VOLUME.rows, VOLUME.copies), dips: list(dipIdea, deepest, DIP.rows), bids: list((c, ...rest) => (dipped.has(c.id) ? null : bidIdea(c, ...rest)), closest, BID.rows) };
+  }
+
+  const kr = n => n.toLocaleString("sv-SE");
+  const REASON = {
+    volume: r => `Billigt kort med liten vinst: köp flera för ${kr(r.buyMax)} eller mindre, lista direkt och låt ligga upp till ett dygn.`,
+    dip: r => `Har dippat ${Math.round(r.under * 100)} % under dygnets normalpris. Köp för ${kr(r.buyMax)} eller mindre och låt ligga upp till ett dygn.`,
+    bid: r => `Köp inte direkt. Bjud högst ${kr(r.buyMax)} på auktioner.`,
+  };
+  // Byter ett AVSTÅ från cardAdvice mot metoden kortet passar i, så att kortets sida säger samma sak som listorna.
+  function adviceWithMethods(advice, c, s, positions, opts = {}) {
+    if (advice.verdict !== "AVSTA") return advice;
+    const { volume, dips, bids } = lists([c], s, positions, opts), r = volume[0] || dips[0] || bids[0];
+    return !r ? advice : { verdict: r.buyNow ? "KOP" : "BEVAKA", price: r.m, buyMax: r.buyMax, sell: r.sell, net: r.net, hits: null, listSold: r.listSold, listShare: r.listShare,
+      reason: REASON[r.tier](r), risk: null, wait: null, from: FROM[r.tier], method: r.tier };
+  }
+
+  const api = { VOLUME, DIP, BID, HOLD_H, OWN_PRICES, pauseReason, lists, dipMaxPrice, bidMaxPrice, adviceWithMethods };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.RadarMethods = api;
+})(typeof self !== "undefined" ? self : this);
