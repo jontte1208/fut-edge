@@ -102,10 +102,12 @@
       const n = Number(m[1]), u = m[2].toLowerCase();
       const endsMin = u.startsWith("sec") ? 0 : u.startsWith("h") ? n * 60 : n;
       const nums = c.slice(1).map(FE.parsePrice).filter(Boolean);
-      return nums.length >= 2 ? { endsMin: endsMin - waited, startBid: nums[0], bin: nums[nums.length - 1] } : null;
+      return nums.length >= 2 ? { endsMin: endsMin - waited, inHours: u.startsWith("h"), startBid: nums[0], bin: nums[nums.length - 1] } : null;
     }).filter(x => x && x.endsMin >= 0);
   }
-  const BID_MAX_MIN = 3;      // bud på auktioner med längre tid kvar visas inte
+  // Auktionerna med sluttid, för dashboarden. Tomt när sidan inte visar några. "in 1 hour" är för grovt för att visa en tid.
+  const auctionTimes = now => readAuctions().filter(a => !a.inHours).map(a => ({ ends: now + Math.max(a.endsMin, 0.5) * 60000, start: a.startBid, bin: a.bin }));
+  const BID_MAX_MIN = M.BID.endsMin;      // bud på auktioner med längre tid kvar visas inte
   function bidTips(buyMax) {
     if (!buyMax) return "";
     const a = readAuctions();
@@ -267,7 +269,7 @@
     const pricedAt = read.plan && page ? page.salesTs ?? page.ts : salesAt;
     // Vunna bud räknas först när korten laddats, för innan dess går holokortets sälj inte att skilja ut.
     const bids = cards && sales.length && !tooOld ? (sa ? sa.bids : []) : null;
-    const seen = saveGraphVerdict(id, read, sa, salesAt, pricedAt, bids);     // utan listans krav, för de prövas igen när priset ändras
+    const seen = saveGraphVerdict(id, read, sa, salesAt, pricedAt, bids, sales.length ? auctionTimes(at) : null);     // utan listans krav, för de prövas igen när priset ändras
     const checked = R.pageVerdict(read, c, page, radar && radar.risk, at, salesAt);
     const usual = tooOld && checked.verdict === "OKAND" ? { ...checked, reason: "Försäljningarna är för gamla. Ladda om sidan." } : checked;
     const r = withMethod(usual, c, seen);
@@ -304,25 +306,30 @@
   }
 
   // Sparar beskedet från sidans graf så att dashboarden kan visa det.
-  let lastSaved = "", lastFails = "", lastBids = "";
+  let lastSaved = "", lastFails = "", lastBids = "", lastAuctions = "";
   const FAILS_SAVE_MS = 30 * 60000;     // skälen att avstå sparas om så ofta medan sidan är öppen, så att listorna inte glömmer dem
   // Returnerar det som är sparat för kortet. Oförändrat innehåll behåller tiden då det lästes, så att radarns nyare pris gäller.
   const setSeen = v => { saved = { ...saved, pageVerdicts: v }; judge(); renderFlips(); };
-  function saveGraphVerdict(id, r, sa, salesAt, pricedAt, bids) {
+  function saveGraphVerdict(id, r, sa, salesAt, pricedAt, bids, auctions) {
     const now = Date.now(), fails = failsOf(r), page = R.pageRecord(r, sa, now, salesAt, pricedAt) || {};
     const old = saved.pageVerdicts[id] || {};
     const empty = !r.sell && !page.ts;      // sidan gav inget underlag: skälen från förra gången gäller, men buden sparas
     const key = [id, page.verdict, page.buyMax, page.sell, page.price, page.salesCount, page.sph, page.salesTs, page.pricedTs, page.tier, page.sales].join(":");
     const failsKey = [id, fails, Math.floor(now / FAILS_SAVE_MS)].join(":");
     const bidsKey = [id, salesAt, bids].join(":"), newBids = !!bids && bidsKey !== lastBids, newPage = !empty && !(key === lastSaved && failsKey === lastFails);
-    if ((!newPage && !newBids) || !alive()) return old;
-    const record = { ...(newPage ? { ...(key === lastSaved ? {} : page), fails, failsTs: now } : {}), ...(newBids ? { bids, bidsTs: salesAt } : {}) };
+    // Tiderna räknas ned hela tiden, så de sparas bara om när en auktion har tillkommit eller slutat.
+    const auctionsKey = auctions && [id, ...auctions.map(a => a.start + "-" + a.bin)].join(":"), newAuctions = !!auctions && auctionsKey !== lastAuctions;
+    if ((!newPage && !newBids && !newAuctions) || !alive()) return old;
+    const record = { ...(newPage ? { ...(key === lastSaved ? {} : page), fails, failsTs: now } : {}), ...(newBids ? { bids, bidsTs: salesAt } : {}), ...(newAuctions ? { auctions, auctionsTs: salesAt } : {}) };
     if (newPage) { lastSaved = key; lastFails = failsKey; }
     if (newBids) lastBids = bidsKey;
+    if (newAuctions) lastAuctions = auctionsKey;
     chrome.storage.local.get({ pageVerdicts: {} }).then(({ pageVerdicts }) => {
-      pageVerdicts[id] = { ...pageVerdicts[id], ...record };
+      // En gammal öppen flik får inte ersätta auktioner som lästs senare i en annan.
+      const was = pageVerdicts[id] || {}, isOlder = newAuctions && (was.auctionsTs ?? 0) > salesAt;
+      pageVerdicts[id] = { ...was, ...record, ...(isOlder ? { auctions: was.auctions, auctionsTs: was.auctionsTs } : {}) };
       setSeen(pageVerdicts);
-      for (const [k, v] of Object.entries(pageVerdicts)) if (Date.now() - Math.max(v.ts ?? 0, v.failsTs ?? 0, v.bidsTs ?? 0) > 2 * 86400000) delete pageVerdicts[k];
+      for (const [k, v] of Object.entries(pageVerdicts)) if (Date.now() - Math.max(v.ts ?? 0, v.failsTs ?? 0, v.bidsTs ?? 0, v.auctionsTs ?? 0) > 2 * 86400000) delete pageVerdicts[k];
       chrome.storage.local.set({ pageVerdicts });
     });
     return { ...old, ...record };

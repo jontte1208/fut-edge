@@ -85,6 +85,7 @@ t("skälen och buden från kortets sida finns kvar när FUTBIN-sälj läggs till
   assert.strictEqual(lists([dear], { pageVerdicts: pages }).dips.length, 0);
   assert.strictEqual(lists([dear], { pageVerdicts: R.withFutbinSales({}, sales, now) }).dips.length, 1);
   assert.deepStrictEqual(R.withFutbinSales({ 2: { bids: [1], bidsTs: now } }, sales, now)[2].bids, [1]);
+  assert.deepStrictEqual(R.withFutbinSales({ 2: { auctions: [7], auctionsTs: now } }, sales, now)[2].auctions, [7]);
 });
 
 t("ett kort som dippat får inget bud, och ett Pass-kort du har tre av byter inte lista", () => {
@@ -119,6 +120,17 @@ t("bud: riktiga vunna bud avgör, och kort där bud vunnit för gränsen kommer 
   const near = { ...rare, id: 5 }, cards = [{ ...rare, id: 6, med24: 1190000 }, rare, near];
   assert.deepStrictEqual(lists(cards, { pageVerdicts: { 3: page([limit]) } }).bids.map(r => r.c.id), [3, 5, 6]);
   assert.strictEqual(lists([{ ...rare, med24: 1150000 }]).bids.length, 0);      // gränsen hamnar för långt under priset för att vinna
+});
+
+t("pågående auktioner: högst fem minuter kvar, startbud under gränsen, och bud på kortet har vunnit för gränsen", () => {
+  const limit = lists([rare]).bids[0].buyMax, at = (min, start) => ({ ends: now + min * 60000, start, bin: 1300000 });
+  const seen = (bids, auctions = [at(5.1, limit), at(5, limit), at(2, limit + 1000), at(-1, 1000000), at(4, 1000000), at(30, 1000000)]) => ({ 3: { bids, bidsTs: now, auctions, auctionsTs: now } });
+  const ask = (...x) => lists([rare], { pageVerdicts: seen(...x) }), l = ask([limit, 1190000]);
+  assert.deepStrictEqual(l.auctions.map(r => [r.auction.start, r.buyMax]), [[1000000, limit], [limit, limit]]);
+  assert.strictEqual(l.nextAuction.auction.ends, now + 5.1 * 60000);
+  for (const bids of [[1190000, 1195000, 1180000], [1190000], []]) assert.deepStrictEqual([ask(bids).auctions, ask(bids).nextAuction], [[], null]);      // inget bud har vunnit för gränsen
+  assert.strictEqual(ask([limit], [at(4, 1000000)]).nextAuction, null);
+  assert.deepStrictEqual(lists([rare], { pageVerdicts: seen([limit]), m24: -5 }).auctions, []);
 });
 
 t("egna kopior: fem av de billiga, ett av de dyra", () => {

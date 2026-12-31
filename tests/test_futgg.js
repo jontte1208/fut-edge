@@ -133,13 +133,23 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", m24 = null, 
   assert.notStrictEqual(moved.later[0].verdict, "BEVAKA", moved.later[0].card);
   assert.strictEqual((await listPage({ first: many, m24: 0 })).tags[0], "★ SÖK ≤ 20 750");
 
-  // Budtips: bara auktioner med högst 3 minuter kvar, och tiden räknas ned på en öppen sida
+  // Budtips: bara auktioner med högst 5 minuter kvar, och tiden räknas ned på en öppen sida
   const auctions = ends => `${cardPage(3)}<div><h2>Live Auctions</h2>\n<table>${ends.map(e => `<tr><td>in ${e}</td><td>30,000</td><td>60,000</td></tr>`).join("\n")}</table></div>`;
   const bidText = t => t.replace(/\s/g, " ").match(/Budtips.*/)[0], ending = await listPage({ body: auctions(["37 minutes", "2 minutes", "40 seconds", "1 hour"]), later: [{ min: 2 }] });
-  assert.match(bidText(ending.card), /2 auktion\(er\) slutar inom 3 min .*Närmast slutar om under 1 min/);
-  assert.match(bidText(ending.later[0].card), /1 auktion\(er\) slutar inom 3 min/);
-  const long = bidText((await listPage({ body: auctions(["37 minutes", "4 minutes"]) })).card);
-  assert.ok(/Ingen auktion under max köp slutar inom 3 minuter/.test(long) && !/37|30 000/.test(long), long);
+  // Dashboarden får sluttiderna. "in 1 hour" är för grovt, och en slutad auktion försvinner.
+  const left = mem => [...mem.pageVerdicts[1].auctions].map(a => [Math.ceil((a.ends - now) / 60000), a.start, a.bin]);
+  assert.deepStrictEqual(left((await listPage({ body: auctions(["1 hour", "37 minutes", "20 minutes"]) })).mem).map(([m, ...x]) => [m >= 38 ? 37 : m >= 21 ? 20 : m, ...x]), [[37, 30000, 60000], [20, 30000, 60000]]);
+  assert.strictEqual(left(ending.mem).length, 2);      // den med 40 sekunder kvar är slut två minuter senare
+  // En flik som står öppen räknas inte som nyläst, och ersätter inte auktioner som lästs senare i en annan flik
+  const stay = await listPage({ body: auctions(["1 minute", "20 minutes"]), later: [{ min: 3 }] }), kept = stay.mem.pageVerdicts[1];
+  assert.ok(kept.auctions.length === 1 && kept.auctionsTs - now < 60000, JSON.stringify(kept));
+  const newer = { auctions: [{ ends: now + 9e5, start: 1, bin: 2 }], auctionsTs: now + 9e5 };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify((await listPage({ body: auctions(["20 minutes"]), saved: { pageVerdicts: { 1: newer } } })).mem.pageVerdicts[1].auctions)), newer.auctions);
+  assert.strictEqual((await listPage({ body: cardPage(3) })).mem.pageVerdicts[1].auctions.length, 0);      // sidan visar inga auktioner: kortet är ändå läst
+  assert.match(bidText(ending.card), /2 auktion\(er\) slutar inom 5 min .*Närmast slutar om under 1 min/);
+  assert.match(bidText(ending.later[0].card), /1 auktion\(er\) slutar inom 5 min/);
+  const long = bidText((await listPage({ body: auctions(["37 minutes", "6 minutes"]) })).card);
+  assert.ok(/Ingen auktion under max köp slutar inom 5 minuter/.test(long) && !/37|30 000/.test(long), long);
 
   // Maldini 94 den 31 dec 2026, avläst på FUT.GG: alla tre buden vann för mer än gränsen, så sidan avråder. Vinner ett för gränsen gäller budet.
   const maldini = { price: 1650000, prev: 1650000, med3: 1690000, med24: 1700000, peak3h: 1745000, liq: 0.47, trend: 6, vol: 1.62, p50: 1649000, p10: 1580000, p80: 1710000, p90: 1745000, low: 1455000, high: 1819000, low6: [] };

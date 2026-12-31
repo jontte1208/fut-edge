@@ -46,9 +46,9 @@ async function tab(hash, cards, m24) {
 
 // Trycker på Kolla alla under Dyra kort i tillägget. bids = vunna bud som sidan sparar per kort, saknas kortet går det inte att läsa.
 // Trycker presses gånger. typing: skriver en ny budget under Inställningar medan korten läses.
-async function checkAll(cards, bids, { stop, presses = 1, typing } = {}) {
+async function checkAll(cards, bids, { stop, presses = 1, typing, auctions = {}, saved = {}, after } = {}) {
   const dom = new JSDOM(read("dashboard.html").replace(/<script[^>]*><\/script>/g, ""), { url: "https://x.test/#big", runScripts: "outside-only" }), w = dom.window;
-  const mem = {}, open = new Set(), opened = [], changed = [];
+  const mem = structuredClone(saved), timers = {}, open = new Set(), opened = [], changed = [];
   let most = 0, shift = 0;
   const set = async o => { Object.assign(mem, structuredClone(o)); changed.forEach(fn => fn({}, "local")); };
   w.chrome = {
@@ -59,13 +59,14 @@ async function checkAll(cards, bids, { stop, presses = 1, typing } = {}) {
         const tab = opened.push({ ...o }), id = Number(o.url.match(/27-(\d+)/)[1]);
         open.add(tab); most = Math.max(most, open.size);
         if (stop) w.document.querySelector("#check-stop").click();
-        else if (bids[id]) set({ pageVerdicts: { ...mem.pageVerdicts, [id]: { bids: bids[id], bidsTs: w.Date.now() } } });
+        else if (bids[id]) set({ pageVerdicts: { ...mem.pageVerdicts, [id]: { bids: bids[id], bidsTs: w.Date.now(), auctions: (auctions[id] || []).map(([min, start]) => ({ ends: w.Date.now() + min * 60000, start, bin: 1300000 })), auctionsTs: w.Date.now() } } });
         return { id: tab };
       },
       remove: async tab => { open.delete(tab); },
     },
   };
-  w.setInterval = () => 0;
+  w.setInterval = (fn, ms) => { timers[ms] = fn; return 0; };
+  w.prompt = (_text, value) => value;
   w.Date.now = () => Date.now() + shift;
   w.setTimeout = (fn, ms) => setTimeout(() => { shift += ms; fn(); }, 0);
   for (const f of ["lib.js", "methods.js", "store.js", "checkcards.js", "dashboard.js"]) w.eval(read(f));
@@ -85,7 +86,8 @@ async function checkAll(cards, bids, { stop, presses = 1, typing } = {}) {
     await new Promise(done => setTimeout(done, 100));
     budget = w.document.querySelector('[data-s="budget"]').value;
   }
-  const result = { opened, most, left: open.size, text: main(), budget };
+  const wait = async min => { shift += min * 60000; await timers[20000](); }, extra = after && await after({ w, main, press, idle, wait, opened, mem });
+  const result = { extra, opened, most, left: open.size, text: main(), budget };
   w.close();
   return result;
 }
@@ -117,6 +119,31 @@ async function checkAll(cards, bids, { stop, presses = 1, typing } = {}) {
   assert.deepStrictEqual([all.most, all.left], [1, 0]);      // aldrig två flikar samtidigt, och ingen kvar
   assert.ok(!/Bud 1 /.test(all.text) && /Bud 2 .*1 av 3 vunna bud låg under gränsen.*Bud 3 .*Ej kollat/.test(all.text), all.text);
   assert.match(all.text, /Kolla alla \(1\) 2 kort lästa, 1 gick inte att läsa\./);
+  assert.match(all.text, /Ingen auktion du kan vinna slutar inom 5 minuter\./);
+  // Auktioner att bjuda på: högst fem minuter kvar, startbud under gränsen och bud som vunnit för gränsen
+  const active = await checkAll([dear(1), dear(2)], { 1: [1190000, 1195000, 1198000], 2: [1000000, 1190000] }, { auctions: { 1: [[3, 1050000]], 2: [[30, 1080000], [4, 1100000], [3, 1250000]] } });
+  assert.match(active.text, /Auktioner att bjuda på nu 1 st.*Bud 2 .*1 av 2 vunna bud låg under gränsen.*ca 4 min1.100.000.*Nästa: Bud 2 om ca 30 min/);
+  assert.ok(!/1.050.000|1.080.000|1.250.000|undefined|NaN/.test(active.text), active.text);
+  // Tiden räknas ned, Köpt sparar rätt kort, och efter tio minuter kan korten läsas om
+  await checkAll([dear(1), dear(2)], { 1: [1000000], 2: [1000000] }, { auctions: { 2: [[4, 1100000]] }, after: async ({ w, main, press, idle, wait, opened, mem }) => {
+    assert.match(main(), /Bud 2 .*ca 4 min1.100.000/);
+    await wait(2);
+    assert.match(main(), /Bud 2 .*ca 2 min1.100.000/);
+    w.document.querySelector('[data-abuy="0"]').click();
+    await new Promise(done => setTimeout(done, 20));
+    assert.deepStrictEqual(mem.positions.map(p => p.eaId), [2]);
+    assert.ok(!w.document.querySelector("[data-check]"));
+    await wait(11);
+    w.location.hash = "#lazy"; await new Promise(done => setTimeout(done, 20)); w.location.hash = "#big"; await new Promise(done => setTimeout(done, 20));
+    assert.match(main(), /Kolla alla \(1\)/);
+    press(); await new Promise(done => setTimeout(done, 5)); await idle();
+    assert.strictEqual(opened.length, 3);
+  } });
+  // Bara budkort räknas som lästa, och Kolla alla nämns bara när knappen finns
+  const other = { auctions: [], auctionsTs: now, bids: [], bidsTs: now }, see = o => checkAll([dear(1)], {}, { presses: 0, ...o });
+  assert.match((await see({ saved: { pageVerdicts: { 77: other } } })).text, /Kolla alla \(1\)Tryck Kolla alla/);
+  assert.match((await see({ saved: { pageVerdicts: { 1: { bids: [1190000, 1195000, 1198000], bidsTs: now, auctions: [], auctionsTs: now - 20 * MIN } } } })).text, /0 stInget kort att bjuda på just nu/);
+  assert.ok(!/Auktioner att bjuda/.test(big), "mobilsidan läser inga auktioner");
   const blocked = await checkAll([1, 2, 3, 4, 5].map(dear), {});
   assert.ok(blocked.opened.length === 3 && /FUT\.GG svarar inte som väntat/.test(blocked.text), blocked.text);
   const halted = await checkAll([1, 2, 3].map(dear), { 1: [1000000], 2: [1000000], 3: [1000000] }, { stop: true });

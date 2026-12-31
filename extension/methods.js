@@ -14,7 +14,7 @@
   const HOLD_H = 24, MIN_HOURS = 12, MAX_VOL = 8, CRASH_6H = -16, RUSH_1H = 8, MIN_MARKET_24H = -1;
   const VOLUME = { min: 10000, max: 30000, liq: 0.4, trend: -6, sellCap: 1.1, net: 500, hits: 24, rows: 15, copies: 5 };
   const DIP = { min: 200000, max: 1000000, liq: 0.3, trend: -3, under: 0.05, roi: 0.01, rows: 10, budgetShare: 0.25 };
-  const BID = { min: 500000, trend: -6, roi: 0.02, maxUnder: 0.08, rows: 15, minWon: 3, wonMs: 12 * 3600000 };
+  const BID = { min: 500000, trend: -6, roi: 0.02, maxUnder: 0.08, rows: 15, minWon: 3, wonMs: 12 * 3600000, endsMin: 5 };
   const FROM = { volume: "Lazy, många billiga", dip: "Dyra dippar", bid: "Bud" };
 
   // Varför inget ska köpas, annars null. opts.m24: hur mycket marknaden rört sig senaste dygnet, i procent.
@@ -67,6 +67,9 @@
     if (!pv || !pv.bids || now - pv.bidsTs >= BID.wonMs) return null;
     return { count: pv.bids.length, under: pv.bids.filter(p => p <= buyMax).length };
   }
+  const beaten = won => !!won && !won.under && won.count >= BID.minWon;
+  // Pågående auktioner på kortets sida där startbudet är gränsen eller mindre. Andra kan ha bjudit över startbudet, det visar FUT.GG inte.
+  const openAuctions = (pv, r, now) => ((pv && pv.auctions) || []).filter(a => a.ends > now && a.start <= r.buyMax).map(a => ({ ...r, auction: a }));
   // Uppmätt 31 dec 2026 på 12 kort ur listan: av 42 vunna bud låg bara 2 under den gamla gränsen (5 % vinst på dygnets normalpris),
   // och listpriset låg över priset nu. Med den här gränsen: 6 av 42. Har minst tre bud vunnit, alla för mer, försvinner kortet.
   function bidIdea(c, s, card, pv, now) {
@@ -74,8 +77,7 @@
     if (m < BID.min || buyMax > bidMaxPrice(s) || (c.trend ?? -Infinity) < BID.trend) return null;
     // Över lägsta priset nu är budet meningslöst, och för långt under vinner det aldrig.
     if (!buyMax || buyMax >= m || buyMax < m * (1 - BID.maxUnder)) return null;
-    const won = wonBids(pv, buyMax, now);
-    return won && !won.under && won.count >= BID.minWon ? null : row("bid", c, card, buyMax, sell, { buyNow: false, under: 1 - buyMax / m, won });
+    return row("bid", c, card, buyMax, sell, { buyNow: false, under: 1 - buyMax / m, won: wonBids(pv, buyMax, now) });
   }
 
   const deepest = (a, b) => b.under - a.under, closest = (a, b) => a.under - b.under;
@@ -88,15 +90,20 @@
   // Radarns varningar (faller, låg säkerhetspoäng) stoppar inte: i omspelningen gav sådana kort lika bra utfall som de andra.
   // Kopiorna du har räknas inte in: ett Pass-kort du har tre av ska inte dyka upp här i stället.
   const free = (c, s, opts) => R.cardAdvice(c, s, [], opts).verdict === "AVSTA";
-  // Alla tre listorna. Dippar: störst rabatt först. Volym: se reachable. Bud: se winnable.
+  // Alla tre listorna och pågående auktioner att bjuda på, den som slutar först överst. Dippar: störst rabatt först. Volym: se reachable. Bud: se winnable.
   function lists(cards, s, positions, opts = {}) {
     const now = opts.now || Date.now(), paused = pauseReason(opts, now);
-    if (paused) return { paused, volume: [], dips: [], bids: [] };
+    if (paused) return { paused, volume: [], dips: [], bids: [], auctions: [], nextAuction: null, bidIds: [] };
     const known = (cards || []).map(c => ({ c, card: tradable(c, s, opts, now) })).filter(x => x.card);
     const list = (idea, order, rows, copies = 1) => known.map(({ c, card }) => idea(c, s, card, (opts.pageVerdicts || {})[c.id], now)).filter(Boolean)
       .map(r => ({ ...r, have: R.openCopies(positions, r.c.id) })).filter(r => r.have < copies && free(r.c, s, { ...opts, now })).sort(order).slice(0, rows);
     const dipped = new Set(known.filter(({ c, card }) => dipIdea(c, s, card)).map(({ c }) => c.id));      // köp nu går före bud
-    return { paused: null, volume: list(volumeIdea, reachable, VOLUME.rows, VOLUME.copies), dips: list(dipIdea, deepest, DIP.rows), bids: list((c, ...rest) => (dipped.has(c.id) ? null : bidIdea(c, ...rest)), winnable, BID.rows) };
+    const bids = list((c, ...rest) => (dipped.has(c.id) ? null : bidIdea(c, ...rest)), winnable, Infinity);
+    // Bara auktioner du kan vinna: minst ett bud på kortet har vunnit för gränsen, och högst BID.endsMin minuter är kvar.
+    const open = bids.filter(r => r.won && r.won.under).flatMap(r => openAuctions((opts.pageVerdicts || {})[r.c.id], r, now)).sort((a, b) => a.auction.ends - b.auction.ends);
+    const isSoon = r => r.auction.ends - now <= BID.endsMin * 60000;
+    return { paused: null, volume: list(volumeIdea, reachable, VOLUME.rows, VOLUME.copies), dips: list(dipIdea, deepest, DIP.rows), bids: bids.filter(r => !beaten(r.won)).slice(0, BID.rows),
+      auctions: open.filter(isSoon), nextAuction: open.find(r => !isSoon(r)) || null, bidIds: bids.map(r => r.c.id) };
   }
 
   const kr = n => n.toLocaleString("sv-SE");
