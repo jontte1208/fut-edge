@@ -673,17 +673,19 @@
 
   // ---------------------------------------------------------- lazy selling
   // Kolla alla: läser korten i listan som inte är kollade, se checkcards.js. key = listan i methods.js.
+  // bidNow är Uppdatera vid auktionerna: läser om budkorten där bud har vunnit för gränsen, även om de nyss lästes.
   // Auktionerna byts hela tiden, så korten läses om efter AUCTIONS_MS.
   const AUCTIONS_MS = 10 * 60000;
   const isOld = (r, key) => now() - ((S.pageVerdicts[r.c.id] || {})[key] ?? 0) > AUCTIONS_MS;
-  const UNCHECKED = { volume: r => r.sold == null || isOld(r, "auctionsTs"), bids: r => !r.won || isOld(r, "auctionsTs") };
+  const UNCHECKED = { volume: r => r.sold == null || isOld(r, "auctionsTs"), bids: r => !r.won || isOld(r, "auctionsTs"), bidNow: r => !!r.won && r.won.under > 0 };
+  const checkRows = (key, lists) => lists[key === "bidNow" ? "bids" : key].filter(UNCHECKED[key]);
   const methodLists = () => M.lists(S.data.cards, S.settings, S.positions, { ...ideaOpts(), stale: stale() });
-  function checkHtml(key, rows) {
+  function checkHtml(key, lists) {
     if (!Store.inExtension) return "";
-    const run = S.check, left = rows.filter(UNCHECKED[key]).length, mine = run && run.key === key;
+    const run = S.check, left = checkRows(key, lists).length, mine = run && run.key === key;
     if (run && run.on) return mine ? `<div style="margin-bottom:8px"><button class="btn" id="check-stop">Stoppa</button> <span class="note">Läser ${esc(run.name)} (kort ${run.n}). Låt fliken vara öppen.</span></div>` : "";
     const done = mine && run.text ? ` <span class="note">${esc(run.text)}</span>` : "";
-    return left || done ? `<div style="margin-bottom:8px">${left ? `<button class="btn pri" data-check="${key}">Kolla alla (${left})</button>` : ""}${done}</div>` : "";
+    return left || done ? `<div style="margin-bottom:8px">${left ? `<button class="btn pri" data-check="${key}">${key === "bidNow" ? "Uppdatera" : "Kolla alla"} (${left})</button>` : ""}${done}</div>` : "";
   }
   async function checkCards(key) {
     if (S.check && S.check.on) return;
@@ -692,7 +694,7 @@
     S.check = { key, on: true, name: "", n: 0 };
     const next = async tried => {
       S.pageVerdicts = await Store.get("pageVerdicts", {});
-      const left = methodLists()[key].filter(r => UNCHECKED[key](r) && !tried.has(r.c.id)), row = left.find(r => !before.has(r.c.id)) || left[0];
+      const left = checkRows(key, methodLists()).filter(r => !tried.has(r.c.id)), row = left.find(r => !before.has(r.c.id)) || left[0];
       return row && row.c;
     };
     const onStep = (c, n) => { S.check = { ...S.check, name: nameOf(c), n }; S.checkedBefore = new Set([...(S.checkedBefore || []), c.id]); renderCalm(); };
@@ -719,7 +721,7 @@
       <div class="card">${paused ? `<div class="neg">${esc(PASS_PAUSED[paused])}</div>` : !buys.length ? '<div class="mut">Inget kort är tillräckligt billigt just nu. Listan uppdateras automatiskt.</div>' : buyTable(buys, "lbuy")}
       <div class="note" style="margin-top:8px">Kort från 10 000 som säljs ofta, ligger under normalpriset och ger minst ${fmt(S.settings.bidMinNet)} netto. Störst rabatt överst. Köp ≤ följer marknadspriset. ${Store.inExtension ? "<b>Öppna FUTBIN-länken innan du köper</b> (fliken Market eller Sales): då kollas listpriset mot riktiga försäljningar senaste 3 timmarna, och kortet försvinner om det inte säljs så högt. <b>Sålda/h</b> är hur många som säljs för listpriset eller mer, <b>% säljs</b> hur stor andel av auktionerna på den nivån som går. FUT.GG fungerar också, men visar inte osålda kort." : ""}</div></div>
       <div class="card"><h2>Många billiga kort <span class="mut">${S.volumeBuys.length} kort</span></h2>
-      ${many.paused ? `<div class="neg">${esc(METHOD_PAUSED[many.paused])}</div>` : checkHtml("volume", many.volume) + (S.volumeBuys.length ? buyTable(S.volumeBuys, "vbuy") : `<div class="mut">${noneText}</div>`)}
+      ${many.paused ? `<div class="neg">${esc(METHOD_PAUSED[many.paused])}</div>` : checkHtml("volume", many) + (S.volumeBuys.length ? buyTable(S.volumeBuys, "vbuy") : `<div class="mut">${noneText}</div>`)}
       <div class="note" style="margin-top:8px">Köp det billigaste som ligger ute, högst Köp ≤, och lista på Lista på, ca ${Math.round((M.VOLUME.over - 1) * 100)} % över. En del köpare letar inte efter det billigaste, och det är de som betalar. Flest sälj överst: <b>sålda</b> är Köp nu-sälj kring listpriset under den tid FUT.GG visar. FUT.GG visar inte hur många som blir osålda, och en del av säljen kan ha haft en kemistil. Börja därför med ett par av varje, högst ${M.VOLUME.copies} av samma. Lista om osålda i upp till ${M.HOLD_H} timmar.${Store.inExtension ? " Har priset stigit över Köp ≤, ta nästa kort eller tryck Kolla alla igen." : ""}</div></div>`;
   }
   function bindLazy() {
@@ -734,7 +736,7 @@
   const endsText = ms => (ms < 90000 ? "under 2 min" : `ca ${Math.round(ms / 60000)} min`);
   function auctionsHtml({ auctions, nextAuction: next, bidIds, bids }) {
     const isRead = bidIds.some(id => now() - ((S.pageVerdicts[id] || {}).auctionsTs ?? 0) < AUCTIONS_MS);
-    const ask = S.check && S.check.on ? "Vänta medan korten läses." : bids.some(UNCHECKED.bids) ? "Tryck Kolla alla, så läses auktionerna som pågår just nu." : "Inget kort att bjuda på just nu.";
+    const ask = S.check && S.check.on ? "Vänta medan korten läses." : bids.some(UNCHECKED.bidNow) ? "Tryck Uppdatera, så läses auktionerna som pågår just nu." : bids.some(UNCHECKED.bids) ? "Tryck Kolla alla under Bud på dyra kort, så hittas korten där bud kan vinna." : "Inget kort att bjuda på just nu.";
     const later = next ? `<div class="note" style="margin-top:8px">Nästa: <b>${esc(next.name)}</b> om ${endsText(next.auction.ends - now())}. Den visas här när ${M.BID.endsMin} minuter är kvar.</div>` : "";
     if (!auctions.length) return `<div class="mut">${isRead || next ? `Ingen auktion du kan vinna slutar inom ${M.BID.endsMin} minuter.` : ask}</div>${later}`;
     return tbl('<th class="l">Spelare</th><th>Slutar om</th><th>Startbud</th><th>Bjud högst</th><th class="hide-m">Köp nu</th><th class="hide-m">Lista på</th><th></th>',
@@ -752,9 +754,9 @@
         <td><button class="btn pri" data-bbuy="${i}">Köpt</button></td></tr>`).join(""));
     return banners() + `<div class="card"><h2>Dyra dippar <span class="mut">${dips.length} kort</span></h2>${paused ? stop : dips.length ? buyTable(dips, "dbuy") : none}
       <div class="note" style="margin-top:8px">Kort från ${fmt(M.DIP.min)} som ligger minst ${M.DIP.under * 100} % under dygnets normalpris utan att falla på sikt. Köp ett, lista på normalpriset och låt ligga upp till ${M.HOLD_H} timmar. Taket är ${fmt(M.dipMaxPrice(S.settings))}: ett kort får ta högst ${M.DIP.budgetShare * 100} % av budgeten i Inställningar.</div></div>
-      ${Store.inExtension && !paused ? `<div class="card"><h2>Auktioner att bjuda på nu <span class="mut">${auctions.length} st</span></h2>${checkHtml("bids", bids)}${auctionsHtml(lists)}
-      <div class="note" style="margin-top:8px">Auktioner som slutar inom ${M.BID.endsMin} minuter, startar på <b class="pos">Bjud högst</b> eller mindre och gäller kort där bud har vunnit för det priset. FUT.GG visar bara startbudet, så någon kan redan ha bjudit mer eller köpt kortet. Bjud under sista minuten och sluta vid gränsen.</div></div>` : ""}
-      <div class="card"><h2>Bud på dyra kort <span class="mut">${bids.length} kort</span></h2>${paused ? stop : (bids.length ? bidTable() : none)}
+      ${Store.inExtension && !paused ? `<div class="card"><h2>Auktioner att bjuda på nu <span class="mut">${auctions.length} st</span></h2>${checkHtml("bidNow", lists)}${auctionsHtml(lists)}
+      <div class="note" style="margin-top:8px">Auktioner som slutar inom ${M.BID.endsMin} minuter, startar på <b class="pos">Bjud högst</b> eller mindre och gäller kort där bud har vunnit för det priset. FUT.GG visar bara startbudet, så någon kan redan ha bjudit mer eller köpt kortet. Bjud under sista minuten och sluta vid gränsen. <b>Uppdatera</b> läser bara om korten där bud har vunnit för gränsen.</div></div>` : ""}
+      <div class="card"><h2>Bud på dyra kort <span class="mut">${bids.length} kort</span></h2>${paused ? stop : checkHtml("bids", lists) + (bids.length ? bidTable() : none)}
       <div class="note" style="margin-top:8px">Kort från ${fmt(M.BID.min)}. Sök upp kortets auktioner i spelet, bjud nära slutet och gå aldrig över <b class="pos">Bjud högst</b>. Då ger kortet ca ${M.BID.roi * 100} % vinst efter skatt på priset nu. De flesta bud förlorar, det är normalt. ${Store.inExtension ? `Tryck <b>Kolla alla</b> eller öppna kortet på FUT.GG först: då räknas buden som vunnit, och kortet försvinner om minst ${M.BID.minWon} vunnit och alla gick för mer än gränsen.` : "Om bud brukar vinna för gränsen kollas bara av tillägget på datorn."} Taket är ${fmt(M.bidMaxPrice(S.settings))}: budgeten minus reserven i Inställningar.</div></div>`;
   }
   function bindBig() {

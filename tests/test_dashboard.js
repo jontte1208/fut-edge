@@ -138,13 +138,26 @@ async function checkAll(cards, bids, { stop, presses = 1, typing, auctions = {},
     w.document.querySelector('[data-abuy="0"]').click();
     await new Promise(done => setTimeout(done, 20));
     assert.deepStrictEqual(mem.positions.map(p => p.eaId), [2]);
-    assert.ok(!w.document.querySelector("[data-check]"));
+    assert.ok(!w.document.querySelector('[data-check="bids"]'));
     await wait(11);
     w.location.hash = "#lazy"; await new Promise(done => setTimeout(done, 20)); w.location.hash = "#big"; await new Promise(done => setTimeout(done, 20));
     assert.match(main(), /Kolla alla \(1\)/);
     press(); await new Promise(done => setTimeout(done, 5)); await idle();
     assert.strictEqual(opened.length, 3);
   } });
+  // Uppdatera vid auktionerna läser bara om korten där bud har vunnit för gränsen, även när de nyss lästes
+  const fresh = {}, updated = await checkAll([dear(1), dear(2), dear(3)], { 1: [1190000, 1195000], 2: [1000000], 3: [1190000] }, { auctions: fresh, after: async ({ w, main, idle, opened }) => {
+    const button = () => w.document.querySelector('[data-check="bidNow"]');
+    assert.match(main(), /Auktioner att bjuda på nu 0 st ?Uppdatera \(1\)Ingen auktion du kan vinna/);
+    fresh[2] = [[3, 1100000]];
+    button().click(); await new Promise(done => setTimeout(done, 5));
+    await idle();
+    assert.deepStrictEqual(opened.slice(3).map(o => o.url), [url(2) + "#kolla"]);
+    assert.match(main(), /Auktioner att bjuda på nu 1 st ?Uppdatera \(1\) 1 kort lästa\..*Bud 2 .*ca 3 min1.100.000/);
+  } });
+  assert.deepStrictEqual([updated.most, updated.left], [1, 0]);
+  const unread = await checkAll([dear(1)], {}, { presses: 0 });      // inget känt kort att bjuda på: bara Kolla alla
+  assert.ok(/Tryck Kolla alla under Bud på dyra kort/.test(unread.text) && /Bud på dyra kort 1 kort ?Kolla alla \(1\)/.test(unread.text) && !/Uppdatera \(/.test(unread.text), unread.text);
   // Många billiga kort: bara lästa kort som säljs ofta nog över lägsta priset visas, Kolla alla läser de andra, och Köpt sparar rätt kort
   const small = id => live({ id, name: "Billig " + id, price: 20000, med24: 22500, url: url(id) }), often = { ts: now, salesTs: now, sph: 30, bin: Array(30).fill(23000), soldHours: 1, ceiling: 23000, auctionsTs: now, auctions: [20000, 20250, 20500].map(bin => ({ ends: now + 9e5, start: 1000, bin })) };
   await checkAll([small(1), small(2)], {}, { presses: 0, saved: { pageVerdicts: { 2: often } }, after: async ({ w, main, mem, opened }) => {
@@ -169,7 +182,7 @@ async function checkAll(cards, bids, { stop, presses = 1, typing, auctions = {},
   } });
   // Bara budkort räknas som lästa, och Kolla alla nämns bara när knappen finns
   const other = { auctions: [], auctionsTs: now, bids: [], bidsTs: now }, see = o => checkAll([dear(1)], {}, { presses: 0, ...o });
-  assert.match((await see({ saved: { pageVerdicts: { 77: other } } })).text, /Kolla alla \(1\)Tryck Kolla alla/);
+  assert.match((await see({ saved: { pageVerdicts: { 77: other } } })).text, /nu 0 stTryck Kolla alla under Bud på dyra kort.*Kolla alla \(1\)/);
   assert.match((await see({ saved: { pageVerdicts: { 1: { bids: [1190000, 1195000, 1198000], bidsTs: now, auctions: [], auctionsTs: now - 20 * MIN } } } })).text, /0 stInget kort att bjuda på just nu/);
   assert.ok(!/Auktioner att bjuda/.test(big), "mobilsidan läser inga auktioner");
   const blocked = await checkAll([1, 2, 3, 4, 5].map(dear), {});
