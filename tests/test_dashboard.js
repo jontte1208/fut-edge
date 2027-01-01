@@ -140,6 +140,7 @@ async function liveTab(cards, files) {
     await settle();
     texts.push(w.document.querySelector("#main").textContent.replace(/\s+/g, " "));
   }
+  texts.scanner = w.document.querySelector("#scanner").textContent;
   w.close();
   return texts;
 }
@@ -163,6 +164,9 @@ async function liveTab(cards, files) {
   const fell = live({ id: 2, name: "Dippad", price: 430000, med3: 402000, med24: 430000 }), low = { 2: 400000 };
   const dips = (await liveTab([fell], [[100, { 2: 430000 }], [60, low], [60, low], [0, low]])).map(text => Number(text.match(/Expensive dips (\d+) cards?/)[1]));
   assert.deepStrictEqual(dips, [0, 0, 0, 1]);
+  // Rutan i menyn visar prisfilens ålder när priserna är live, annars skanningens (2 min i testet)
+  assert.match((await liveTab([fell], [[60, low]])).scanner, /^Live prices1 min ago/);
+  assert.match((await liveTab([fell], [[600, low]])).scanner, /^Scanner connected2 min ago/);
   assert.match(big, /Expensive dips 1 card.*Dippad.*Bids on expensive cards 1 card.*Budkort/);
   assert.match(big, /Budkort .*1,200,000bid \d+% below/);
   assert.ok(!/Dippad|Budkort/.test(stopped) && /The market has fallen in the last 24h/.test(stopped), stopped);

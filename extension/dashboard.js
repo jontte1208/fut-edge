@@ -204,7 +204,7 @@
     const state = S.err ? ["off", "Scanner offline"] : stale() ? ["old", "Data is too old"] : ["on", lv != null ? "Live prices" : "Scanner connected"];
     $("#scanner").className = `scanner ${state[0]}`;
     $("#scanner").dataset.tip = `${state[1]}. Last scan ${a} min ago`;
-    $("#scanner").innerHTML = `<i></i><div><b>${state[1]}</b><span>${a} min ago, ${fmt(S.data.cards.length)} cards</span></div>`;
+    $("#scanner").innerHTML = `<i></i><div><b>${state[1]}</b><span>${lv ?? a} min ago, ${fmt(S.data.cards.length)} cards</span></div>`;
     $("#updated").innerHTML = a == null ? "" : `${fmt(S.data.cards.length)} cards, ${Math.round(S.data.history_hours / 24)} days of history. Last scan ${a} min ago${lv != null ? `<span class="pos">, live prices ${lv} min ago</span>` : S.liveErr ? `<span data-tip="${esc(S.liveErr)}">, no live prices</span>` : ""}`;
     const next = R.nextEvent(S.data.events, now()), soon = $("#next");
     soon.hidden = !next || next.ts - now() > 48 * 3600000;
