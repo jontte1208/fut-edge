@@ -229,13 +229,6 @@ class Collector(unittest.TestCase):
         blob = {"id0": 10, "d": [5, 2], "p": [100, 200, 300], "s": [0, 1, 0]}
         self.assertEqual(decode_price_blob(blob), {10: 100, 17: 300})
 
-    def test_merge_dyn(self):
-        from collect import merge_dyn
-        blob = {"id0": 10, "d": [5, 2], "p": [100, 200, 300], "s": [0, 1, 0]}
-        prices = decode_price_blob(blob)
-        self.assertEqual(merge_dyn(blob, {"p": [110, 0, 290], "s": [0, 0, 0]}, prices), {10: 110, 17: 290})
-        self.assertEqual(merge_dyn(blob, {"p": [1], "s": [0]}, prices), prices)  # fel längd: ignoreras
-
     def test_in_packs(self):
         from collect import in_packs
         squads = {"14": {"n": "TOTW 14", "d": "2026-12-16"}, "12": {"n": "TOTW 12", "d": "2026-12-02"}}
@@ -265,26 +258,26 @@ class Collector(unittest.TestCase):
         self.assertTrue(same_prices("m1:d1", "m2:d1"))
         self.assertFalse(same_prices("m1:", "m2:"))  # utan dyn-fil gäller huvudfilen
 
-    def test_failed_dyn_file_is_fetched_again(self):
-        steps = [("m1", "d1", True), ("m2", "d2", False), ("m3", "d2", True)]  # dyn-filen d2 går inte att hämta första gången
+    def test_main_price_file_is_used_and_dyn_ignored(self):
+        steps = [("m1", 36_000), ("m2", 35_000), ("m2", 35_000), ("m3", 34_000)]  # samma dyn-fil hela tiden
         prices = []
         with tempfile.TemporaryDirectory() as folder:
-            for i, (main_hash, dyn_hash, dyn_works) in enumerate(steps):
+            for i, (main_hash, price) in enumerate(steps):
                 def fetch(url, retries=2):
                     if "manifest" in url:
-                        return {"_version": 1, "player-prices-ps5": main_hash, "player-prices-ps5-dyn": dyn_hash}
+                        return {"_version": 1, "player-prices-ps5": main_hash, "player-prices-ps5-dyn": "d1"}
                     if "ps5-dyn" in url:
-                        if not dyn_works:
-                            raise OSError("404")
-                        return {"p": [30_000], "s": [0]}
+                        raise AssertionError("dyn-filen ska inte läsas")
                     if "player-prices-ps5.v" in url:
-                        return {"id0": 100, "d": [], "p": [36_000], "s": [0]}
+                        return {"id0": 100, "d": [], "p": [price], "s": [0]}
                     return {"data": [], "total": 0}
                 clock = SimpleNamespace(time=lambda: 1_798_500_000 + i * 300, sleep=lambda s: None)
                 with mock.patch.object(collect, "fetch_json", fetch), mock.patch.object(collect, "time", clock):
                     collect.run(Path(folder))
                 prices.append(json.loads((Path(folder) / "cards.json").read_text())["cards"][0]["price"])
-        self.assertEqual(prices, [30_000, 36_000, 30_000])
+            history = collect.load_history(Path(folder) / "history.json.gz")
+        self.assertEqual(prices, [36_000, 35_000, 35_000, 34_000])
+        self.assertEqual(history["blob_hash"], ["m1:", "m2:", "m3:"])  # samma prisfil två gånger blir en mätning
 
     def test_prune_thins_old_points(self):
         h = {"v": 1, "ts": [], "blob_hash": [], "prices": {}}

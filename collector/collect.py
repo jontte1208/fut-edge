@@ -84,20 +84,6 @@ def decode_price_blob(blob: dict) -> dict[int, int]:
     return {i: p for i, p, s in zip(ids, blob["p"], blob["s"]) if s == 0 and p}
 
 
-def merge_dyn(blob: dict, dyn: dict, prices: dict[int, int]) -> dict[int, int]:
-    """dyn-filen har samma kortordning som huvudfilen; använd dess pris när det finns."""
-    ids = [blob["id0"]]
-    for delta in blob["d"]:
-        ids.append(ids[-1] + delta)
-    if len(dyn.get("p", [])) != len(ids):
-        return prices
-    out = dict(prices)
-    for i, p, st in zip(ids, dyn["p"], dyn["s"]):
-        if st == 0 and p:
-            out[i] = p
-    return out
-
-
 def load_gg(data_dir: Path, manifest: dict | None, errors: list) -> dict[str, float]:
     path = data_dir / "gg.json"
     cache = json.loads(path.read_text()) if path.exists() else {"hash": None, "sc": {}}
@@ -160,7 +146,7 @@ def add_snapshot(h: dict, ts: int, blob_hash: str, prices: dict[int, int], fodde
 
 
 def same_prices(a: str, b: str) -> bool:
-    """Sant om två mätningar kommer från samma dyn-fil: då är priserna desamma även om huvudfilen har bytt hash."""
+    """Sant om två mätningar har samma priser: samma prisfil, eller samma dyn-fil i mätningar till och med 1 jan 2027."""
     dyn_a, dyn_b = a.partition(":")[2], b.partition(":")[2]
     return a == b if not (dyn_a and dyn_b) else dyn_a == dyn_b
 
@@ -362,7 +348,8 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
     except Exception:
         fodder = set()
 
-    # 1-2. Prisfiler: huvudfilen + FUT.GG:s "dyn"-fil (uppdateras oftare, samma ordning)
+    # 1-2. Huvudfilen skrivs om ungefär varje minut. "dyn"-filen läses inte: den är en kopia av huvudfilen som bara förnyas
+    # var 5:e minut (mätt 1 jan 2027), så den skrev över färska priser med äldre.
     prices: dict[int, int] = {}
     blob_hash = ""
     manifest = None
@@ -375,21 +362,13 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
             manifest = fetch_json(f"{CDN}/manifest.json")
             version = manifest.get("_version", 1)
             main_hash = manifest["player-prices-ps5"]
-            dyn_hash = manifest.get("player-prices-ps5-dyn", "")
-            blob_hash = f"{main_hash}:{dyn_hash}"
+            blob_hash = f"{main_hash}:"  # historiken har äldre mätningar som "huvudfil:dyn-fil"
             if h["blob_hash"] and same_prices(h["blob_hash"][-1], blob_hash):
-                errors.append("prisfilerna oförändrade sedan förra körningen")
+                errors.append("prisfilen oförändrad sedan förra körningen")
                 prices = {int(k): v[-1] for k, v in h["prices"].items() if v and v[-1]}
             else:
                 blob = fetch_json(f"{CDN}/player-prices-ps5.v{version}.{main_hash}.json")
                 prices = decode_price_blob(blob)
-                if dyn_hash:
-                    try:
-                        dyn = fetch_json(f"{CDN}/player-prices-ps5-dyn.v{version}.{dyn_hash}.json")
-                        prices = merge_dyn(blob, dyn, prices)
-                    except Exception as e:
-                        errors.append(f"dyn-pris: {e}")
-                        blob_hash = f"{main_hash}:"  # utan dyn-hash hämtas filerna om nästa gång
                 add_snapshot(h, now, blob_hash, prices, fodder)
     except Exception as e:  # nätverk/format: fortsätt med det vi har
         errors.append(f"prisfil: {e}")
