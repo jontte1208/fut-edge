@@ -14,7 +14,7 @@
   const R = typeof module !== "undefined" && module.exports ? require("./lib.js") : root.Radar;
   const HOLD_H = 24, MIN_HOURS = 12, MAX_VOL = 8, CRASH_6H = -16, RUSH_1H = 8, MIN_MARKET_24H = -1;
   const VOLUME = { min: 10000, max: 30000, liq: 0.4, trend: -6, over: 1.12, band: 1.08, net: 500, minOut: 3, minSold: 3, perHour: 10, readMs: 30 * 60000, rows: 10, copies: 5 };
-  const DIP = { min: 200000, max: 1000000, liq: 0.3, trend: -3, under: 0.05, roi: 0.01, rows: 10, budgetShare: 0.25 };
+  const DIP = { min: 200000, max: 1000000, liq: 0.3, trend: -3, under: 0.05, crash: 0.25, roi: 0.01, rows: 10, budgetShare: 0.25 };
   const BID = { min: 500000, trend: -6, roi: 0.02, maxUnder: 0.08, rows: 15, minWon: 3, wonMs: 12 * 3600000, endsMin: 5 };
   const ICON = { min: 100000, max: 200000, under: 0.05, steady: 1.02, swing: 1.1, sell: 0.97, rows: 15 };
   const FROM = { icon: "Icons", volume: "Lazy, many cheap cards", dip: "Expensive dips", bid: "Bid" };
@@ -66,6 +66,10 @@
     if (count < VOLUME.minSold || sold < VOLUME.perHour || R.netProfit(buyMax, sell) < VOLUME.net) return null;
     return row("volume", c, { ...card, m: out[0] }, buyMax, sell, { buyNow: true, sold, soldCount: count, soldMin: page.soldHours * 60, listSold: sold, readTs: pv.auctionsTs });
   }
+  // Ett ras, inte en dipp: priset har fallit DIP.crash från högsta nivån senaste 6 h (hi6). CRASH_6H räcker inte, för den jämför med en
+  // enda mätning: Quinten Timber gick 341 000 till 214 000 på drygt fem timmar 1 jan 2027, men låg bara 15 % under priset sex timmar tidigare.
+  // Omspelat 25 dec 2026–1 jan 2027: inget av de 30 andra dippköpen stoppas, så gränsen är bara prövad på det raset.
+  const hasCrashed = (c, m) => !!c.hi6 && m <= c.hi6 * (1 - DIP.crash);
   const dipMaxPrice = s => Math.min(DIP.max, s.budget * DIP.budgetShare);
   function dipIdea(c, s, card) {
     const { m, steady, cap } = card, under = 1 - steady / c.med24;
@@ -124,13 +128,13 @@
     const known = (cards || []).map(c => ({ c, card: tradable(c, s, opts, now) })).filter(x => x.card);
     const list = (idea, order, rows, copies = 1) => known.map(({ c, card }) => idea(c, s, card, (opts.pageVerdicts || {})[c.id], now)).filter(Boolean)
       .map(r => ({ ...r, have: R.openCopies(positions, r.c.id) })).filter(r => r.have < copies && free(r.c, s, { ...opts, now })).sort(order).slice(0, rows);
-    const dipped = new Set(known.filter(({ c, card }) => dipIdea(c, s, card)).map(({ c }) => c.id));      // köp nu går före bud
+    const dipped = new Set(known.filter(({ c, card }) => dipIdea(c, s, card)).map(({ c }) => c.id));      // köp nu går före bud, och ett ras blir inget bud i stället
     const bids = list((c, ...rest) => (dipped.has(c.id) ? null : bidIdea(c, ...rest)), winnable, Infinity);
     const icons = list(iconIdea, bestIcon, Infinity), toBid = [...icons, ...bids];
     // Bara auktioner du kan vinna: minst ett bud på kortet har vunnit för gränsen, och högst BID.endsMin minuter är kvar.
     const open = toBid.filter(hasWon).flatMap(r => openAuctions((opts.pageVerdicts || {})[r.c.id], r, now)).sort((a, b) => a.auction.ends - b.auction.ends);
     const isSoon = r => r.auction.ends - now <= BID.endsMin * 60000;
-    return { paused: null, volume: list(volumeIdea, sellsMost, VOLUME.rows, VOLUME.copies), dips: list(dipIdea, deepest, DIP.rows), bids: bids.filter(r => !beaten(r.won)).slice(0, BID.rows),
+    return { paused: null, volume: list(volumeIdea, sellsMost, VOLUME.rows, VOLUME.copies), dips: list((c, s, card) => (hasCrashed(c, card.m) ? null : dipIdea(c, s, card)), deepest, DIP.rows), bids: bids.filter(r => !beaten(r.won)).slice(0, BID.rows),
       icons: icons.filter(r => !beaten(r.won)).slice(0, ICON.rows),
       auctions: open.filter(isSoon), nextAuction: open.find(r => !isSoon(r)) || null, bidIds: toBid.map(r => r.c.id) };
   }

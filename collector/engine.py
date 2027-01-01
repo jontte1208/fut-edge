@@ -181,6 +181,7 @@ def series_stats(ts: list[int], prices: list, now: int) -> dict | None:
     # Lägsta priserna senaste 6 h: visar hur ofta kortet nått ner till en köpgräns (dipShare i lib.js)
     last6 = [p for t, p in pts if t >= cur_ts - 6 * 3600]
     out["low6"], out["n6"] = sorted(last6)[:LOW6_POINTS], len(last6)
+    out["hi6"] = max(last6)   # högsta nivån samma tid: skiljer ett ras från en dipp (hasCrashed i methods.js)
 
     # Trend: median senaste 24 h mot median 24-72 h bakåt
     older = [p for t, p in pts if cur_ts - WINDOW_H * 3600 <= t < cur_ts - 24 * 3600]

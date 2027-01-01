@@ -111,6 +111,20 @@ t("ett livepris som är lika med radarns räknas inte som en andra mätning", ()
   assert.deepStrictEqual(dips(live(flash, 464000)), [464000]);                        // en ny mätning på samma nivå
 });
 
+t("ett ras på 6 timmar är ingen dipp, även om priset för 6 timmar sedan råkade vara lågt", () => {
+  // Quinten Timber 1 jan 2027 kl 21:16 UTC
+  const timber = card({ id: 4, price: 214000, prev: 214000, med3: 220000, med24: 253500, peak3h: 273000, liq: 0.39, trend: 28.7, ch: { "6h": -14.7, "1h": 0 } });
+  const dips = (c, opts) => lists([c], opts).dips.length;
+  assert.strictEqual(dips(timber), 1);                            // äldre data utan hi6: som förut
+  assert.strictEqual(dips({ ...timber, hi6: 341000 }), 0);
+  assert.strictEqual(R.cardAdvice({ ...timber, hi6: 341000 }, s, [], calm).verdict, "AVSTA");
+  assert.strictEqual(M.adviceWithMethods(R.cardAdvice(timber, s, [], calm), { ...timber, hi6: 341000 }, s, [], calm).verdict, "AVSTA");      // kortets sida säger samma sak
+  assert.deepStrictEqual([dips({ ...dear, hi6: 533000 }), dips({ ...dear, hi6: 534000 })], [1, 0]);      // gränsen går vid 25 %
+  const big = { ...dear, price: 600000, prev: 600000, med3: 602000, med24: 650000, peak3h: 660000, hi6: 850000 };
+  const l = M.lists([big], { ...s, budget: 4000000 }, [], calm);
+  assert.deepStrictEqual(ids(l), [[], [], []]);                   // blir inte ett bud i stället
+});
+
 t("dippens köpgräns ryms i taket", () => {
   assert.strictEqual(lists([{ ...dear, price: 498000, prev: 504000, med3: 505000, med24: 540000, peak3h: 545000 }]).dips.length, 0);
 });
