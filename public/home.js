@@ -22,6 +22,14 @@
       add(big.dips, "Expensive", "Dip"); add(big.icons, "Expensive", "Icon, bid only"); add(big.bids, "Expensive", "Bid only");
       return out.sort((a, b) => isReady(b) - isReady(a));
     }
+    const PAGE_OF = { Session: "Trading Session", Lazy: "Lazy Trading", Expensive: "Expensive Cards" };
+    const asRow = o => ({ ...o.r, net: o.net, from: PAGE_OF[o.method], notes: ctx.buyNotes(o.r) });
+    // Kortets rad i köplistorna när det öppnas från en annan sida.
+    function bestRow(id) {
+      const opts = { ...ctx.ideaOpts(), stale: ctx.stale() };
+      const o = opportunities(R.passView(S.data.cards, S.settings, S.positions, opts), R.lazyList(S.data.cards, S.settings, S.positions, opts), ctx.methodLists()).find(x => x.r.c.id === id);
+      return o ? asRow(o) : ctx.ideaRow(id);
+    }
     const SORTS = { name: o => o.r.name, price: o => o.r.m, buy: o => o.r.buyMax, sell: o => o.r.sell, net: o => o.net, roi: o => o.roi, ch24: o => (o.r.c.ch || {})["24h"] ?? -999 };
     function sorted(rows) {
       const { key, dir } = S.homeSort || {}, val = SORTS[key];
@@ -32,7 +40,7 @@
         const on = S.homeSort && S.homeSort.key === key, dir = on ? S.homeSort.dir : 0;
         return `<th class="${cls}" aria-sort="${on ? (dir > 0 ? "ascending" : "descending") : "none"}"><button type="button" class="ths" data-hsort="${key}">${text}<i>${on ? (dir > 0 ? "▲" : "▼") : ""}</i></button></th>`;
       };
-      return `<div class="tw opp"><table><thead><tr>${th("name", "Player", "l")}<th class="l">Status</th>${th("price", "Price now")}${th("buy", "Buy ≤")}${th("sell", "List at")}${th("net", "Net")}${th("roi", "ROI", "hide-t")}${th("ch24", "24h", "hide-m")}<th class="hide-t">${ctx.trendLabel()}</th><th class="hide-t">Buy – now – list</th><th><span class="sr">Action</span></th></tr></thead><tbody>
+      return `<div class="tw opp" data-list="home"><table><thead><tr>${th("name", "Player", "l")}<th class="l">Status</th>${th("price", "Price now")}${th("buy", "Buy ≤")}${th("sell", "List at")}${th("net", "Net")}${th("roi", "ROI", "hide-t")}${th("ch24", "24h", "hide-m")}<th class="hide-t">${ctx.trendLabel()}</th><th class="hide-t">Buy – now – list</th><th><span class="sr">Action</span></th></tr></thead><tbody>
         ${rows.map(({ r, label, net, roi }, i) => { const c = r.c; return `<tr data-id="${c.id}">${ctx.who(c, r.name, `${esc(c.rarity || "")} · ${label}${r.have ? ` · you have ${r.have}` : ""}${ctx.buyNotes(r)}`)}
           <td class="l">${ctx.statusTag(r)}</td><td data-price="${c.id}">${fmt(r.m)}</td><td>${ctx.px(r.buyMax, "buyp")}</td><td>${ctx.px(r.sell, "lst")}</td>
           <td class="${net > 0 ? "pos" : "neg"}">${fmt(net)}</td><td class="hide-t">${roi.toFixed(1)}%</td>
@@ -43,7 +51,7 @@
     function opportunitiesCard(v, lazy, big) {
       const all = opportunities(v, lazy, big), pick = METHODS.includes(S.f.homeMethod) ? S.f.homeMethod : "All";
       const match = all.filter(o => (pick === "All" || o.method === pick) && (!S.f.homeNow || isReady(o))), rows = sorted(match), shown = S.homeAll ? rows : rows.slice(0, ROWS);
-      S.homeBuys = shown.map(o => o.r);
+      S.homeBuys = shown.map(o => o.r); ctx.showRows("home", all.map(asRow));
       const seg = ["All", ...METHODS].map(k => `<button type="button" data-hmethod="${k}" aria-pressed="${pick === k}">${k}<small>${k === "All" ? all.length : all.filter(o => o.method === k).length}</small></button>`).join("");
       const ready = all.filter(isReady).length;
       const none = v.paused ? UI.empty("stop", "Buying is paused", esc(ctx.PASS_PAUSED[v.paused]))
@@ -159,6 +167,6 @@
         <div class="stack">${ctx.planCard()}<section class="card flush"><div class="ch"><h2>Upcoming content</h2></div>${events.length ? `<ul class="cal">${events.map(e => `<li>${UI.icon("calendar")}<b>${esc(e.label)}</b><span>${when(e.ts)}</span><em>in ${ctx.leftText(e.ts - now())}</em></li>`).join("")}</ul>` : UI.empty("calendar", "No release is known right now")}</section></div></div>
         <div class="duo">${table("Biggest rises", "Last 24 h, cards from 20,000 that trade often", 1)}${table("Biggest falls", "A fall alone is not a reason to buy", -1)}</div><p class="foot">FUTBIN’s index, gainers and losers are in <a href="#popular">Popular</a>.</p>`;
     }
-    return { viewHome, bindHome, viewMarket, profitCard, bindProfit, attention, actionCard };
+    return { bestRow, viewHome, bindHome, viewMarket, profitCard, bindProfit, attention, actionCard };
   };
 })(typeof self !== "undefined" ? self : this);

@@ -16,7 +16,7 @@
   const S = {
     data: null, paper: null, err: null, settings: R.withDefaults({}), positions: [], watchlist: [],
     pop: null, market: null, futbinIds: {}, futbinPrices: {}, futbinSales: {}, pageVerdicts: {},
-    view: "top", sort: { key: "rank", dir: 1 }, sel: null, logFor: null, limit: 100,
+    view: "top", sort: { key: "rank", dir: 1 }, sel: null, selList: null, selFrom: null, shown: {}, logFor: null, limit: 100,
     f: { q: "", strat: "best", minSig: "HOLD/WAIT", min: "", max: "", buyNow: false, popular: false, named: true, group: "", afford: true },
   };
 
@@ -132,6 +132,10 @@
     if (r.tier === "icon" || r.tier === "bid") return tag("BID", "snipe");
     return r.wait ? tag("WAIT", "wait") : tag("SNIPE", "snipe");
   }
+  // Raderna som listorna på sidan visar. Kortets sida tar status och priser härifrån, så att den alltid säger samma sak som listan.
+  // list = data-list på tabellraden. En rad har c, name, m, buyMax, sell, net och from, och ibland status och notes (färdig html), bid (maxbud i listan) och noButton (listan saknar Bought).
+  const showRows = (list, rows) => { S.shown = { ...S.shown, [list]: new Map(rows.map(r => [String(r.c.id), r])) }; };
+  const shownRow = id => [S.shown[S.selList], ...Object.values(S.shown)].map(rows => rows && rows.get(String(id))).find(Boolean) || null;
   const leftText = ms => { const m = Math.max(0, Math.round(ms / 60000)), h = Math.floor(m / 60); return h >= 48 ? `${Math.floor(h / 24)} days` : h ? `${h} h ${m % 60} min` : `${m} min`; };
 
   const now = () => Date.now();
@@ -328,25 +332,26 @@
   // Klick som fungerar på alla sidor: kopiera ett pris, bevaka, öppna ett kort. En rad öppnar kortet om du inte klickar på något annat i den.
   document.addEventListener("click", e => {
     const at = q => e.target.closest(q), star = at("[data-star]"), price = at("[data-copy]"), link = at('a[href^="#card="]'), row = at("tr[data-id]");
-    if (star) return toggleWatch(+star.dataset.star);
+    if (star) return toggleWatch(+star.dataset.star, star.closest("#drawer") && (cardRow(cardOf(star.dataset.star)).row || {}).buyMax);
     if (price) return copyText(price.dataset.copy, `${fmt(price.dataset.copy)} copied`);
-    if (link && !(e.ctrlKey || e.metaKey || e.shiftKey)) { e.preventDefault(); return openCard(+link.getAttribute("href").slice(6)); }
-    if (row && !at("a,button,input,select,label,summary")) openCard(+row.dataset.id);
+    const list = (at("[data-list]") || { dataset: {} }).dataset.list || null;
+    if (link && !(e.ctrlKey || e.metaKey || e.shiftKey)) { e.preventDefault(); return openCard(+link.getAttribute("href").slice(6), list); }
+    if (row && !at("a,button,input,select,label,summary")) openCard(+row.dataset.id, list);
   });
   const copyText = (text, done) => navigator.clipboard.writeText(text).then(() => UI.toast(done), () => UI.toast("Could not copy. Select the number and copy it yourself.", { kind: "err" }));
 
   // ---------------------------------------------------------- kortet i panelen till höger
   const COVER_PX = 640;
   let cameFrom = null;
-  function openCard(id) {
-    if (S.sel === id) return closeCard();
+  function openCard(id, list = null) {
+    if (S.sel === id && S.selList === list) return closeCard();
     if (!S.sel) cameFrom = document.activeElement;
-    S.sel = id; S.logFor = null; drawCard();
+    S.sel = id; S.selList = list; S.selFrom = null; S.logFor = null; drawCard();
     $("#drawer").focus({ preventScroll: true });
   }
   function closeCard() {
     const id = S.sel;
-    S.sel = null; S.logFor = null; drawCard();
+    S.sel = null; S.selList = null; S.selFrom = null; S.logFor = null; drawCard();
     const back = cameFrom && cameFrom.isConnected ? cameFrom : document.querySelector(`#main a.pn[href="#card=${id}"]`);      // raden kan ha ritats om sedan dess
     if (back) back.focus({ preventScroll: true });
   }
@@ -366,10 +371,10 @@
   }
   document.addEventListener("keydown", e => { if (e.key === "Escape" && S.sel && !document.querySelector("dialog[open]")) closeCard(); });
 
-  async function toggleWatch(id) {
+  async function toggleWatch(id, limit) {      // limit = köpgränsen som kortets sida visar
     const c = cardOf(id), at = S.watchlist.findIndex(w => String(w.eaId) === String(id)), gone = S.watchlist[at], isOn = at >= 0;
     const r = !isOn && rowFor(c, regime());
-    S.watchlist = isOn ? S.watchlist.filter(w => String(w.eaId) !== String(id)) : [...S.watchlist, { eaId: id, name: nameOf(c), target: r.st.max_buy || null, added: now() }];
+    S.watchlist = isOn ? S.watchlist.filter(w => String(w.eaId) !== String(id)) : [...S.watchlist, { eaId: id, name: nameOf(c), target: limit || r.st.max_buy || null, added: now() }];
     await save("watchlist", S.watchlist); render();
     UI.toast(`${c ? nameOf(c) : "The card"} ${isOn ? "removed from" : "added to"} the watchlist`, isOn ? { label: "Undo", onAction: () => rewatch(gone, at) } : {});
   }
@@ -385,7 +390,7 @@
     const p = c.spark || [];
     if (p.length < 3) return UI.empty("market", "No graph yet");
     const W = window.innerWidth <= COVER_PX ? 360 : 440, H = 170, pad = 34, right = 112;      // right = plats för etiketterna
-    const lines = [["floor P10", c.p10, "#64748b"], ["ceiling P80", c.p80, "#94a3b8"], ["max buy", st.max_buy, "#34d399"], ["list at", st.sell, "#60a5fa"]].filter(x => x[1]);
+    const lines = [["floor P10", c.p10, "#64748b"], ["ceiling P80", c.p80, "#94a3b8"], [st.buyLabel || "max buy", st.max_buy, "#34d399"], ["list at", st.sell, "#60a5fa"]].filter(x => x[1]);
     const vals = p.concat(lines.map(x => x[1]));
     const lo = Math.min(...vals) * 0.99, hi = Math.max(...vals) * 1.01;
     const y = v => H - pad / 2 - (v - lo) / (hi - lo || 1) * (H - pad);
@@ -401,33 +406,29 @@
       <div class="note">Own history (${c.hours} h, thinned to ${p.length} points). High/low in this window: ${fmt(c.high)} / ${fmt(c.low)}.</div>`;
   }
 
-  function detail() {
-    if (!S.sel || !S.data) return "";
-    const c = S.data.cards.find(x => x.id === S.sel);
-    if (!c) return "";
-    const r = rowFor(c, regime()), st = r.st;
-    const fb = S.futbinPrices[c.id];
-    const why = st.capsText.concat(st.reasonsText);
-    const strRow = x => `<tr><td class="l">${STRAT[x.key]}</td><td>${x.valid ? '<span class="pos">yes</span>' : '<span class="neg">no</span>'}</td><td>${fmt(x.max_buy)}</td><td>${fmt(x.sell)}</td><td>${fmt(x.net)}</td><td>${x.score}</td><td>${sigTag(x.signal)}</td><td class="l mut" style="white-space:normal">${esc(x.capsText.concat(x.reasonsText).join(" · ") || "conditions met")}</td></tr>`;
-    const log = S.logFor === c.id ? `<form class="form lg" id="lg">
-        <label>Quantity<input id="lg-q" name="qty" type="number" inputmode="numeric" value="1" min="1"></label>
-        <label>Buy price<input id="lg-p" name="buy" type="number" inputmode="numeric" value="${st.buy_now ? st.rec_buy : st.max_buy || c.price}"></label>
-        <label>Target price<input id="lg-t" name="target" type="number" inputmode="numeric" value="${st.sell || ""}"></label>
-        <button class="btn pri" id="lg-ok" type="submit">Save buy</button></form>` : "";
-    return `<header class="dh">${UI.thumb(c, r.name)}<div><h2 id="d-name">${esc(r.name)} <span class="rt">${c.rating || ""}</span></h2><div class="sub">${esc(rar(c))}${c.club ? " · " + esc(c.club) : ""}</div></div>
-      ${sigTag(st.signal)}<button class="ib" type="button" id="d-close" aria-label="Close" data-tip="Close (Esc)">${UI.icon("x")}</button></header>
-      <div class="db"><div class="big"><div><small>Max buy</small>${px(st.max_buy, "buyp")}</div><div><small>List at</small>${px(st.sell, "lst")}</div><div><small>Profit after tax</small><b class="${netCls(st.net)}">${fmt(st.net)}</b></div></div>
-        ${UI.ladder({ lo: c.lo24, hi: c.hi24, buy: st.max_buy, price: c.price, sell: st.sell })}
-        <div class="da"><button class="btn pri" type="button" id="d-log">Log buy</button>
-          <button class="btn" type="button" data-star="${c.id}">${S.watchlist.some(w => String(w.eaId) === String(c.id)) ? "Stop watching" : "Watch"}</button>
-          ${c.url ? `<a class="btn" href="${esc(c.url)}#prices" target="_blank" rel="noopener">FUT.GG ${UI.icon("external")}</a>` : ""}<a class="btn" href="${esc(fbUrl(c))}" target="_blank" rel="noopener">FUTBIN ${UI.icon("external")}</a></div>${log}
-        ${chart(c, st)}
-        ${c.live_odd ? `<div class="notice warn">${UI.icon("alert")}<div>FUT.GG now shows ${fmt(c.live_odd)}, far from the card’s normal level (median ${fmt(c.med24)}). Probably a mispriced listing or a data error – not used. Check the price in the game.</div></div>` : ""}
-        <div class="kv"><span>Market price (FUT.GG${c.price_ts ? " live" : ""})</span><span>${fmt(c.price)} <span class="mut">${c.price_ts ? Math.round((now() - c.price_ts) / 60000) : c.age_min} min${c.radar_price != null && c.radar_price !== c.price ? ` · at the scan ${fmt(c.radar_price)}` : ""}</span></span></div>
-        ${(() => { const lv = R.liveFor(c, S.futbinPrices, now(), S.settings.liveMaxMin, S.data.generated_at); const mk = lv ? lv.price : c.price; const k = R.snipeCalc(mk, c, Object.assign({}, S.settings, { bidSellMode: "markup" }));
+  // Sidorna vars egna tabeller visar strategins priser. Där gäller de, och köplistans rad nämns bredvid.
+  const STRATEGY_PAGES = ["radar", "rebound", "popular", "watch"];
+  const openRow = c => rowFor(c, regime(), tab() === "rebound" ? "rebound" : null);      // samma strategi som i tabellen
+  const isBid = row => row.tier === "icon" || row.tier === "bid";
+  function cardRow(c) {
+    const own = shownRow(c.id), best = own ? null : ctx.home.bestRow(c.id);
+    if (own || (best && !STRATEGY_PAGES.includes(tab()))) { const row = own || best; S.selFrom = row.from; return { row }; }
+    return { row: null, other: best, left: S.selFrom };
+  }
+  function listNotice({ row, other, left }) {
+    if (row) return `<p class="from">Status and prices from <b>${esc(row.from)}</b>.${row.have ? ` You have ${row.have}.` : ""}${row.snipe ? ` Search at ${fmt(row.snipe)} or less for more copies.` : ""}${row.bid ? ` Max bid ${fmt(row.bid)}.` : ""}${row.notes || ""}</p>`;
+    const gone = left ? `<div class="notice warn">${UI.icon("alert")}<div>This card is no longer in ${esc(left)}. The numbers below are from All Cards.</div></div>` : "";
+    return gone + (other ? `<div class="notice">${UI.icon("info")}<div>Also in <b>${esc(other.from)}</b> ${statusTag(other)}<br>${isBid(other) ? "Max bid" : "Buy ≤"} ${px(other.buyMax, "buyp")} list at ${px(other.sell, "lst")}</div></div>` : "");
+  }
+  // Strategins egna siffror. Kortet kan stå i en köplista med andra priser, för listorna har andra regler.
+  const strategyMore = st => `<div class="kv"><span>Quick sell / normal / slow</span><span>${fmt(st.quick_sell)} / ${fmt(st.sell)} / ${fmt(st.slow_sell)}</span></div>
+        <div class="kv"><span>Break-even</span><span>${fmt(st.break_even)}</span></div>
+        <div class="kv"><span>Expected / potential profit</span><span>${fmt(st.net_expected)} / ${fmt(st.net_potential)}</span></div>
+        <div class="kv"><span>If the market falls 1/3/5/10%</span><span>${st.stress ? ["1", "3", "5", "10"].map(k => `<span class="${st.stress[k] >= 0 ? "pos" : "neg"}">${fmt(st.stress[k])}</span>`).join(" / ") : "–"}</span></div>`;
+  function strategyHtml(c, r, why) {
+    const st = r.st;
+    return `${(() => { const lv = R.liveFor(c, S.futbinPrices, now(), S.settings.liveMaxMin, S.data.generated_at); const mk = lv ? lv.price : c.price; const k = R.snipeCalc(mk, c, Object.assign({}, S.settings, { bidSellMode: "markup" }));
           return k ? `<div class="kv"><span>Snipe at ${fmt(mk)} (${lv ? "FUTBIN" : "FUT.GG"})</span><span>snipe ≤ <b>${fmt(k.maxSnipe)}</b> · bid ≤ ${fmt(k.maxBid)} · list at ${fmt(k.sell)} · net ${fmt(k.net)}</span></div>` : ""; })()}
-        ${fb ? `<div class="kv"><span>FUTBIN (last time you opened the page)</span><span>${fmt(fb.price)} <span class="mut">${Math.round((now() - fb.ts) / 60000)} min ago</span></span></div>` : ""}
-        ${pv(c.id) ? `<div class="kv"><span>3-day graph FUT.GG (${esc(pv(c.id).basis)})</span><span>${pvTag(c.id).replace("<br>", "")}${pv(c.id).reason ? `<br><span class="mut">${esc(pv(c.id).reason)}</span>` : ""}</span></div>` : `<div class="kv"><span>3-day graph</span><span class="mut">open the card on FUT.GG to read the graph</span></div>`}
         <div class="kv"><span>Buy now?</span><span>${st.buy_now ? `<span class="pos">Yes, ≤ ${fmt(st.max_buy)}</span>` : `No – snipe ≤ ${fmt(st.max_buy)} (snipe target ${fmt(st.snipe)})`}</span></div>
         <div class="kv"><span>Recommended buy</span><span>${!st.valid ? "not valid" : st.buy_now ? fmt(st.rec_buy) : "snipe"}</span></div>
         <div class="kv"><span>Exit (sell if the price hits)</span><span>${fmt(st.exit)}${st.exit_loss == null ? "" : ` <span class="neg">${fmt(st.exit_loss)}</span>`}</span></div>
@@ -435,11 +436,42 @@
         <div class="kv"><span>Strategy</span><span>${STRAT[st.key]}, score ${st.score}, reliability ${c.rel_label} (${c.reliability})</span></div>
         <div class="kv"><span>Risk</span><span><span class="r-${r.risk.level}">${r.risk.level}</span>${r.risk.why.length ? " " + esc(r.risk.why.join(", ")) : ""}</span></div>
         ${why.length ? `<h3>Why not now</h3><ul class="why">${why.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : `<p class="pos">All conditions for the strategy are met.</p>`}
-        ${st.note ? `<div class="note">${esc(st.note)}</div>` : ""}
-        ${help("numbers", `<div class="kv"><span>Quick sell / normal / slow</span><span>${fmt(st.quick_sell)} / ${fmt(st.sell)} / ${fmt(st.slow_sell)}</span></div>
-        <div class="kv"><span>Break-even</span><span>${fmt(st.break_even)}</span></div>
-        <div class="kv"><span>Expected / potential profit</span><span>${fmt(st.net_expected)} / ${fmt(st.net_potential)}</span></div>
-        <div class="kv"><span>If the market falls 1/3/5/10%</span><span>${st.stress ? ["1", "3", "5", "10"].map(k => `<span class="${st.stress[k] >= 0 ? "pos" : "neg"}">${fmt(st.stress[k])}</span>`).join(" / ") : "–"}</span></div>
+        ${st.note ? `<div class="note">${esc(st.note)}</div>` : ""}`;
+  }
+
+  function detail() {
+    if (!S.sel || !S.data) return "";
+    const c = S.data.cards.find(x => x.id === S.sel);
+    if (!c) return "";
+    const r = openRow(c), st = r.st;
+    const found = cardRow(c), row = found.row;
+    // Det som visas överst: listans rad när kortet står i en lista, annars strategin.
+    const top = row ? { max_buy: row.buyMax, sell: row.sell, net: row.net, price: row.m, buyLabel: isBid(row) ? "max bid" : "buy ≤" } : { ...st, price: c.price };
+    const fb = S.futbinPrices[c.id];
+    const why = st.capsText.concat(st.reasonsText);
+    const strRow = x => `<tr><td class="l">${STRAT[x.key]}</td><td>${x.valid ? '<span class="pos">yes</span>' : '<span class="neg">no</span>'}</td><td>${fmt(x.max_buy)}</td><td>${fmt(x.sell)}</td><td>${fmt(x.net)}</td><td>${x.score}</td><td>${sigTag(x.signal)}</td><td class="l mut" style="white-space:normal">${esc(x.capsText.concat(x.reasonsText).join(" · ") || "conditions met")}</td></tr>`;
+    const log = S.logFor === c.id ? `<form class="form lg" id="lg">
+        <label>Quantity<input id="lg-q" name="qty" type="number" inputmode="numeric" value="1" min="1"></label>
+        <label>Buy price<input id="lg-p" name="buy" type="number" inputmode="numeric" value="${row ? ctx.payFor(row) || c.price : st.buy_now ? st.rec_buy : st.max_buy || c.price}"></label>
+        <label>Target price<input id="lg-t" name="target" type="number" inputmode="numeric" value="${top.sell || ""}"></label>
+        <button class="btn pri" id="lg-ok" type="submit">Save buy</button></form>` : "";
+    return `<header class="dh">${UI.thumb(c, r.name)}<div><h2 id="d-name">${esc(r.name)} <span class="rt">${c.rating || ""}</span></h2><div class="sub">${esc(rar(c))}${c.club ? " · " + esc(c.club) : ""}</div></div>
+      ${row ? row.status || statusTag(row) : sigTag(st.signal)}<button class="ib" type="button" id="d-close" aria-label="Close" data-tip="Close (Esc)">${UI.icon("x")}</button></header>
+      <div class="db"><div class="big"><div><small>${row ? (isBid(row) ? "Max bid" : "Buy ≤") : "Max buy"}</small>${px(top.max_buy, "buyp")}</div><div><small>List at</small>${px(top.sell, "lst")}</div><div><small>Profit after tax</small><b class="${netCls(top.net)}">${fmt(top.net)}</b></div></div>
+        ${listNotice(found)}
+        ${UI.ladder({ lo: c.lo24, hi: c.hi24, buy: top.max_buy, price: top.price, sell: top.sell })}
+        <div class="da"><button class="btn pri" type="button" id="d-log">Log buy</button>
+          <button class="btn" type="button" data-star="${c.id}">${S.watchlist.some(w => String(w.eaId) === String(c.id)) ? "Stop watching" : "Watch"}</button>
+          ${c.url ? `<a class="btn" href="${esc(c.url)}#prices" target="_blank" rel="noopener">FUT.GG ${UI.icon("external")}</a>` : ""}<a class="btn" href="${esc(fbUrl(c))}" target="_blank" rel="noopener">FUTBIN ${UI.icon("external")}</a></div>${log}
+        ${chart(c, top)}
+        ${c.live_odd ? `<div class="notice warn">${UI.icon("alert")}<div>FUT.GG now shows ${fmt(c.live_odd)}, far from the card’s normal level (median ${fmt(c.med24)}). Probably a mispriced listing or a data error – not used. Check the price in the game.</div></div>` : ""}
+        <div class="kv"><span>Market price (FUT.GG${c.price_ts ? " live" : ""})</span><span>${fmt(c.price)} <span class="mut">${c.price_ts ? Math.round((now() - c.price_ts) / 60000) : c.age_min} min${c.radar_price != null && c.radar_price !== c.price ? ` · at the scan ${fmt(c.radar_price)}` : ""}</span></span></div>
+        ${row && row.m !== c.price ? `<div class="kv"><span>Price now in the list</span><span>${fmt(row.m)}</span></div>` : ""}
+        ${row ? "" : strategyHtml(c, r, why)}
+        ${fb ? `<div class="kv"><span>FUTBIN (last time you opened the page)</span><span>${fmt(fb.price)} <span class="mut">${Math.round((now() - fb.ts) / 60000)} min ago</span></span></div>` : ""}
+        ${pv(c.id) ? `<div class="kv"><span>3-day graph FUT.GG (${esc(pv(c.id).basis)})</span><span>${pvTag(c.id).replace("<br>", "")}${pv(c.id).reason ? `<br><span class="mut">${esc(pv(c.id).reason)}</span>` : ""}</span></div>` : `<div class="kv"><span>3-day graph</span><span class="mut">open the card on FUT.GG to read the graph</span></div>`}
+        ${row ? help("score", strategyHtml(c, r, why) + strategyMore(st), `All Cards score: ${st.signal}, ${st.score}`) : ""}
+        ${help("numbers", `${row ? `<div class="kv"><span>Break-even at ${fmt(top.max_buy || top.price)}</span><span>${fmt(R.breakEven(top.max_buy || top.price))}</span></div>` : strategyMore(st)}
         <div class="kv"><span>Change 30m/1h/3h/6h/12h/24h/7d</span><span>${["30m", "1h", "3h", "6h", "12h", "24h", "7d"].map(k => pct(c.ch?.[k])).join(" ")}</span></div>
         <div class="kv"><span>Volatility / swing / liquidity*</span><span>${c.vol ?? "–"}% / ${c.range_pct ?? "–"}% / ${c.liq != null ? Math.round(c.liq * 100) + "%" : "–"}</span></div>
         <div class="kv"><span>Peaks at the ceiling (72 h)</span><span>${c.touches ?? "–"}</span></div>
@@ -450,13 +482,15 @@
   }
   function bindDetail() {
     $("#d-close").onclick = closeCard;
-    $("#d-log").onclick = () => { S.logFor = S.logFor ? null : S.sel; drawCard(); const f = $("#lg-p"); if (f) { f.focus(); f.select(); } };
+    const c = cardOf(S.sel), { row } = cardRow(c);
+    // Kort från en köplista loggas som med Bought i listan, så att listpriset och uppföljningen blir desamma.
+    $("#d-log").onclick = row && !row.noButton ? async () => { if (await ctx.logBuy(row)) { closeCard(); render(); } } : () => { S.logFor = S.logFor ? null : S.sel; drawCard(); const f = $("#lg-p"); if (f) { f.focus(); f.select(); } };
     const form = $("#lg");
     if (form) form.onsubmit = async e => {
       e.preventDefault();
-      const c = cardOf(S.sel), r = rowFor(c, regime()), price = +$("#lg-p").value;
+      const r = openRow(c), price = +$("#lg-p").value;
       if (!price) { $("#lg-p").focus(); return; }
-      await addPosition({ id: "p" + now(), eaId: c.id, name: nameOf(c), rating: c.rating, group: c.group, strategy: r.st.key, exitPrice: r.st.exit || null,
+      await addPosition({ id: "p" + now(), eaId: c.id, name: nameOf(c), rating: c.rating, group: c.group, ...(row ? ctx.followAs(row, price) : { strategy: r.st.key, exitPrice: r.st.exit || null }),
         qty: Math.max(1, +$("#lg-q").value || 1), buyPrice: price, targetSell: +$("#lg-t").value || null, buyTs: now() });
       closeCard(); render();
     };
@@ -518,11 +552,11 @@
 
   // ---------------------------------------------------------- routing
   const tab = () => { const h = location.hash.slice(1); return h.startsWith("card=") ? "radar" : Object.hasOwn(PAGES, h) ? h : "home"; };
-  const ctx = { S, R, M, UI, Store, $, esc, fmt, pct, signed, now, save, render, renderCalm, load, tab, fetchData, banners, help, who, px, tag, stat, statusTag, panel, kpi, sigTag, regime, stale, rowFor, nameOf, rar, popName, fbUrl, fbSalesUrl, pages, cardOf, currentPrice, stPrice, trendLabel, sortTool, bindSort, rewatch,
+  const ctx = { S, R, M, UI, Store, $, esc, fmt, pct, signed, now, save, render, renderCalm, load, tab, fetchData, banners, help, who, px, tag, stat, statusTag, showRows, panel, kpi, sigTag, regime, stale, rowFor, nameOf, rar, popName, fbUrl, fbSalesUrl, pages, cardOf, currentPrice, stPrice, trendLabel, sortTool, bindSort, rewatch,
     ideaOpts, PASS_PAUSED, METHOD_PAUSED, REGC, STRAT, leftText, planCard, notifCard, bindPositions, addPosition, copyText };
   ctx.home = self.RadarHome(ctx);
   const buy = self.RadarBuy(ctx), mine = self.RadarMine(ctx);
-  ctx.logBuy = buy.logBuy; ctx.buyNotes = buy.buyNotes; ctx.methodLists = buy.methodLists;
+  Object.assign(ctx, { logBuy: buy.logBuy, payFor: buy.payFor, followAs: buy.followAs, buyNotes: buy.buyNotes, methodLists: buy.methodLists, ideaRow: buy.ideaRow });
   const radar = only => [() => viewRadar(only), () => { bindFilters(); bindTable(); }];
   const VIEWS = { home: [ctx.home.viewHome, ctx.home.bindHome], market: [ctx.home.viewMarket], radar: radar(false), rebound: radar(true), ...buy.pages, ...mine.pages };
   let lastTab = null;
@@ -543,11 +577,13 @@
     if (isCard) { S.sel = +h.slice(5); history.replaceState(null, "", "#radar"); }
     const t = tab(), isNewPage = lastTab !== null && lastTab !== t;
     lastTab = t;
+    if (isNewPage) { S.selList = null; S.selFrom = null; }
     if (isNewPage && !isCard) { S.sel = null; S.logFor = null; }
     navigation(isNewPage);
     if (S.data) header();
     const main = $("#main"), back = isNewPage ? null : focusKey(main), [view, bind] = VIEWS[t];
     if (!S.data && t !== "settings" && t !== "portfolio") { main.innerHTML = S.err ? banners() : UI.skeleton(); return; }
+    S.shown = {};
     let html = view();
     if (typeof html !== "string") { html = await html; if (tab() !== t) return; }      // Paper och Settings hämtar data, och du kan ha bytt sida under tiden
     main.innerHTML = html;

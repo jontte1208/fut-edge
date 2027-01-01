@@ -266,5 +266,45 @@ async function liveTab(cards, files) {
   assert.strictEqual(start.stillOpen, true, "en öppnad förklaring är öppen när sidan ritas om");
   assert.match((await menu([], { regime: { state: "MARKET CRASH" } })).home, /Do not buy right now.*Buying is paused/);
   assert.match((await menu([], soon)).home, /Buy fewer cards now/);
-  console.log("dashboard: 5 tester OK");
+  // Kortets sida: samma status och priser som raden i listan, även när strategin säger något annat
+  const panel = w => { const d = w.document.querySelector("#drawer"); return { tag: d.querySelector("#d-close").previousElementSibling.textContent, big: [...d.querySelectorAll(".big > div")].map(x => x.lastChild.textContent), text: d.textContent.replace(/\s+/g, " ") }; };
+  const row = (w, q) => { const tr = w.document.querySelector(q), px = k => tr.querySelector(k).textContent; return { tr, tag: tr.querySelector(".tag") && tr.querySelector(".tag").textContent, buy: px(".buyp"), sell: px(".lst") }; };
+  const go = async (w, hash) => { w.location.hash = hash; await new Promise(done => setTimeout(done, 20)); };
+  const dip = live({ id: 2, name: "Dippad", price: 400000, med3: 402000, med24: 430000, strategies: [{ ...strategy, max_buy: 390000, sell: 420000, signal: "AVOID", valid: false }] });
+  await checkAll([dip, dear(1)], {}, { presses: 0, saved: { filters: { minSig: "AVOID", afford: false } }, after: async ({ w, mem }) => {
+    const list = row(w, '[data-list="dbuy"] tr[data-id="2"]');
+    list.tr.click();
+    const card = panel(w);
+    assert.deepStrictEqual([card.tag, ...card.big.slice(0, 2)], [list.tag, list.buy, list.sell]);
+    assert.match(card.text, /Status and prices from Expensive Cards.*All Cards score: AVOID/);
+    w.document.querySelector("#d-log").click(); await answer(w);      // Log buy sparar listans pris och uppföljning
+    assert.deepStrictEqual(mem.positions.map(p => [p.eaId, p.targetSell, p.strategy, p.holdH]), [[2, Number(list.sell.replace(/,/g, "")), "pass", 24]]);
+    row(w, '[data-list="bbuy"] tr[data-id="1"]').tr.click();
+    assert.ok(panel(w).tag === "BID" && /Max bid/.test(panel(w).text), panel(w).text);
+    await go(w, "#radar");      // All Cards visar strategins siffror och nämner köplistan
+    w.document.querySelector('tr[data-id="1"]').click();
+    assert.match(panel(w).text, /Also in Expensive Cards BID/);
+  } });
+  // Watch i kortets sida sparar gränsen som visas, och listor utan Bought loggar flera kort på en gång
+  const gold = [1, 2, 3, 4, 5, 6].map(id => live({ id, name: "Fodder " + id, rating: 85, price: 2000, med24: 2100, p10: 1950, p80: 2800, url: url(id) }));
+  await checkAll([dip, ...gold.map(c => ({ ...c, id: c.id + 10 }))], {}, { presses: 0, after: async ({ w, mem }) => {
+    const list = row(w, '[data-list="dbuy"] tr[data-id="2"]');
+    list.tr.click(); w.document.querySelector("#drawer [data-star]").click(); await new Promise(done => setTimeout(done, 20));
+    assert.deepStrictEqual(mem.watchlist.map(x => x.target), [Number(list.buy.replace(/,/g, ""))]);
+    await go(w, "#fodder");
+    const tr = w.document.querySelector('[data-list="fodder85"]');
+    assert.ok(tr, w.document.querySelector("#main").textContent);
+    tr.querySelector("a.pn").click();
+    assert.match(panel(w).text, /Status and prices from Fodder, rating 85/);
+    w.document.querySelector("#d-log").click(); w.document.querySelector("#lg-q").value = "10";
+    w.document.querySelector("#lg").dispatchEvent(new w.Event("submit", { cancelable: true })); await new Promise(done => setTimeout(done, 20));
+    assert.deepStrictEqual(mem.positions.map(p => [p.qty, p.targetSell, p.strategy]), [[10, Number(tr.querySelector(".lst").textContent.replace(/,/g, "")), "idea"]]);
+  } });
+  // Kortet försvinner ur listan medan det är öppet
+  await checkAll([dip], {}, { presses: 0, after: async ({ w, mem }) => {
+    row(w, '[data-list="dbuy"] tr[data-id="2"]').tr.click();
+    await w.chrome.storage.local.set({ settings: { ...mem.settings, budget: 400000 } }); await new Promise(done => setTimeout(done, 30));
+    assert.ok(!w.document.querySelector('[data-list="dbuy"]') && /no longer in Expensive Cards/.test(panel(w).text), panel(w).text);
+  } });
+  console.log("dashboard: 8 tester OK");
 })().catch(e => { console.error(e); process.exit(1); });

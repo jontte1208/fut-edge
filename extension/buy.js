@@ -10,6 +10,8 @@
     const setF = fields => { S.f = { ...S.f, ...fields }; save("filters", S.f); render(); };
     const setS = async fields => { S.settings = { ...S.settings, ...fields }; await save("settings", S.settings); render(); };
     const tbl = (head, rows, cls = "") => `<div class="tw ${cls}"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    // En köptabell med samma rader till kortets sida, se showRows i dashboard.js.
+    const listed = (list, from, rows, html) => { ctx.showRows(list, rows.map(r => ({ notes: buyNotes(r), ...r, from }))); return html.replace('<div class="tw', `<div data-list="${list}" class="tw`); };
     const ACT = '<th><span class="sr">Action</span></th>';
     const paused = text => UI.empty("stop", "Buying is paused", esc(text));
     const nothing = (title = "No card fits right now", text = "The list updates every minute.") => UI.empty("inbox", title, text);
@@ -28,22 +30,26 @@
     // Hur ofta bud har vunnit för gränsen eller mindre, enligt kortets sida på FUT.GG.
     const wonNote = w => (!w ? (Store.inExtension ? '<br><span class="warn">Not checked: open the card on FUT.GG before you bid</span>' : "") : w.under ? `<br><span class="pos">${w.under} of ${w.count} won bids were below the limit</span>` : `<br>${w.count ? `${w.count} won bids, none below the limit` : "No won bids on the page"}`);
     const bought = (attr, i) => `<td class="act"><button class="btn buy" type="button" data-${attr}="${i}">Bought</button></td>`;
+    const buyNotes = r => why(r) + (r.tier === "icon" || r.tier === "bid" ? wonNote(r.won) : "");
     const why = r => (r.risk ? `<br><span class="warn">Uncertain: ${esc(r.risk)}</span>` : !r.buyNow && r.wait ? `<br>${esc(r.wait)}` : "");
     // Netto räknas på Buy ≤, och på snipepriset på raden under.
-    const buyTable = (rows, attr) => tbl(`<th class="l">Player</th><th class="l">Status</th><th>Price now</th><th>Buy ≤</th><th>List at</th><th>Net</th><th class="hide-t">Buy – now – list</th>${ACT}`,
+    const buyTable = (rows, attr, from) => listed(attr, from, rows.map(r => ({ ...r, net: R.netProfit(r.buyMax, r.sell) })), tbl(`<th class="l">Player</th><th class="l">Status</th><th>Price now</th><th>Buy ≤</th><th>List at</th><th>Net</th><th class="hide-t">Buy – now – list</th>${ACT}`,
       rows.map((r, i) => `<tr data-id="${r.c.id}">${who(r.c, r.name, `${esc(r.c.rarity || "")}${readNote(r)}${r.have ? ` · you have ${r.have}` : ""}${links(r)}${why(r)}`)}<td class="l">${statusTag(r)}</td><td data-price="${r.c.id}">${fmt(r.m)}</td>
         <td>${px(r.buyMax, "buyp")}${r.snipe ? `<small>snipe ${fmt(r.snipe)}</small>` : ""}</td><td>${px(r.sell, "lst")}${soldNote(r)}</td><td class="pos">${fmt(R.netProfit(r.buyMax, r.sell))}${r.snipe ? `<small>${fmt(R.netProfit(r.snipe, r.sell))} at snipe</small>` : ""}</td>
-        <td class="hide-t">${UI.ladder({ lo: r.c.lo24, hi: r.c.hi24, buy: r.buyMax, price: r.m, sell: r.sell })}</td>${bought(attr, i)}</tr>`).join(""));
+        <td class="hide-t">${UI.ladder({ lo: r.c.lo24, hi: r.c.hi24, buy: r.buyMax, price: r.m, sell: r.sell })}</td>${bought(attr, i)}</tr>`).join("")));
     const bindBuy = (attr, rows) => all(`[data-${attr}]`, el => el.onclick = async () => { if (await logBuy(rows()[el.getAttribute(`data-${attr}`)])) render(); });
 
+    // Priset att föreslå, och hur köpet följs: kort i de två stegen i Trading Session, övriga i My Portfolio med en gräns 5 % under.
+    const payFor = r => (r.buyNow ? Math.min(r.m, r.buyMax) : r.buyMax);
+    const followAs = (r, price) => (r.tier ? { strategy: "pass", ...(r.holdH ? { holdH: r.holdH } : {}) } : { strategy: "idea", exitPrice: R.roundDown ? R.roundDown(price * 0.95) : Math.floor(price * 0.95 / 100) * 100 });
     // Loggar ett köp. Kort i de två stegen följs i Trading Session, övriga i My Portfolio.
     async function logBuy(r) {
-      const answer = await UI.ask({ title: `What did you pay for ${r.name}?`, label: "Price per card", value: String(r.buyNow ? Math.min(r.m, r.buyMax) : r.buyMax), ok: "Log buy",
+      const answer = await UI.ask({ title: `What did you pay for ${r.name}?`, label: "Price per card", value: String(payFor(r)), ok: "Log buy",
         text: `List it at <b class="lst">${fmt(r.sell)}</b>. The card is followed in ${r.tier ? "Trading Session" : "My Portfolio"} until it is sold.`,
         check: v => { const price = R.parseCoins(v); return !price || price < r.buyMax / 2 ? "Enter the full price, for example 54500." : ""; } });
       if (answer == null) return false;
       const price = R.parseCoins(answer), base = { id: "p" + now(), eaId: r.c.id, name: r.name, rating: r.c.rating, group: r.c.group, qty: 1, buyPrice: price, targetSell: r.sell, buyTs: now() };
-      await ctx.addPosition(r.tier ? { ...base, strategy: "pass", ...(r.holdH ? { holdH: r.holdH } : {}) } : { ...base, strategy: "idea", exitPrice: R.roundDown ? R.roundDown(price * 0.95) : Math.floor(price * 0.95 / 100) * 100 });
+      await ctx.addPosition({ ...base, ...followAs(r, price) });
       return true;
     }
 
@@ -52,7 +58,7 @@
       const v = R.passView(S.data.cards, S.settings, S.positions, { ...ideaOpts(), stale: stale() });
       const lower = v.open.filter(o => o.lowerTo), out = v.open.filter(o => !o.lowerTo), tied = v.open.reduce((sum, o) => sum + o.p.buyPrice * o.p.qty, 0), ready = v.buys.filter(r => r.buyNow).length;
       S.passBuys = v.buys; S.passOpen = v.open;
-      const buys = v.paused ? paused(PASS_PAUSED[v.paused]) : !v.buys.length ? nothing("No card is close to its max buy right now") : buyTable(v.buys, "pbuy");
+      const buys = v.paused ? paused(PASS_PAUSED[v.paused]) : !v.buys.length ? nothing("No card is close to its max buy right now") : buyTable(v.buys, "pbuy", "Trading Session");
       return banners() + `<div class="stats">${stat("tag", "Listed for sale", v.open.length, `bought for ${fmt(tied)}`)}${stat("alert", "Lower the price", lower.length, lower.length ? "see the list below" : "nothing to change")}
           ${stat("check", "Sold, last 12 h", v.sold, "in this session")}${stat("profit", "Profit, last 12 h", signed(v.net), "after tax")}</div>`
         + (lower.length ? ctx.home.actionCard({ lower, rest: [] }, "Lower the price") : "")
@@ -70,18 +76,22 @@
       const dip = r.dip == null ? '<span class="mut">–</span>' : `<span class="${r.dip >= 0.05 ? "pos" : r.dip ? "" : "mut"}">${r.dip >= 0.2 ? "over 20" : Math.round(r.dip * 100)}%</span>`;
       return dip + (r.hits == null ? "" : `<small class="${tone(r.hits, 10, 3)}">${r.hits} sold/h</small>`);
     }
+    const ideaSort = () => (S.f.ideaSort === "hits" ? "hits" : "safe");
+    const ideaRows = () => R.buyIdeas(S.data.cards, S.settings, { ...ideaOpts(), limit: 40, sort: ideaSort(), planOnly: !!S.f.ideaPlan });
+    const asIdea = r => ({ ...r, from: "Buy Ideas", bid: r.maxBid, notes: `<br>${esc(r.why.join(" · "))}` });
+    const ideaRow = id => { const r = ideaRows().find(x => x.c.id === id); return r ? asIdea(r) : null; };
     function viewIdeas() {
-      const sort = S.f.ideaSort === "hits" ? "hits" : "safe", min = S.settings.ideaMinRoi ?? 4;
-      const rows = S.ideaRows = R.buyIdeas(S.data.cards, S.settings, { ...ideaOpts(), limit: 40, sort, planOnly: !!S.f.ideaPlan }), ready = rows.filter(r => r.buyNow).length;
+      const sort = ideaSort(), min = S.settings.ideaMinRoi ?? 4;
+      const rows = S.ideaRows = ideaRows(), ready = rows.filter(r => r.buyNow).length;
       const tools = `<div class="form"><label>Sort by<select id="id-sort" name="sort">${option("safe", "24h low first", sort)}${option("hits", "Most hits first", sort)}</select></label>
         <label>Price<select id="id-plan" name="plan">${option("", "All prices", S.f.ideaPlan ? "1" : "")}${option("1", "30–200k: 24h low and 6% below", S.f.ideaPlan ? "1" : "")}</select></label>
         <label>Min profit<select id="id-roi" name="roi">${[2, 3, 4, 5, 6].map(v => option(v, `${v}%${v < 4 ? ", easier to get" : v > 4 ? ", harder to get" : ""}`, min)).join("")}</select></label></div>`;
-      const table = () => tbl(`<th class="l">Player</th><th class="l">Status</th><th>Price now</th><th>Buy ≤</th><th>Max bid</th><th>List at</th><th>Net</th><th class="hide-t">Hits</th><th class="hide-t">Confidence</th><th class="hide-w">${ctx.trendLabel()}</th>${ACT}`,
+      const table = () => listed("ilog", "Buy Ideas", rows.map(asIdea), tbl(`<th class="l">Player</th><th class="l">Status</th><th>Price now</th><th>Buy ≤</th><th>Max bid</th><th>List at</th><th>Net</th><th class="hide-t">Hits</th><th class="hide-t">Confidence</th><th class="hide-w">${ctx.trendLabel()}</th>${ACT}`,
         rows.map((r, i) => `<tr data-id="${r.c.id}">${who(r.c, r.name, `${esc(rar(r.c))}${r.popular ? ' · <span class="warn">popular</span>' : ""}${cardLink(r.c)}<div class="only-t">hits ${r.dip == null ? "–" : Math.round(r.dip * 100) + "%"}${r.hits == null ? "" : `, ${r.hits} sold/h`}, confidence ${r.conf} (${{ low: "24h low", under: "6% below" }[r.tier] || r.points + "/6"})</div><div class="reason" tabindex="0" data-tip="${esc(r.why.join(" · "))}">${esc(r.why.join(" · "))}</div>`)}
           <td class="l">${statusTag(r)}</td><td data-price="${r.c.id}">${fmt(r.m)}<small class="${r.gap <= 2 ? "pos" : ""}">${r.src}</small>${r.gap ? `<small>max buy ${r.gap}% below</small>` : ""}</td>
           <td>${px(r.buyMax, "buyp")}</td><td>${px(r.maxBid)}<small>net ${fmt(r.netBid)}</small></td><td>${px(r.sell, "lst")}</td><td class="pos">${fmt(r.net)}<small>${r.roi}%</small></td><td class="hide-t">${ideaHits(r)}</td>
           <td class="hide-t"><span class="r-${{ HIGH: "LOW", MEDIUM: "MEDIUM" }[r.conf] || "HIGH"}">${r.conf}</span><small>${{ low: "24h low", under: "6% below" }[r.tier] || r.points + "/6"}</small></td>
-          <td class="hide-w">${UI.levels(r.c.spark, r.buyMax, r.sell)}</td>${bought("ilog", i)}</tr>`).join(""));
+          <td class="hide-w">${UI.levels(r.c.spark, r.buyMax, r.sell)}</td>${bought("ilog", i)}</tr>`).join("")));
       return banners() + panel(`Buy ideas ${count(rows.length)}`, ready ? `<b class="pos">${ready}</b> can be bought right away` : "None at the max price this minute. Snipe or bid on them", (rows.length ? table() : nothing("No cards are at a good buy price right now"))
         + help("ideas", `<div class="note"><b>Cards at their 24h low first</b>, then cards at least 6% below the normal price as a backup, with the biggest discount at the top and at least ${fmt(S.settings.bidMinNet)} profit after tax per card. After that, other safe cards. The radar reads each card’s own price graph and removes cards that are crashing, spiking, choppy or in packs.</div>
           <div class="note"><b>How to actually get the cards:</b> Cards listed below the lowest price are usually bought by bots within seconds, so Buy Now snipes at 4–8% below are rare by hand. <b>Bids work better:</b> search for the player, set <i>Max Bid Price</i> = Max bid, and bid on auctions that end within about 10 min. Bid on 5–10 cards at the same time, and you will win a few.</div>
@@ -140,9 +150,9 @@
       const lazy = R.lazyList(S.data.cards, S.settings, S.positions, { ...ideaOpts(), stale: stale() }), many = methodLists();
       S.lazyBuys = lazy.buys; S.volumeBuys = many.volume.filter(r => r.sold != null);      // okollade kort är inga köpförslag, se volumeIdea
       const noneText = !Store.inExtension ? "Only checked by the extension on the computer." : S.check && S.check.on ? "Wait while the cards are being read." : many.volume.some(UNCHECKED.volume) ? "Press Check all to read what is listed and selling right now. It takes up to three minutes." : "No cheap card sells often enough above the lowest price right now.";
-      return banners() + panel(`Buy right away, then snipe more ${count(lazy.buys.length)}`, 'Buy the cheapest one listed, at most <b class="pos">Buy ≤</b>, and list it at <b class="lst">List at</b>. Want more copies? Search with the snipe price', (lazy.paused ? paused(PASS_PAUSED[lazy.paused]) : !lazy.buys.length ? nothing("No card is cheap enough right now") : buyTable(lazy.buys, "lbuy"))
+      return banners() + panel(`Buy right away, then snipe more ${count(lazy.buys.length)}`, 'Buy the cheapest one listed, at most <b class="pos">Buy ≤</b>, and list it at <b class="lst">List at</b>. Want more copies? Search with the snipe price', (lazy.paused ? paused(PASS_PAUSED[lazy.paused]) : !lazy.buys.length ? nothing("No card is cheap enough right now") : buyTable(lazy.buys, "lbuy", "Lazy Trading"))
           + help("lazy", `<div class="note">Cards from 10,000 that sell often, are below their normal price and give at least ${fmt(S.settings.bidMinNet)} net. Biggest discount first, so start from the top. Buy ≤ follows the market price. Press Bought, and Trading Session tells you when to lower the price.</div>${Store.inExtension ? '<div class="note"><b>Open the FUTBIN link before you buy</b> (the Market or Sales tab): the list price is then checked against real sales from the last 3 hours, and the card disappears if it does not sell that high. <b>Sold/h</b> is how many sell for the list price or more, <b>% sold</b> is the share of auctions at that level that sell. FUT.GG also works, but does not show unsold cards.</div>' : ""}`))
-        + panel(`Many cheap cards ${count(S.volumeBuys.length)}`, "Small profit per card, several copies. Some buyers do not look for the cheapest one", (many.paused ? paused(METHOD_PAUSED[many.paused]) : S.volumeBuys.length ? buyTable(S.volumeBuys, "vbuy") : nothing("No cheap cards to show", noneText))
+        + panel(`Many cheap cards ${count(S.volumeBuys.length)}`, "Small profit per card, several copies. Some buyers do not look for the cheapest one", (many.paused ? paused(METHOD_PAUSED[many.paused]) : S.volumeBuys.length ? buyTable(S.volumeBuys, "vbuy", "Lazy Trading") : nothing("No cheap cards to show", noneText))
           + help("volume", `<div class="note">Buy the cheapest one listed, at most Buy ≤, and list it at the List at price, about ${Math.round((M.VOLUME.over - 1) * 100)}% above. Most sales first: <b>sold</b> is Buy Now sales around the list price during the time FUT.GG shows. FUT.GG does not show how many go unsold, and some of the sales may have had a chemistry style. So start with a couple of each, at most ${M.VOLUME.copies} of the same card. Relist unsold cards for up to ${M.HOLD_H} hours.${Store.inExtension ? " If the price has risen above Buy ≤, take the next card or press Check all again." : ""}</div>`), many.paused ? "" : checkHtml("volume", many));
     }
     function bindLazy() { bindCheck(); bindBuy("vbuy", () => S.volumeBuys); bindBuy("lbuy", () => S.lazyBuys); }
@@ -153,18 +163,18 @@
       const ask = S.check && S.check.on ? "Wait while the cards are being read." : [...icons, ...bids].some(UNCHECKED.bidNow) ? "Press Refresh to read the auctions running right now." : [...icons, ...bids].some(UNCHECKED.bids) ? "Press Check all in the bid lists below to find the cards where bids can win." : "No card to bid on right now.";
       const later = next ? `<p class="foot">Next: <b>${esc(next.name)}</b> in ${endsText(next.auction.ends - now())}. It shows here when ${M.BID.endsMin} minutes are left.</p>` : "";
       if (!auctions.length) return UI.empty("clock", "No auction right now", isRead || next ? `No auction you can win ends within ${M.BID.endsMin} minutes.` : ask) + later;
-      return tbl(`<th class="l">Player</th><th>Ends in</th><th>Start bid</th><th>Max bid</th><th>Buy Now</th><th>List at</th>${ACT}`,
-        auctions.map((r, i) => `<tr data-id="${r.c.id}">${who(r.c, r.name, `${esc(r.c.rarity || "")}${cardLink(r.c)}${wonNote(r.won)}`)}<td><b class="warn">${endsText(r.auction.ends - now())}</b></td><td>${fmt(r.auction.start)}</td><td>${px(r.buyMax, "buyp")}</td><td>${fmt(r.auction.bin)}</td><td>${px(r.sell, "lst")}</td>${bought("abuy", i)}</tr>`).join("")) + later;
+      return listed("abuy", "Expensive Cards", auctions, tbl(`<th class="l">Player</th><th>Ends in</th><th>Start bid</th><th>Max bid</th><th>Buy Now</th><th>List at</th>${ACT}`,
+        auctions.map((r, i) => `<tr data-id="${r.c.id}">${who(r.c, r.name, `${esc(r.c.rarity || "")}${cardLink(r.c)}${wonNote(r.won)}`)}<td><b class="warn">${endsText(r.auction.ends - now())}</b></td><td>${fmt(r.auction.start)}</td><td>${px(r.buyMax, "buyp")}</td><td>${fmt(r.auction.bin)}</td><td>${px(r.sell, "lst")}</td>${bought("abuy", i)}</tr>`).join(""))) + later;
     }
     function viewBig() {
       const lists = methodLists(), { paused: off, dips, bids, icons, auctions, nextAuction } = lists;
       Object.assign(S, { dipBuys: dips, bidBuys: bids, iconBuys: icons, auctionBuys: auctions, nextAuction });
       const stop = () => paused(METHOD_PAUSED[off]);
-      const bidTable = (rows, attr) => tbl(`<th class="l">Player</th><th>Price now</th><th>Max bid</th><th>List at</th><th>Net</th><th class="hide-t">Bid – now – list</th>${ACT}`,
+      const bidTable = (rows, attr) => listed(attr, "Expensive Cards", rows, tbl(`<th class="l">Player</th><th>Price now</th><th>Max bid</th><th>List at</th><th>Net</th><th class="hide-t">Bid – now – list</th>${ACT}`,
         rows.map((r, i) => `<tr data-id="${r.c.id}">${who(r.c, r.name, `${esc(r.c.rarity || "")}${links(r)}${wonNote(r.won)}`)}<td data-price="${r.c.id}">${fmt(r.m)}<small>bid ${Math.round(r.under * 100)}% below</small></td>
-          <td>${px(r.buyMax, "buyp")}</td><td>${px(r.sell, "lst")}${soldNote(r)}</td><td class="pos">${fmt(r.net)}</td><td class="hide-t">${UI.ladder({ lo: r.c.lo24, hi: r.c.hi24, buy: r.buyMax, price: r.m, sell: r.sell })}</td>${bought(attr, i)}</tr>`).join(""));
+          <td>${px(r.buyMax, "buyp")}</td><td>${px(r.sell, "lst")}${soldNote(r)}</td><td class="pos">${fmt(r.net)}</td><td class="hide-t">${UI.ladder({ lo: r.c.lo24, hi: r.c.hi24, buy: r.buyMax, price: r.m, sell: r.sell })}</td>${bought(attr, i)}</tr>`).join("")));
       const bidPanel = (title, sub, key, rows, attr, text) => panel(`${title} ${count(rows.length)}`, sub, (off ? stop() : rows.length ? bidTable(rows, attr) : nothing()) + text, off ? "" : checkHtml(key, lists));
-      return banners() + panel(`Expensive dips ${count(dips.length)}`, `Cards from ${fmt(M.DIP.min)} that are at least ${M.DIP.under * 100}% below their 24h normal price`, (off ? stop() : dips.length ? buyTable(dips, "dbuy") : nothing())
+      return banners() + panel(`Expensive dips ${count(dips.length)}`, `Cards from ${fmt(M.DIP.min)} that are at least ${M.DIP.under * 100}% below their 24h normal price`, (off ? stop() : dips.length ? buyTable(dips, "dbuy", "Expensive Cards") : nothing())
           + help("dips", `<div class="note">Cards that have dipped without falling in the longer term. Buy one, list it at the normal price and leave it listed for up to ${M.HOLD_H} hours. The ceiling is ${fmt(M.dipMaxPrice(S.settings))}: one card may take at most ${M.DIP.budgetShare * 100}% of the budget in Settings.</div>`))
         + (Store.inExtension && !off ? panel(`Auctions to bid on now <span class="n">${auctions.length}</span>`, "Bid in the last minute and stop at the limit", auctionsHtml(lists)
           + help("auctions", `<div class="note">Auctions that end within ${M.BID.endsMin} minutes, start at <b class="pos">Max bid</b> or less and are for cards where bids have won at that price. FUT.GG only shows the start bid, so someone may already have bid more or bought the card. <b>Refresh</b> only re-reads the cards where bids have won at the limit.</div>`), checkHtml("bidNow", lists)) : "")
@@ -176,8 +186,10 @@
     // ---------------------------------------------------------- fodder
     function viewFodder() {
       const SIG = { BUY: "buy", SELL: "sell", WAIT: "wait", FLAT: "wait" };
-      const rows = R.fodderBoard(S.data.cards, S.settings).map(r => (r.none ? `<tr><td class="l"><b>${r.rating}</b></td><td colspan="8" class="l mut">Not enough data yet (cards with a graph: ${r.cards.length})</td></tr>`
-        : `<tr><td class="l"><b class="rat">${r.rating}</b></td><td class="l">${tag(r.signal, SIG[r.signal] || "wait")}<small>${esc(r.why)}</small></td><td>${fmt(r.now)}</td><td>${px(r.buy, "buyp")}</td><td>${px(r.sell, "lst")}</td>
+      const board = R.fodderBoard(S.data.cards, S.settings);
+      board.filter(r => !r.none).forEach(r => ctx.showRows(`fodder${r.rating}`, r.cards.map(c => ({ c, name: nameOf(c), m: c.price, buyMax: r.buy, sell: r.sell, net: r.net, from: `Fodder, rating ${r.rating}`, status: tag(r.signal, SIG[r.signal] || "wait"), notes: `<br>${esc(r.why)}`, noButton: true }))));
+      const rows = board.map(r => (r.none ? `<tr><td class="l"><b>${r.rating}</b></td><td colspan="8" class="l mut">Not enough data yet (cards with a graph: ${r.cards.length})</td></tr>`
+        : `<tr data-list="fodder${r.rating}"><td class="l"><b class="rat">${r.rating}</b></td><td class="l">${tag(r.signal, SIG[r.signal] || "wait")}<small>${esc(r.why)}</small></td><td>${fmt(r.now)}</td><td>${px(r.buy, "buyp")}</td><td>${px(r.sell, "lst")}</td>
         <td>${signed(r.net)}</td><td>${signed(r.net * 10)}</td><td class="hide-m">${pct(r.ch6)}</td><td class="l full wrap">${r.cards.map(c => `<a class="pn" href="#card=${c.id}">${esc(nameOf(c))}</a> <span class="mut">${fmt(c.price)}</span>`).join(" · ")}</td></tr>`)).join("");
       return banners() + panel("Floor price by rating", "Buy several of the cheapest cards when a rating says BUY, sell when it says SELL", tbl('<th class="l">Rating</th><th class="l">Signal</th><th>Floor now</th><th>Buy ≤</th><th>Sell at</th><th>Net per card</th><th>Net for 10</th><th class="hide-m">6h</th><th class="l">Cheapest right now</th>', rows)
         + help("fodder", `<div class="note">The floor price for each rating (the cheapest gold cards) swings during the day: <b>pack releases at 19:00 Swedish time</b> and Thursday’s Rivals rewards push it down, <b>new SBCs</b> and weekend demand push it up. A trade usually takes less than a day.</div>
@@ -187,11 +199,12 @@
     // ---------------------------------------------------------- snipefilter
     const filterPrice = k => /Buy Now/.test(k);
     function filterCard(f, label) {
+      const max = f.fields.find(([k]) => filterPrice(k) && /Max/.test(k))[1], list = `filter${label}`;
       const txt = f.fields.map(([k, v]) => `${k}: ${v}`).join(" · "), name = f.fields.filter(x => !filterPrice(x[0])).map(x => x[1]).join(", ");
       return panel(`<span class="mut">${label}</span> ${esc(name)}`, `${f.hits.length} targets, avg ${fmt(f.avgNet)} net. ${f.unknown ? `${f.unknown} unknown cards can also show up` : "No unknown cards in the range"}`,
         `<div class="in"><div class="kpis fields">${f.fields.map(([k, v]) => `<div class="kpi"><small>${esc(k)}</small>${typeof v === "number" ? px(v, filterPrice(k) && /Max/.test(k) ? "buyp" : "") : `<b>${esc(v)}</b>`}</div>`).join("")}</div></div>`
-        + tbl('<th class="l">Buy only if you see</th><th>Normal price</th><th>Below normal</th><th>List at</th><th>Net at max price</th><th class="hide-m">Activity</th>',
-          f.hits.map(h => { const c = h.x.c; return `<tr data-id="${c.id}">${who(c, nameOf(c), esc([c.rarity, c.pos, c.nation, c.club || c.league].filter(Boolean).join(" · ")))}<td>${fmt(h.x.m)}</td><td>−${h.disc}%</td><td>${px(h.x.sell, "lst")}</td><td class="pos">${fmt(h.net)}</td><td class="hide-m">${Math.round(h.x.act * 100)}%</td></tr>`; }).join(""))
+        + listed(list, `Snipe Filters, ${label}`, f.hits.map(h => ({ c: h.x.c, name: nameOf(h.x.c), m: h.x.m, buyMax: max, sell: h.x.sell, net: h.net, noButton: true })), tbl('<th class="l">Buy only if you see</th><th>Normal price</th><th>Below normal</th><th>List at</th><th>Net at max price</th><th class="hide-m">Activity</th>',
+          f.hits.map(h => { const c = h.x.c; return `<tr data-id="${c.id}">${who(c, nameOf(c), esc([c.rarity, c.pos, c.nation, c.club || c.league].filter(Boolean).join(" · ")))}<td>${fmt(h.x.m)}</td><td>−${h.disc}%</td><td>${px(h.x.sell, "lst")}</td><td class="pos">${fmt(h.net)}</td><td class="hide-m">${Math.round(h.x.act * 100)}%</td></tr>`; }).join("")))
         + (f.ignore && f.ignore.length ? `<p class="foot"><b class="warn">Do not buy</b> these if they show up, they are cheaper cards listed too high: ${f.ignore.map(x => `${esc(nameOf(x.c))} ${x.c.rating || ""} (normally ${fmt(x.m)})`).join(", ")}</p>` : ""),
         `<button class="btn sm" type="button" data-ftxt="${esc(txt)}">${UI.icon("copy")}Copy filter</button>`);
     }
@@ -239,21 +252,22 @@
       if (!S.pop) return panel(title, "From FUTBIN Popular", UI.empty("popular", "The list is not loaded", Store.inExtension ? "Open FUTBIN Popular once, and the extension reads it." : "FUTBIN is read by the Chrome extension on the computer.", Store.inExtension ? `<a class="btn" href="https://www.futbin.com/27/popular" target="_blank" rel="noopener">Open FUTBIN Popular ${UI.icon("external")}</a>` : ""));
       const { rows, old, limit, total } = R.topTrending(S.pop, S.data.cards, S.settings, now(), S.futbinPrices, S.data.generated_at, 10, budget);
       return panel(title, `FUTBIN Popular, read ${Math.round((now() - S.pop.ts) / 60000)} min ago. ${budget ? `The 10 most popular of ${total} you can afford` : "The full top 10"}`, (old ? `<p class="foot warn">The list is more than ${S.settings.popularMaxAgeH} h old. Open FUTBIN Popular again.</p>` : "")
-        + tbl('<th class="l">Player</th><th>Price now</th><th>Snipe ≤</th><th>Max bid</th><th>List at</th><th>Net, snipe / bid</th><th class="l">Status</th>', rows.map(r => `<tr${r.c ? ` data-id="${r.c.id}"` : ""}>${who(r.c, r.it.name, `#${r.it.rank} · ${esc(r.it.version || (r.c && r.c.rarity) || "")} · ${ext(r.it.url, "FUTBIN")}`, r.it.rating)}
+        + listed("top", "Top 10 trending", rows.filter(r => r.c).map(r => ({ c: r.c, name: r.it.name, m: r.mkt, buyMax: r.k && r.k.maxSnipe, bid: r.k && r.k.maxBid, noButton: true, sell: r.k && r.k.sell, net: r.k && r.k.net, status: r.ok ? tag("OK", "buy") : tag("CAREFUL", "warn"), notes: r.why.length ? `<br>${esc(r.why.join(" · "))}` : "" })), tbl('<th class="l">Player</th><th>Price now</th><th>Snipe ≤</th><th>Max bid</th><th>List at</th><th>Net, snipe / bid</th><th class="l">Status</th>', rows.map(r => `<tr${r.c ? ` data-id="${r.c.id}"` : ""}>${who(r.c, r.it.name, `#${r.it.rank} · ${esc(r.it.version || (r.c && r.c.rarity) || "")} · ${ext(r.it.url, "FUTBIN")}`, r.it.rating)}
           <td>${fmt(r.mkt)}<small>${r.src || ""}</small></td><td>${px(r.k && r.k.maxSnipe, "buyp")}</td><td>${px(r.k && r.k.maxBid)}</td><td>${px(r.k && r.k.sell, "lst")}</td><td class="pos">${r.k ? `${fmt(r.k.net)} / ${fmt(r.k.netBid)}` : "–"}</td>
-          <td class="l full wrap">${r.ok ? tag("OK", "buy") : tag("CAREFUL", "warn")}<small>${esc(r.why.join(" · "))}</small></td></tr>`).join(""))
+          <td class="l full wrap">${r.ok ? tag("OK", "buy") : tag("CAREFUL", "warn")}<small>${esc(r.why.join(" · "))}</small></td></tr>`).join("")))
         + help("top", `<div class="note">The most popular cards sell fastest. The numbers are market price plus markup with at least ${fmt(S.settings.bidMinNet)} net (at least ${S.settings.markupMinRoi}% on expensive cards), never above where the card has been. CAREFUL = the radar advises against it right now, with the reason.</div>`),
         `<label class="chk"><input type="checkbox" id="top-budget" name="top-budget"${budget ? " checked" : ""}>Within my limit (${fmt(5000)}–${fmt(limit)})</label>`);
     }
     const bidRows = () => R.bidList(S.data.cards, S.settings, regime().state, pages(), nameOf, now(), 40, S.futbinPrices, S.data.generated_at);
+    const bidWarn = r => `${r.totw ? ' · <span class="warn">in packs right now</span>' : ""}${r.check ? '<br><span class="warn">Unusually low, check in the game</span>' : ""}`;
     function viewBids() {
       const { rows, paused: off } = bidRows(), popRank = id => R.popularityFor(id, S.pop, S.settings, now()), s = S.settings, cap = s.budget * s.maxPlayerPct / 100;
       const list = S.calcOpts = S.f.bidPop ? rows.filter(r => popRank(r.c.id) != null) : rows;
-      const table = () => tbl('<th class="l">Player</th><th>Price now</th><th>Max Buy Now</th><th>Max bid</th><th>List at</th><th>Net, snipe</th><th>Net, bid</th><th class="hide-t">Below price</th><th>Activity</th><th class="hide-t">1h</th><th class="hide-t">6h</th>',
-        list.map(r => { const rank = popRank(r.c.id); return `<tr data-id="${r.c.id}">${who(r.c, r.name, `${esc(rar(r.c))}${r.c.club ? " · " + esc(r.c.club) : ""}${r.totw ? ' · <span class="warn">in packs right now</span>' : ""}${r.check ? '<br><span class="warn">Unusually low, check in the game</span>' : ""}`)}
+      const table = () => listed("bids", "Bid List", list.map(r => ({ ...r, m: r.mkt, buyMax: r.maxSnipe, bid: r.maxBid, noButton: true, notes: bidWarn(r) })), tbl('<th class="l">Player</th><th>Price now</th><th>Max Buy Now</th><th>Max bid</th><th>List at</th><th>Net, snipe</th><th>Net, bid</th><th class="hide-t">Below price</th><th>Activity</th><th class="hide-t">1h</th><th class="hide-t">6h</th>',
+        list.map(r => { const rank = popRank(r.c.id); return `<tr data-id="${r.c.id}">${who(r.c, r.name, `${esc(rar(r.c))}${r.c.club ? " · " + esc(r.c.club) : ""}${bidWarn(r)}`)}
           <td>${fmt(r.mkt)}<small class="${r.src === "FUTBIN" ? "pos" : ""}">${r.src} ${r.srcAge != null ? r.srcAge + " min" : ""}</small>${r.diff != null && Math.abs(r.diff) >= 2 ? `<small>FUT.GG ${fmt(r.c.price)}</small>` : ""}</td>
           <td>${px(r.maxSnipe, "buyp")}${r.buyNow ? '<small class="pos">buy now</small>' : ""}</td><td>${px(r.maxBid)}</td><td>${px(r.sell, "lst")}</td><td class="pos">${fmt(r.net)}<small>${r.roi}%</small></td><td class="pos">${fmt(r.netBid)}</td><td class="hide-t">${r.under > 0 ? "−" + r.under + "%" : "below max"}</td>
-          <td>${r.sph != null ? `${r.sph} sold/h` : `<span data-tip="Estimate: how often the lowest price changes">${Math.round((r.liq || 0) * 100)}%</span>`}${rank ? `<small class="pos">popular #${rank}</small>` : ""}</td><td class="hide-t">${pct(r.c.ch?.["1h"])}</td><td class="hide-t">${pct(r.c.ch?.["6h"])}</td></tr>`; }).join(""));
+          <td>${r.sph != null ? `${r.sph} sold/h` : `<span data-tip="Estimate: how often the lowest price changes">${Math.round((r.liq || 0) * 100)}%</span>`}${rank ? `<small class="pos">popular #${rank}</small>` : ""}</td><td class="hide-t">${pct(r.c.ch?.["1h"])}</td><td class="hide-t">${pct(r.c.ch?.["6h"])}</td></tr>`; }).join("")));
       const none = nothing("No cards meet the requirements right now", S.f.bidPop ? "No popular cards meet them. Turn off Popular only, or open FUTBIN Popular again." : "Raise the max price or lower the min profit in Settings.");
       const tools = off ? "" : `<label class="chk" data-tip="Market price plus markup, at least ${fmt(s.bidMinNet)} net"><input type="checkbox" id="bid-marko" name="bid-marko"${s.bidSellMode === "markup" ? " checked" : ""}>Marko’s pricing</label><label class="chk"><input type="checkbox" id="bid-pop" name="bid-pop"${S.f.bidPop ? " checked" : ""}>Popular only</label>
         <button class="btn sm" type="button" id="bid-marko-preset" data-tip="Cards at 40–120k, market plus markup, popular only">Marko’s setup</button>${list.length ? `<button class="btn sm" type="button" id="bid-copy">${UI.icon("copy")}Copy list</button>` : ""}`;
@@ -273,6 +287,6 @@
       on("#calc-p", "oninput", el => { S.calcPrice = el.value; redraw(); });
       on("#calc-c", "onchange", el => { S.calcId = el.value ? +el.value : null; const r = (S.calcOpts || []).find(x => x.c.id === S.calcId); if (r && !S.calcPrice) { S.calcPrice = r.mkt; $("#calc-p").value = r.mkt; } redraw(); });
     }
-    return { logBuy, methodLists, buyNotes: r => why(r) + (r.tier === "icon" || r.tier === "bid" ? wonNote(r.won) : ""), pages: { pass: [viewPass, bindPass], ideas: [viewIdeas, bindIdeas], lazy: [viewLazy, bindLazy], big: [viewBig, bindBig], fodder: [viewFodder], filters: [viewFilters, bindFilters], bids: [viewBids, bindBids] } };
+    return { logBuy, payFor, followAs, ideaRow, methodLists, buyNotes, pages: { pass: [viewPass, bindPass], ideas: [viewIdeas, bindIdeas], lazy: [viewLazy, bindLazy], big: [viewBig, bindBig], fodder: [viewFodder], filters: [viewFilters, bindFilters], bids: [viewBids, bindBids] } };
   };
 })(typeof self !== "undefined" ? self : this);
