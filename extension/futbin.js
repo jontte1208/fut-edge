@@ -175,7 +175,7 @@
       ${i100 && i100.change <= -5 ? '<div class="warn" style="margin-top:6px">Index 100 is falling hard – the radar pauses buy signals.</div>' : ""}</section>
       ${await losersHtml(m, loading)}
       <section><button class="btn" id="dash">Open dashboard</button></section>`;
-    root.getElementById("dash").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#market" });
+    root.getElementById("dash").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#popular" });
   }
 
   async function onPlayer(loading) {

@@ -2,49 +2,83 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
 <title>FC27 Trading Radar</title>
 <link rel="icon" href="icon128.png">
 <link rel="apple-touch-icon" href="icon128.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="FC27 Radar">
-<meta name="theme-color" content="#0b0f14">
+<meta name="theme-color" content="#0d1119">
+<link rel="preload" href="vendor/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="dashboard.css">
 </head>
 <body>
-<div class="top">
-  <div class="bar">
-    <div class="logo">FC27 <span>Trading Radar</span></div>
-    <span id="regime" class="pill">…</span>
-    <span id="updated" class="mut"></span>
-    <span class="sp"></span>
-    <span id="refmsg" class="mut"></span>
-    <button class="btn" id="measure" title="Starts a new scan on GitHub (takes 1–2 min)">Scan now</button>
-    <button class="btn" id="refresh">Refresh</button>
-  </div>
-  <nav id="nav">
-    <a href="#pass">Session</a>
-    <a href="#radar">Radar</a>
-    <a href="#rebound">Rebound</a>
-    <a href="#ideas">Buy ideas</a>
-    <a href="#bids">Bid list</a>
-    <a href="#filters">Snipe filters</a>
-    <a href="#fodder">Fodder</a>
-    <a href="#lazy">Lazy</a>
-    <a href="#big">Expensive cards</a>
-    <a href="#popular">Popular & market</a>
-    <a href="#watch">Watchlist</a>
-    <a href="#portfolio">Portfolio</a>
-    <a href="#paper">Paper trading</a>
-    <a href="#settings">Settings</a>
+<a class="skip" href="#main">Skip to content</a>
+<aside class="side">
+  <a class="logo" href="#home" aria-label="FC27 Trading Radar, Dashboard">
+    <svg viewBox="0 0 40 40" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="10" class="lg-bg"/><path class="lg-ring" d="M30.6 26.1A12.2 12.2 0 1 1 26.1 9.4"/><path class="lg-ring in" d="M25.2 23A6 6 0 1 1 23 14.8"/><path class="lg-sweep" d="M20 20 32.2 20A12.2 12.2 0 0 0 28.6 11.4Z"/><path class="lg-line" d="M20 20 28.6 11.4"/><circle class="lg-dot" cx="20" cy="20" r="2.2"/></svg>
+    <span class="lt"><b>FC27</b><span>Trading Radar</span></span></a>
+  <nav id="nav" aria-label="Pages">
+    <div class="grp"><h2>Overview</h2>
+      <a href="#home" data-ic="dashboard">Dashboard</a>
+      <a href="#market" data-ic="globe">Market Overview</a></div>
+    <div class="grp"><h2>Trading</h2>
+      <a href="#pass" data-ic="session">Trading Session</a>
+      <a href="#filters" data-ic="filters">Snipe Filters</a>
+      <a href="#ideas" data-ic="ideas">Buy Ideas</a>
+      <a href="#lazy" data-ic="lazy">Lazy Trading</a>
+      <a href="#big" data-ic="big">Expensive Cards</a></div>
+    <div class="grp"><h2>Market</h2>
+      <a href="#radar" data-ic="cards">All Cards</a>
+      <a href="#bids" data-ic="bids">Bid List</a>
+      <a href="#fodder" data-ic="fodder">Fodder</a>
+      <a href="#rebound" data-ic="rebound">Rebound</a>
+      <a href="#popular" data-ic="popular">Popular</a></div>
+    <div class="grp"><h2>Portfolio</h2>
+      <a href="#portfolio" data-ic="portfolio">My Portfolio</a>
+      <a href="#watch" data-ic="watch">Watchlist</a>
+      <a href="#paper" data-ic="paper">Paper Trading</a></div>
+    <div class="grp"><h2>System</h2>
+      <a href="#settings" data-ic="settings">Settings</a></div>
   </nav>
+  <div class="sfoot">
+    <div id="scanner" class="scanner" data-tip-when="mini"></div>
+    <button type="button" class="ib" id="collapse"></button>
+  </div>
+</aside>
+<div class="page">
+  <header class="top">
+    <div class="head"><h1 id="title">Dashboard</h1><p id="lead"></p></div>
+    <div class="status">
+      <span id="next" class="next" hidden></span>
+      <span class="pill" id="regime-pill" tabindex="0"><i></i><span id="regime">…</span></span>
+      <button class="btn" id="measure" data-tip="Starts a new scan on GitHub. It takes 1–3 minutes.">Scan now</button>
+      <button class="btn" id="refresh"></button>
+    </div>
+  </header>
+  <main id="main" tabindex="-1"></main>
+  <footer id="updated" class="upd"></footer>
 </div>
-<main id="main"><div class="mut">Loading…</div></main>
+<aside id="drawer" class="drawer" tabindex="-1" aria-label="Card details" hidden></aside>
+<nav id="tabbar" aria-label="Sections">
+  <a href="#home" data-ic="dashboard">Overview</a>
+  <a href="#pass" data-ic="session">Trading</a>
+  <a href="#radar" data-ic="market">Market</a>
+  <a href="#portfolio" data-ic="portfolio">Portfolio</a>
+  <a href="#settings" data-ic="settings">Settings</a>
+</nav>
+<div id="toasts" role="status" aria-live="polite"></div>
 <script src="lib.js"></script>
 <script src="methods.js"></script>
 <script src="store.js"></script>
 <script src="checkcards.js"></script>
+<script src="icons.js"></script>
+<script src="ui.js"></script>
+<script src="home.js"></script>
+<script src="buy.js"></script>
+<script src="mine.js"></script>
 <script src="dashboard.js"></script>
 </body>
 </html>
