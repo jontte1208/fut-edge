@@ -46,9 +46,11 @@ async function getLive(fail) {
   assert.deepStrictEqual(retried.reply.prices, { 1: 45000, 2: 30000 });
   // Notiserna om köp kommer även nära ett släpp, med en varning
   const card = { id: 1, name: "Kort", price: 25500, hours: 100, flags: [], ch: {}, liq3: 0.6, liq: 0.5, vol: 3, trend: 0, touches: 8, p10: 26000, low: 25500, med24: 28500, p50: 28500, p80: 30000, p90: 30600, high: 31000, strategies: [], reliability: 80 };
+  // Dagsplanens notis räknas inte: den kommer vissa klockslag, och då föll testet och stoppade insamlingen
+  const isPlan = id => id.startsWith("plan:");
   const messages = async window => {
     const { context } = await start(), sent = [], sec = Date.now() / 1000;
-    Object.assign(context, { getFile: async () => ({ cards: [card], texts: [], regime: { state: "STABLE" }, events: [], window, last_snapshot: sec, generated_at: sec }), notify: (id, o) => sent.push(o.message) });
+    Object.assign(context, { getFile: async () => ({ cards: [card], texts: [], regime: { state: "STABLE" }, events: [], window, last_snapshot: sec, generated_at: sec }), notify: (id, o) => { if (!isPlan(id)) sent.push(o.message); } });
     context.Radar.bestFor = () => ({ best: { key: "safe", signal: "BUY", score: 80, buy_now: true, max_buy: 25500, sell: 30000, net: 3000, roi: 10 } });
     await context.checkSignals();
     return sent;
@@ -64,7 +66,7 @@ async function getLive(fail) {
     const cards = Array.from({ length: count }, (_, i) => ({ ...popular, id: i + 1, price: radarPrice, prev: radarPrice }));
     context.chrome.storage.session = { get: async def => ({ ...def, ...session }), set: async o => { Object.assign(session, o); } };
     context.chrome.storage.local = { get: async def => structuredClone({ ...def, ...local }), set: async o => { Object.assign(local, structuredClone(o)); } };
-    context.chrome.notifications.create = (id, o) => sent.push(o.title);
+    context.chrome.notifications.create = (id, o) => { if (!isPlan(id)) sent.push(o.title); };
     context.Radar.bestFor = () => ({ best: { signal: "AVOID" } });
     context.getFile = async () => ({ cards: structuredClone(cards), texts: [], regime: { state: "STABLE" }, events: [], window: { buy_ok: true }, last_snapshot: sec, generated_at: sec - 600 });
     const perRun = [];
