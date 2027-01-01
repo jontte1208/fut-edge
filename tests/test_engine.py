@@ -125,7 +125,7 @@ class Regime(unittest.TestCase):
         self.assertEqual(market_regime([fake_stats(-8.0)] * 300)["state"], "MARKET CRASH")
         self.assertEqual(market_regime([fake_stats(-4.0)] * 300)["state"], "VOLATILE")
         self.assertEqual(market_regime([fake_stats(4.0)] * 300)["state"], "BULLISH")
-        self.assertEqual(market_regime([fake_stats(0.0)] * 20)["state"], "OKÄNT")
+        self.assertEqual(market_regime([fake_stats(0.0)] * 20)["state"], "UNKNOWN")
 
     def test_crash_quantity_zero(self):
         self.assertEqual(max_quantity(20_000, {}, "BUY", "MARKET CRASH"), 0)
@@ -158,7 +158,7 @@ class Strategies(unittest.TestCase):
         s = series_stats(ts, p, T0 + 60)
         rb = next(x for x in evaluate(s, regime=STABLE)["strategies"] if x["key"] == "rebound")
         self.assertFalse(rb["valid"])
-        self.assertTrue(any("faller" in r or "botten" in r for r in rb["reasons"]))
+        self.assertTrue(any("falling" in r or "low" in r for r in rb["reasons"]))
         self.assertNotIn(rb["signal"], ("BUY", "STRONG BUY"))
 
     def test_drop_alone_is_not_signal(self):
@@ -203,7 +203,7 @@ class Strategies(unittest.TestCase):
         ts, p = series(wave(24, 108_000, 122_000) + [116_000])
         sf = next(x for x in evaluate(series_stats(ts, p, T0), regime=STABLE)["strategies"] if x["key"] == "safe")
         self.assertFalse(sf["valid"])
-        self.assertTrue(any("över max köp" in r for r in sf["reasons"]))
+        self.assertTrue(any("above max buy" in r for r in sf["reasons"]))
 
     def test_meta_rating_fills_popularity(self):
         ts, p = rebound_case()
@@ -253,7 +253,7 @@ class Paper(unittest.TestCase):
 
     def test_backtest_needs_history(self):
         ts, p = series([10_000] * 10)
-        self.assertEqual(backtest({"ts": ts, "prices": {"1": p}}, {})["status"], "för lite historik")
+        self.assertEqual(backtest({"ts": ts, "prices": {"1": p}}, {})["status"], "not enough history")
 
     def test_backtest_no_lookahead(self):
         # Kortet rusar EFTER varje tidpunkt; ett beslut som tjuvkikar skulle reagera på det

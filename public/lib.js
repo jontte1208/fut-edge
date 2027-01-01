@@ -102,9 +102,9 @@
     if (!st.valid) sig = (strat.signal === "AVOID" || st.score < 60) ? "AVOID" : "HOLD/WAIT";
     if (isBuy(sig) && caps.length) sig = "WATCH";
     if (isBuy(sig) && st.key === "slow" && popRank == null && !st.meta_ok) {
-      sig = "WATCH"; caps.push("inte bekräftat populärt eller meta – öppna FUTBIN Popular");
+      sig = "WATCH"; caps.push("not confirmed as popular or meta – open FUTBIN Popular");
     }
-    if (isBuy(sig) && regimeState === "MARKET CRASH") { sig = "WATCH"; caps.push("marknadskrasch – köp pausade"); }
+    if (isBuy(sig) && regimeState === "MARKET CRASH") { sig = "WATCH"; caps.push("market crash – buying paused"); }
     st.signal = sig; st.reasonsText = reasons; st.capsText = caps;
     return st;
   }
@@ -127,17 +127,17 @@
   // ------------------------------------------------------------ risk
   function riskOf(card, regimeState) {
     const why = [];
-    if ((card.flags || []).length) why.push("avvikande prisdata");
-    if (card.range_pct != null && card.range_pct > 30) why.push("stora svängningar");
-    if (card.reliability < 45) why.push("lite data");
-    if (why.length) return { level: "HÖG", why };
-    if ((card.range_pct || 0) > 15) why.push("märkbara svängningar");
-    if (regimeState === "VOLATILE" || regimeState === "OKÄNT") why.push("osäker marknad");
-    return { level: why.length ? "MEDEL" : "LÅG", why };
+    if ((card.flags || []).length) why.push("abnormal price data");
+    if (card.range_pct != null && card.range_pct > 30) why.push("big swings");
+    if (card.reliability < 45) why.push("little data");
+    if (why.length) return { level: "HIGH", why };
+    if ((card.range_pct || 0) > 15) why.push("noticeable swings");
+    if (regimeState === "VOLATILE" || regimeState === "UNKNOWN") why.push("uncertain market");
+    return { level: why.length ? "MEDIUM" : "LOW", why };
   }
 
   // ------------------------------------------------------------ bankrulle
-  const REGIME_QTY = { BULLISH: 1, STABLE: 1, VOLATILE: 0.5, "OKÄNT": 0.5, "MARKET CRASH": 0 };
+  const REGIME_QTY = { BULLISH: 1, STABLE: 1, VOLATILE: 0.5, "UNKNOWN": 0.5, "MARKET CRASH": 0 };
 
   function exposure(positions) {
     const open = (positions || []).filter(p => !p.sellPrice);
@@ -146,7 +146,7 @@
     for (const p of open) {
       const c = p.buyPrice * p.qty;
       invested += c;
-      byType[p.group || "Övrigt"] = (byType[p.group || "Övrigt"] || 0) + c;
+      byType[p.group || "Other"] = (byType[p.group || "Other"] || 0) + c;
       byPlayer[p.eaId] = (byPlayer[p.eaId] || 0) + c;
     }
     return { invested, byType, byPlayer, open };
@@ -160,19 +160,19 @@
   }
 
   function maxQty(buy, signal, group, eaId, s, positions, regimeState, realized) {
-    if (!buy) return { qty: 0, limit: "inget köppris" };
+    if (!buy) return { qty: 0, limit: "no buy price" };
     const ex = exposure(positions);
     const cap = capital(s, positions, realized);
     const pct = signal === "STRONG BUY" ? s.maxPlayerPctStrong : s.maxPlayerPct;
     const limits = [
-      ["per spelare", s.budget * pct / 100 - (ex.byPlayer[eaId] || 0)],
-      ["per korttyp", s.budget * s.maxTypePct / 100 - (ex.byType[group || "Övrigt"] || 0)],
-      ["tillgängligt kapital", cap.available],
+      ["max per player", s.budget * pct / 100 - (ex.byPlayer[eaId] || 0)],
+      ["max per card type", s.budget * s.maxTypePct / 100 - (ex.byType[group || "Other"] || 0)],
+      ["available capital", cap.available],
     ];
     limits.sort((a, b) => a[1] - b[1]);
     const f = REGIME_QTY[regimeState] ?? 0.5;
     const qty = Math.max(0, Math.floor(limits[0][1] * f / buy));
-    return { qty, limit: f === 0 ? "marknadskrasch" : limits[0][0] };
+    return { qty, limit: f === 0 ? "market crash" : limits[0][0] };
   }
 
   // ------------------------------------------------------------ portfölj & statistik
@@ -226,14 +226,15 @@
   function suggestions(st) {
     const out = [];
     for (const g of st.byStrategy || []) {
-      if (g.n >= 5 && g.net < 0) out.push(`Strategin ${g.key} har gått back över ${g.n} affärer – pausa den eller höj kravet på vinst.`);
-      if (g.n >= 5 && g.wins / g.n >= 0.7 && g.net > 0) out.push(`${g.key} fungerar bra för dig (${Math.round(g.wins / g.n * 100)} % vinster).`);
+      const name = g.key === "egen" ? "Custom" : g.key;
+      if (g.n >= 5 && g.net < 0) out.push(`The strategy ${name} has lost money over ${g.n} trades – pause it or raise the min profit.`);
+      if (g.n >= 5 && g.wins / g.n >= 0.7 && g.net > 0) out.push(`${name} works well for you (${Math.round(g.wins / g.n * 100)}% wins).`);
     }
     for (const g of st.byRange || []) {
-      if (g.n >= 5 && g.net < 0) out.push(`Prisklassen ${g.key} går back – undvik den tills vidare.`);
+      if (g.n >= 5 && g.net < 0) out.push(`The price range ${g.key} is losing money – avoid it for now.`);
     }
-    if (st.closed >= 10 && st.maxDrawdown < -0.1 * Math.max(1, st.realized + -st.maxDrawdown)) out.push("Stort fall i resultatet nyligen – sänk antal per spelare.");
-    if (st.closed < 10) out.push("Under 10 avslutade affärer: statistiken säger ännu inte mycket.");
+    if (st.closed >= 10 && st.maxDrawdown < -0.1 * Math.max(1, st.realized + -st.maxDrawdown)) out.push("Big drop in your results recently – lower the quantity per player.");
+    if (st.closed < 10) out.push("Fewer than 10 closed trades: the statistics do not say much yet.");
     return out;
   }
 
@@ -307,12 +308,12 @@
   // Kort som handlas ofta, inte faller och där ett köp lite under marknaden ger vinst.
   // Säljpriset är där kortet faktiskt handlas (median senaste 24 h, högst P80).
   function bidList(cards, s, regimeState, pageVerdicts, nameOf, now, limit = 40, fbPrices = null, genTs = null) {
-    if (regimeState === "MARKET CRASH") return { rows: [], paused: "Marknadskrasch – budlistan är pausad." };
+    if (regimeState === "MARKET CRASH") return { rows: [], paused: "Market crash – the Bid list is paused." };
     const maxPrice = Math.min(s.bidMaxPrice, s.budget * s.maxPlayerPct / 100);
     const rows = [];
     for (const c of cards || []) {
       const name = nameOf ? nameOf(c) : c.name;
-      if (!c.name && !(nameOf && name && !/^Kort #/.test(name))) continue;
+      if (!c.name && !(nameOf && name && !/^Card #/.test(name))) continue;
       if (c.price < s.bidMinPrice || c.price > maxPrice) continue;
       if ((c.hours || 0) < 12 || (c.flags || []).length || c.holo) continue;   // holo: eget pris, svårt att skilja i sökningen
       // Kort som finns i packs just nu (veckans TOTW, nya promos): utbudet ökar
@@ -368,22 +369,22 @@
       else { mkt = it.price; src = "FUTBIN Popular"; }
       const k = snipeCalc(mkt, c, Object.assign({}, s, { bidSellMode: "markup" }));
       const why = [];
-      if (it.holo) why.push("holografisk version – eget pris, kolla att det är rätt kort");
-      if (!c) why.push("ingen prishistorik – bara påslag, ingen kontroll mot säljhistorik");
+      if (it.holo) why.push("holographic version – own price, check that it is the right card");
+      if (!c) why.push("no price history – markup only, not checked against past sales");
       else {
         const ch = c.ch || {};
-        if (c.in_packs) why.push("finns i packs just nu – utbudet ökar");
-        if ((ch["6h"] ?? 0) <= -5 || (ch["1h"] ?? 0) < -2) why.push(`faller (1h ${ch["1h"] ?? "–"} %, 6h ${ch["6h"] ?? "–"} %)`);
-        if ((ch["1h"] ?? 0) >= 10 || (ch["6h"] ?? 0) >= 15) why.push("rusar just nu – risk att köpa toppen");
-        if ((c.flags || []).length) why.push("prisavvikelse i datan");
-        if ((c.hours || 0) < 12) why.push("under 12 h historik");
-        if (c.holo) why.push("holografisk version – eget pris, kolla att det är rätt kort");
+        if (c.in_packs) why.push("in packs right now – supply is growing");
+        if ((ch["6h"] ?? 0) <= -5 || (ch["1h"] ?? 0) < -2) why.push(`falling (1h ${ch["1h"] ?? "–"}%, 6h ${ch["6h"] ?? "–"}%)`);
+        if ((ch["1h"] ?? 0) >= 10 || (ch["6h"] ?? 0) >= 15) why.push("spiking right now – risk of buying the top");
+        if ((c.flags || []).length) why.push("price anomaly in the data");
+        if ((c.hours || 0) < 12) why.push("less than 12 h of history");
+        if (c.holo) why.push("holographic version – own price, check that it is the right card");
         const odd = oddPrice(c, mkt);
-        if (odd) why.push(odd === "far" ? "priset avviker kraftigt från normalt – troligen datafel, kolla i spelet" : "ovanligt lågt pris – kolla i spelet");
+        if (odd) why.push(odd === "far" ? "price deviates a lot from normal – probably a data error, check in game" : "unusually low price – check in game");
       }
-      if (mkt > s.budget * s.maxPlayerPctStrong / 100) why.push("dyrare än din gräns per kort");
-      if (!k) why.push(`ger inte ${s.bidMinNet} netto`);
-      const hard = why.some(w => /packs|faller|rusar|avvikelse|avviker|gräns|netto|holografisk/.test(w));
+      if (mkt > s.budget * s.maxPlayerPctStrong / 100) why.push("above your limit per card");
+      if (!k) why.push(`does not give ${s.bidMinNet} net`);
+      const hard = why.some(w => /packs|falling|spiking|anomaly|deviates|limit|net|holographic/.test(w));
       return { it, c, mkt, src, k, why, ok: !!k && !hard, trend6h: c && c.ch ? c.ch["6h"] : null };
     });
     return { rows, old, limit, total: pop.items.length };
@@ -426,7 +427,7 @@
   // opts.price: priset på sidan du har öppen.
   function tradable(c, s, opts, now, minLiq) {
     const name = opts.nameOf ? opts.nameOf(c) : c.name, pv = (opts.pageVerdicts || {})[c.id], seen = seenVerdict(pv, now);
-    if (!name || /^Kort #/.test(name) || !c.price || !c.med3 || !c.peak3h || (c.hours || 0) < 12) return null;
+    if (!name || /^Card #/.test(name) || !c.price || !c.med3 || !c.peak3h || (c.hours || 0) < 12) return null;
     const live = liveFor(c, opts.fbPrices, now, s.liveMaxMin, opts.genTs), latest = opts.price ?? (live ? live.price : c.price);
     const m = seen ? seenPrice(seen, c, latest, opts.genTs) : latest;
     if ((c.flags || []).length || c.holo || c.in_packs || (c.liq ?? 0) < minLiq || (c.vol ?? 0) > MAX_VOL || (seen && seen.verdict === "AVSTA")) return null;
@@ -489,9 +490,9 @@
   // Eller så är säljen äldre än 30 minuter: öppna kortet igen. På prishistoriken 22–29 dec 2026 gick köp på en
   // 10–30 minuter gammal nivå med förlust i 28 % av fallen, och på en 90–120 minuter gammal i 35 %.
   const LATEST_SALES = 12, SALES_BUY_MS = 30 * 60000;
-  const notYet = (c, sell, salesAt, now) => now - salesAt > SALES_BUY_MS ? "Försäljningarna är äldre än 30 minuter. Öppna eller ladda om kortets sida innan du köper."
-    : !c || !c.peak3h ? "Radarns prishistorik saknas, så listpriset kan inte kollas."
-    : sell > c.peak3h ? `Lägsta priset når sällan ${kr(sell)}, så kortet kan bli svårt att sälja. Sök efter ett lägre pris.` : null;
+  const notYet = (c, sell, salesAt, now) => now - salesAt > SALES_BUY_MS ? "The sales are older than 30 minutes. Open or reload the card’s page before you buy."
+    : !c || !c.peak3h ? "The radar’s price history is missing, so the list price cannot be checked."
+    : sell > c.peak3h ? `The lowest price rarely reaches ${kr(sell)}, so the card may be hard to sell. Search for a lower price.` : null;
   const median = prices => [...prices].sort((a, b) => a - b)[Math.floor(prices.length / 2)];
   const knownSales = (page, now) => !!freshSales(page, now) && !!page.salesMedian && (page.bin || []).length >= MIN_CEILING_SALES;
   function salesLevel(c, s, page, sellCap) {
@@ -541,12 +542,12 @@
   function safetyPoints(c, price, range) {
     const act = c.liq3 ?? c.liq ?? 0, vol = c.vol ?? 0;
     const why = [
-      [range >= 0.08 && range < 0.18, "lagom sving"],
-      [vol >= 2 && vol < 4, "jämn graf"],
-      [act >= 0.4 && act < 0.8, "säljs regelbundet"],
-      [c.trend != null && c.trend >= -6 && c.trend < 2, "stabil trend"],
-      [(c.touches || 0) >= 5, `har nått toppen ${c.touches} gånger`],
-      [price >= 10000 && price < 20000, "säkraste prisklassen (10–20k)"],
+      [range >= 0.08 && range < 0.18, "moderate swing"],
+      [vol >= 2 && vol < 4, "smooth graph"],
+      [act >= 0.4 && act < 0.8, "sells regularly"],
+      [c.trend != null && c.trend >= -6 && c.trend < 2, "stable trend"],
+      [(c.touches || 0) >= 5, `has reached the top ${c.touches} times`],
+      [price >= 10000 && price < 20000, "safest price range (10–20k)"],
     ].filter(([ok]) => ok).map(([, text]) => text);
     return { points: why.length, why };
   }
@@ -630,24 +631,24 @@
     if (!index) return { ...base, note: null };
     const state = index.change <= -5 ? "MARKET CRASH"
       : index.change <= -3 && (base.state === "STABLE" || base.state === "BULLISH") ? "VOLATILE" : base.state;
-    return { ...base, state, note: `FUTBIN Index 100 ${index.change > 0 ? "+" : ""}${index.change} %` };
+    return { ...base, state, note: `FUTBIN Index 100 ${index.change > 0 ? "+" : ""}${index.change}%` };
   }
   const timeText = ms => (ms < 3600000 ? `${Math.max(1, Math.round(ms / 60000))} min` : `${Math.round(ms / 3600000)} h`);
   // Varningen vid ett släpp, annars null. Nästa släpp går före det senaste.
   // window: insamlarens köpfönster, stängt fredagar före kl 19 även när inget släpp är inlagt.
   function releaseWarning(opts, now) {
-    const near = (opts.events || []).map(e => ({ label: e.label || "Nytt innehåll", left: Date.parse(e.at) - now }))
+    const near = (opts.events || []).map(e => ({ label: e.label || "New content", left: Date.parse(e.at) - now }))
       .filter(e => e.left <= RELEASE_BEFORE_H * 3600000 && e.left >= -RELEASE_AFTER_H * 3600000).sort((a, b) => a.left - b.left);
-    const next = near.find(e => e.left > 0), last = near[near.length - 1], advice = "Priserna kan falla då, så köp hellre färre kort och sälj före släppet.";
-    if (next) return `${next.label} släpps om ${timeText(next.left)}. ${advice}`;
-    if (last) return `${last.label} släpptes för ${timeText(-last.left)} sedan. Priserna kan fortfarande falla.`;
-    return opts.window && opts.window.buy_ok === false ? `Nytt innehåll släpps kl 19. ${advice}` : null;
+    const next = near.find(e => e.left > 0), last = near[near.length - 1], advice = "Prices may fall then, so buy fewer cards and sell before the release.";
+    if (next) return `${next.label} releases in ${timeText(next.left)}. ${advice}`;
+    if (last) return `${last.label} was released ${timeText(-last.left)} ago. Prices may still fall.`;
+    return opts.window && opts.window.buy_ok === false ? `New content releases at 19:00 Swedish time. ${advice}` : null;
   }
 
   // Ordning i listorna: 3 = på dygnslägsta nu, 2 = minst 6 % under nu (reserv), 1 = övriga, 0 = osäkert.
   const TIER_RANK = { low: 3, under: 2 };
   function ideaRank(r) {
-    if (r.conf === "LÅG") return 0;
+    if (r.conf === "LOW") return 0;
     return r.buyNow && r.tier ? TIER_RANK[r.tier] : 1;
   }
 
@@ -657,65 +658,65 @@
     const now = opts.now || Date.now();
     const skip = reason => ({ skip: reason });
     const name = opts.nameOf ? opts.nameOf(c) : c.name;
-    if (!name || /^Kort #/.test(name)) return skip("okänt kort");
+    if (!name || /^Card #/.test(name)) return skip("unknown card");
     const live = opts.fbPrices ? liveFor(c, opts.fbPrices, now, s.liveMaxMin, opts.genTs) : null;
     const m = live ? live.price : c.price;
-    if (!m || m < 3000) return skip("för billigt");
-    if (m > s.budget * s.maxPlayerPctStrong / 100) return skip("över din prisgräns");
-    if ((c.hours || 0) < 12) return skip("för lite historik");
+    if (!m || m < 3000) return skip("too cheap");
+    if (m > s.budget * s.maxPlayerPctStrong / 100) return skip("above your price limit");
+    if ((c.hours || 0) < 12) return skip("not enough history");
     const odd = oddPrice(c, m), tiered = isTierCard(c);
-    if ((c.flags || []).length || odd === "far") return skip("ovanligt pris");
-    if (odd === "low" && !tiered) return skip("stort prisfall");   // över 12 % under dygnets median: 32 % av köpen gick back (mot 15 %)
-    if (c.in_packs) return skip("finns i packs");
-    if (c.holo) return skip("holografisk");
+    if ((c.flags || []).length || odd === "far") return skip("unusual price");
+    if (odd === "low" && !tiered) return skip("big price drop");   // över 12 % under dygnets median: 32 % av köpen gick back (mot 15 %)
+    if (c.in_packs) return skip("in packs");
+    if (c.holo) return skip("holographic");
     const ch6 = (c.ch || {})["6h"] ?? 0, ch1 = (c.ch || {})["1h"] ?? 0, falling = ch6 <= FALL_6H;
-    if (ch6 <= CRASH_6H) return skip("rasar");
+    if (ch6 <= CRASH_6H) return skip("crashing");
     const pv = opts.pageVerdicts && opts.pageVerdicts[c.id] && now - opts.pageVerdicts[c.id].ts < 12 * 3600000 ? opts.pageVerdicts[c.id] : null;
-    if (tiered && RESTLESS.includes(opts.regime)) return skip("orolig marknad");
-    if (ch1 < DROP_1H && !falling && !tiered) return skip("börjar falla");
-    if (ch1 >= RUSH_1H) return skip("rusar");
-    if (c.trend != null && c.trend < -6 && !tiered) return skip("fallande trend");
+    if (tiered && RESTLESS.includes(opts.regime)) return skip("unsettled market");
+    if (ch1 < DROP_1H && !falling && !tiered) return skip("starting to fall");
+    if (ch1 >= RUSH_1H) return skip("spiking");
+    if (c.trend != null && c.trend < -6 && !tiered) return skip("downtrend");
     const act = pv && pv.sph != null ? Math.min(1, pv.sph / 20) : (c.liq3 ?? c.liq ?? 0);
-    if (act < 0.3) return skip("säljs sällan");
+    if (act < 0.3) return skip("rarely sells");
     const ref = c.radar_price ?? c.price, k = ref ? m / ref : 1;
     const lo = (c.p10 ?? c.low) * k, hi = (c.p90 ?? c.high) * k, med = (c.med24 ?? c.p50) * k, p80 = (c.p80 ?? hi) * k;
-    if (!lo || !hi || hi <= lo) return skip("för lite historik");
+    if (!lo || !hi || hi <= lo) return skip("not enough history");
     const range = hi / lo - 1;
-    if (range < 0.04) return skip("för liten sving");
+    if (range < 0.04) return skip("swing too small");
     const pos = Math.max(0, Math.min(1, (m - lo) / (hi - lo)));      // 0 = botten, 1 = toppen
     const popular = isPopular(c, pv && pv.sph, opts.pop ? popularityFor(c.id, opts.pop, s, now) : null);
     const plan = tierPlan(c, m, s.bidMinNet);
-    if (tiered && !plan) return skip("för liten vinst");
-    if (pos > 0.8 && !(plan && m <= plan.buyMax)) return { skip: "nära toppen", wait: popular && plan ? plan.buyMax : null };
-    if ((range > 0.3 && !tiered) || (c.vol ?? 0) > MAX_VOL) return skip("hackig graf");   // toppar är inga riktiga försäljningar
+    if (tiered && !plan) return skip("profit too small");
+    if (pos > 0.8 && !(plan && m <= plan.buyMax)) return { skip: "near the top", wait: popular && plan ? plan.buyMax : null };
+    if ((range > 0.3 && !tiered) || (c.vol ?? 0) > MAX_VOL) return skip("choppy graph");   // toppar är inga riktiga försäljningar
     const safe = safetyPoints(c, m, range);
     const high = plan ? plan.tier === "low" : safe.points >= SAFE_HIGH, medium = !!plan || safe.points >= SAFE_MEDIUM;
-    let conf = (c.hours || 0) < 24 ? "LÅG" : high ? "HÖG" : medium ? "MEDEL" : "LÅG";
-    if (falling && conf === "LÅG") return skip("faller");
+    let conf = (c.hours || 0) < 24 ? "LOW" : high ? "HIGH" : medium ? "MEDIUM" : "LOW";
+    if (falling && conf === "LOW") return skip("falling");
     const wanted = Math.max((med + p80) / 2, m + priceStep(m) * 2);
     const sell = plan ? plan.sell : roundDown(Math.min(wanted, c.peak3h ?? wanted));
-    if (!plan && sell > hi) return skip("för liten vinst");
+    if (!plan && sell > hi) return skip("profit too small");
     const buyMax = plan ? plan.buyMax : maxBuyFor(sell, Math.max(s.bidMinNet, sell * (s.ideaMinRoi ?? 4) / 100));
     const buyNow = m <= buyMax;
-    if (!buyMax || (buyMax < lo * 0.97 && !(plan && buyNow))) return skip("för liten vinst");  // kräver ett pris under grafens botten
+    if (!buyMax || (buyMax < lo * 0.97 && !(plan && buyNow))) return skip("profit too small");  // kräver ett pris under grafens botten
     const maxBid = roundDown(buyMax * 0.97);
-    const why = [...safe.why, `prisspann ${fmtK(lo)}–${fmtK(hi)}`];
-    if (plan) why.unshift(plan.tier === "low" ? `dygnslägsta, ${fmtK(plan.market - buyMax)} under normalpriset ${fmtK(plan.market)}: lista på normalpriset`
-      : `minst 6 % under normalpriset ${fmtK(plan.market)}: lista på ${fmtK(sell)}`);
-    if (c.peak3h && sell <= c.peak3h) why.push("säljpriset har nåtts i minst 7 av 10 tretimmarsperioder senaste dygnet");
-    if (popular) why.unshift("populärt, säljs ofta");
-    if (falling) why.unshift(`fallit ${String(Math.abs(ch6)).replace(".", ",")} % på 6 h, ${plan ? "populära" : "säkra"} kort har oftast studsat`);
+    const why = [...safe.why, `price range ${fmtK(lo)}–${fmtK(hi)}`];
+    if (plan) why.unshift(plan.tier === "low" ? `24h low, ${fmtK(plan.market - buyMax)} below the normal price ${fmtK(plan.market)}: list at the normal price`
+      : `at least 6% below the normal price ${fmtK(plan.market)}: list at ${fmtK(sell)}`);
+    if (c.peak3h && sell <= c.peak3h) why.push("the sell price was reached in at least 7 of 10 three-hour periods in the last 24h");
+    if (popular) why.unshift("popular, sells often");
+    if (falling) why.unshift(`down ${String(Math.abs(ch6))}% in 6 h, ${plan ? "popular" : "safe"} cards have usually bounced back`);
     // Riktig träffchans: Köp nu-sälj per timme för köpgränsen eller mindre (läses när du öppnar kortet på FUT.GG).
     const sold = hitsPerHour(pv, buyMax), hits = sold == null ? null : Math.round(sold);
     // FUT.GG:s 3-dagarsgraf (läses när du öppnar kortet på FUT.GG) väger in.
-    const graph3 = pv && pv.verdict && /graf/.test(pv.basis || "") ? pv : null;
+    const graph3 = pv && pv.verdict && /gra(f|ph)/.test(pv.basis || "") ? pv : null;
     if (graph3) {
       if (graph3.verdict === "KOP" || graph3.verdict === "BEVAKA") {
-        conf = conf === "LÅG" ? "MEDEL" : "HÖG";
-        why.unshift("FUT.GG:s 3-dagarsgraf bekräftar");
+        conf = conf === "LOW" ? "MEDIUM" : "HIGH";
+        why.unshift("FUT.GG 3-day graph confirms it");
       } else if (graph3.verdict === "AVSTA") {
-        conf = "LÅG";
-        why.unshift("FUT.GG:s 3-dagarsgraf avråder – var försiktig");
+        conf = "LOW";
+        why.unshift("FUT.GG 3-day graph advises against it – be careful");
       }
     }
     const net = netProfit(buyNow ? m : buyMax, sell);
@@ -730,7 +731,7 @@
   function buyIdeas(cards, s, opts = {}) {
     const inBand = r => !opts.planOnly || r.tier != null;
     const out = (cards || []).map(c => ideaFor(c, s, opts).idea).filter(r => r && inBand(r));
-    const confRank = r => ({ "HÖG": 2, "MEDEL": 1 }[r.conf] || 0);
+    const confRank = r => ({ HIGH: 2, MEDIUM: 1 }[r.conf] || 0);
     const hitRank = r => (r.hits == null ? 1 : r.hits >= IDEA_GOOD_HITS ? 2 : 0);   // okänt hamnar mellan bra och dåligt
     const byDip = (a, b) => (b.dip ?? 0) - (a.dip ?? 0) || a.gap - b.gap || b.net - a.net;
     const byTier = (a, b) => ideaRank(b) - ideaRank(a) || (ideaRank(a) > 1 ? b.under - a.under : b.popular - a.popular);
@@ -738,7 +739,7 @@
     const mostHits = (a, b) => ideaRank(b) - ideaRank(a) || b.popular - a.popular || hitRank(b) - hitRank(a) || byDip(a, b);
     return [...out].sort(opts.sort === "hits" ? mostHits : safest).slice(0, opts.limit || 40);
   }
-  function fmtK(n) { return n >= 1000 ? (Math.round(n / 100) / 10).toLocaleString("sv-SE") + "k" : String(Math.round(n)); }
+  function fmtK(n) { return n >= 1000 ? (Math.round(n / 100) / 10).toLocaleString("en-US") + "k" : String(Math.round(n)); }
 
   // ------------------------------------------------------------ fodder (snabba flippar per rating)
   // Golvpriset per rating (de billigaste guldkorten) svänger under dygnet: packsläpp kl 19 trycker
@@ -756,10 +757,10 @@
       const net = netProfit(buy, sell);
       const pos = hi > lo ? (now - lo) / (hi - lo) : 0.5;
       const ch6 = med(top.map(c => (c.ch || {})["6h"]));
-      let signal = "VÄNTA", why = "golvet ligger mitt i sitt spann";
-      if (net <= 0 || hi <= lo * 1.04) { signal = "PLATT"; why = "för liten sving för vinst efter skatt"; }
-      else if (pos <= 0.25) { signal = "KÖP"; why = `golvet nära dygnets botten (${fmtK(lo)}–${fmtK(hi)})`; }
-      else if (pos >= 0.8) { signal = "SÄLJ"; why = `golvet nära dygnets topp (${fmtK(lo)}–${fmtK(hi)}) – sälj det du har`; }
+      let signal = "WAIT", why = "the floor is in the middle of its range";
+      if (net <= 0 || hi <= lo * 1.04) { signal = "FLAT"; why = "swing too small for a profit after tax"; }
+      else if (pos <= 0.25) { signal = "BUY"; why = `the floor is near the 24h low (${fmtK(lo)}–${fmtK(hi)})`; }
+      else if (pos >= 0.8) { signal = "SELL"; why = `the floor is near the 24h high (${fmtK(lo)}–${fmtK(hi)}) – sell what you have`; }
       out.push({ rating: r, now, lo, hi, mid, buy, sell, net, pos, ch6, signal, why, cards: pool.slice(0, 5), n: pool.length });
     }
     return out;
@@ -778,8 +779,8 @@
     if (/^(Rare|Common)$/.test(c.rarity)) return (c.rating || 0) >= 75 ? "GOLD" : (c.rating || 0) >= 65 ? "SILVER" : "BRONZE";
     return "SPECIAL";
   }
-  const QUAL_SV = { GOLD: "Guld", SILVER: "Silver", BRONZE: "Brons", SPECIAL: "Special" };
-  const RAR_SV = { Rare: "Sällsynt", Common: "Vanlig" };
+  const QUAL_SV = { GOLD: "Gold", SILVER: "Silver", BRONZE: "Bronze", SPECIAL: "Special" };
+  const RAR_SV = { Rare: "Rare", Common: "Common" };
   // Förbereder alla kort: marknadspris, kvalitet, om de duger som mål och säljpris.
   function filterPool(cards, s, opts) {
     const now = opts.now || Date.now();
@@ -850,13 +851,13 @@
     const lab = {};
     f.dm.forEach((d, i) => { lab[d] = f.vals[i]; });
     f.fields = [
-      lab.q ? ["Kvalitet", QUAL_SV[lab.q] || lab.q] : null,
-      lab.r ? ["Sällsynthet", RAR_SV[lab.r] || lab.r] : null,
+      lab.q ? ["Quality", QUAL_SV[lab.q] || lab.q] : null,
+      lab.r ? ["Rarity", RAR_SV[lab.r] || lab.r] : null,
       lab.p ? ["Position", lab.p] : null,
       lab.na ? ["Nation", lab.na] : null,
-      lab.l ? ["Liga", lab.l] : null,
-      lab.c ? ["Klubb", lab.c] : null,
-      ["Min Köp nu", f.Y], ["Max Köp nu", f.X],
+      lab.l ? ["League", lab.l] : null,
+      lab.c ? ["Club", lab.c] : null,
+      ["Min Buy Now", f.Y], ["Max Buy Now", f.X],
     ].filter(Boolean);
     f.avgNet = Math.round(f.hits.reduce((t, h) => t + h.net, 0) / f.hits.length);
     return f;
@@ -915,7 +916,7 @@
       for (const d of Object.keys(o)) { const v = FDIM[d](x); if (v) o[d].add(v); }
     }
     const out = {};
-    for (const d of Object.keys(o)) out[d] = [...o[d]].sort((a, b) => String(a).localeCompare(String(b), "sv"));
+    for (const d of Object.keys(o)) out[d] = [...o[d]].sort((a, b) => String(a).localeCompare(String(b), "en"));
     return out;
   }
 
@@ -943,7 +944,7 @@
     const idx = new Map();
     for (const c of cards || []) {
       const n = normName(name(c));
-      if (!n || n.length < 4 || /^kort \d/.test(n)) continue;
+      if (!n || n.length < 4 || /^card \d/.test(n)) continue;
       if (!idx.has(n)) idx.set(n, []);
       idx.get(n).push(c);
     }
@@ -1001,22 +1002,22 @@
     const ev = nextEvent(events, now);
     const hoursTo = ev ? (ev.ts - now) / 3600000 : Infinity;
     let mode = "NEUTRAL", title = "", tasks = [];
-    if (wd === 1) { mode = "KÖP"; title = "Måndag – köpdag efter helgens Champs-belöningar";
-      tasks = ["Kolla FUT.GG Momentum 6h/12h efter fall (verifiera grafen)", "Budlistan: lägg bud som slutar sent i kväll/natt", "Snipa med \"max köp nu\""]; }
-    else if (wd === 2) { mode = "LUGN"; title = "Tisdag – lugn dag";
-      tasks = ["Snipa från budlistan", "Champions League-kväll: färre budare – kolla öppna bud på specialkort", "Lista om det som inte sålt"]; }
-    else if (wd === 3) { mode = h < 12 ? "SÄLJ" : "KÖP"; title = h < 12 ? "Onsdag förmiddag – sälj dyra kort före lunch" : "Onsdag – köp inför torsdagen";
-      tasks = h < 12 ? ["Sälj dyrare kort innan priserna toppar mitt på dagen", "Håll coins redo"] : ["Kl 19: kolla om nya packs pressar priserna", "Bud efter 20:00", "Köp kort som inte finns i packs inför torsdagen"]; }
-    else if (wd === 4) { mode = h < 12 ? "KÖP" : "SÄLJ"; title = h < 12 ? "Torsdag 08–12 – veckans bästa köptillfälle (Rivals-dump)" : "Torsdag kväll – säljkväll";
-      tasks = h < 12 ? ["Massbjud på budlistan från ca 09:00", "Guldkort dippar en timme efter belöningarna", "TOTW bottnar ofta runt 11–12"] : ["Lista allt du köpt i dag", "Sälj meta-kort och icons i kväll"]; }
-    else if (wd === 5) { mode = h < 19 ? "SÄLJ" : "KÖP"; title = h < 19 ? "Fredag – sälj före innehållet kl 19" : "Fredag kväll – köp i dippen efter packsläpp";
-      tasks = h < 19 ? ["Sälj eller sänk priset på det du håller", "Ha coins redo för kvällen"] : ["Bud en timme efter packsläpp (ca 20:00)", "Promokort kan bottna sent i natt"]; }
-    else if (wd === 6) { mode = h < 15 ? "SÄLJ" : "KÖP"; title = h < 15 ? "Lördag förmiddag – sälj på toppen (ca 12–14)" : "Lördag kväll – köp i kvällsdippen";
-      tasks = h < 15 ? ["Sälj under förmiddagens uppgång"] : ["Köp guldkort och promokort i kvällens försäljningsvåg"]; }
-    else { mode = "LUGN"; title = "Söndag – lazy-lista och bevaka dippar";
-      tasks = ["Lista om det som inte sålt", "Bevaka hero/icon-dippar när folk säljer för nya SBC:er"]; }
-    const warn = ev && hoursTo <= 24 ? `Nytt innehåll: ${ev.label} om ${Math.max(0, Math.round(hoursTo))} h – priserna kan falla, sälj helst det du håller före.` : null;
-    if (warn) mode = "SÄLJ";
+    if (wd === 1) { mode = "BUY"; title = "Monday – buying day after the weekend’s Champs rewards";
+      tasks = ["Check FUT.GG Momentum 6h/12h for drops (verify the graph)", "Bid list: place bids that end late this evening or overnight", "Snipe with \"max Buy Now\""]; }
+    else if (wd === 2) { mode = "CALM"; title = "Tuesday – calm day";
+      tasks = ["Snipe from the Bid list", "Champions League night: fewer bidders – check open bids on special cards", "Relist what did not sell"]; }
+    else if (wd === 3) { mode = h < 12 ? "SELL" : "BUY"; title = h < 12 ? "Wednesday morning – sell expensive cards before lunch" : "Wednesday – buy ahead of Thursday";
+      tasks = h < 12 ? ["Sell more expensive cards before prices peak around midday", "Keep coins ready"] : ["19:00 Swedish time: check if new packs push prices down", "Bid after 20:00", "Buy cards that are not in packs ahead of Thursday"]; }
+    else if (wd === 4) { mode = h < 12 ? "BUY" : "SELL"; title = h < 12 ? "Thursday 08:00–12:00 Swedish time – the best buying chance of the week (Rivals dump)" : "Thursday evening – selling evening";
+      tasks = h < 12 ? ["Mass bid from the Bid list from about 09:00", "Gold cards dip one hour after the rewards", "TOTW cards often hit their low around 11:00–12:00"] : ["List everything you bought today", "Sell meta cards and Icons this evening"]; }
+    else if (wd === 5) { mode = h < 19 ? "SELL" : "BUY"; title = h < 19 ? "Friday – sell before the content at 19:00 Swedish time" : "Friday evening – buy the dip after the pack release";
+      tasks = h < 19 ? ["Sell or lower the price of what you hold", "Have coins ready for the evening"] : ["Bid one hour after the pack release (about 20:00 Swedish time)", "Promo cards may hit their low late tonight"]; }
+    else if (wd === 6) { mode = h < 15 ? "SELL" : "BUY"; title = h < 15 ? "Saturday morning – sell at the peak (about 12:00–14:00 Swedish time)" : "Saturday evening – buy the evening dip";
+      tasks = h < 15 ? ["Sell during the morning rise"] : ["Buy gold cards and promo cards in the evening selling wave"]; }
+    else { mode = "CALM"; title = "Sunday – lazy list and watch for dips";
+      tasks = ["Relist what did not sell", "Watch for Hero/Icon dips when people sell for new SBCs"]; }
+    const warn = ev && hoursTo <= 24 ? `New content: ${ev.label} in ${Math.max(0, Math.round(hoursTo))} h – prices may fall, preferably sell what you hold before then.` : null;
+    if (warn) mode = "SELL";
     return { mode, title, tasks, warn, nextEvent: ev, hoursToEvent: hoursTo };
   }
 
@@ -1035,20 +1036,20 @@
     const out = [];
     const price = card ? card.price : null;
     const exit = p.exitPrice || roundDown(p.buyPrice * 0.93);
-    if (price && p.targetSell && price >= p.targetSell) out.push(["SÄLJ", `Målpriset nått (${price} ≥ ${p.targetSell}) – lista/sälj nu`]);
-    if (price && price <= exit) out.push(["SÄLJ", `Under exit-nivån ${exit} – sälj för att begränsa förlusten (${netProfit(p.buyPrice, price) * p.qty} om du säljer nu)`]);
+    if (price && p.targetSell && price >= p.targetSell) out.push(["SELL", `Target price reached (${price} ≥ ${p.targetSell}) – list/sell now`]);
+    if (price && price <= exit) out.push(["SELL", `Below the exit level ${exit} – sell to limit the loss (${netProfit(p.buyPrice, price) * p.qty} if you sell now)`]);
     const ch = (card && card.ch) || {};
-    if ((ch["1h"] ?? 0) <= -3 || (ch["6h"] ?? 0) <= -6) out.push(["VARNING", `Faller: ${ch["1h"] ?? "–"} % 1h, ${ch["6h"] ?? "–"} % 6h`]);
+    if ((ch["1h"] ?? 0) <= -3 || (ch["6h"] ?? 0) <= -6) out.push(["WARNING", `Falling: ${ch["1h"] ?? "–"}% 1h, ${ch["6h"] ?? "–"}% 6h`]);
     const ev = releaseToSellBefore(p, events, now);
-    if (ev) out.push(["SÄLJ", `${ev.label} släpps om ${Math.max(0, Math.round((ev.ts - now) / 60000))} min – sälj eller sänk priset`]);
-    if (regimeState === "MARKET CRASH") out.push(["VARNING", "Marknadskrasch – överväg att sälja"]);
+    if (ev) out.push(["SELL", `${ev.label} releases in ${Math.max(0, Math.round((ev.ts - now) / 60000))} min – sell or lower the price`]);
+    if (regimeState === "MARKET CRASH") out.push(["WARNING", "Market crash – consider selling"]);
     if (price && p.strategy === "idea" && now - p.buyTs >= SELL_WITHIN_H * 3600000 && !out.length) {
       const zero = roundUp(p.buyPrice / 0.95);
-      out.push(["VARNING", price >= zero ? `Inte sålt på ${SELL_WITHIN_H} h – sänk till ${price}` : `Inte sålt på ${SELL_WITHIN_H} h – sänk till ${zero} (går jämnt ut)`]);
+      out.push(["WARNING", price >= zero ? `Not sold in ${SELL_WITHIN_H} h – lower to ${price}` : `Not sold in ${SELL_WITHIN_H} h – lower to ${zero} (breaks even)`]);
     }
-    if (!card) out.push(["VARNING", "Inget aktuellt pris för kortet"]);
-    if (!out.length) return { level: "HÅLL", reasons: ["Inget att göra – låt listningen ligga"] };
-    const level = out.some(x => x[0] === "SÄLJ") ? "SÄLJ" : "VARNING";
+    if (!card) out.push(["WARNING", "No current price for the card"]);
+    if (!out.length) return { level: "HOLD", reasons: ["Nothing to do – leave it listed"] };
+    const level = out.some(x => x[0] === "SELL") ? "SELL" : "WARNING";
     return { level, reasons: out.map(x => x[1]) };
   }
 
@@ -1069,14 +1070,14 @@
   // pricedAt: samma sak för säljen bakom priserna, som kan komma från FUTBIN.
   function pageRecord(r, sa, now, salesAt = now, pricedAt = salesAt) {
     const hasSales = !!sa && sa.count >= MIN_PAGE_SALES;
-    const hasVerdict = !!r && !!r.sell && (hasSales || /graf|försälj/.test(r.basis || ""));
+    const hasVerdict = !!r && !!r.sell && (hasSales || /gra(f|ph)|försälj|sales/.test(r.basis || ""));
     if (!hasSales && !hasVerdict) return null;
     return { ts: now,
       ...(hasVerdict ? { verdict: r.verdict, buyMax: r.buyMax, sell: r.sell, net: r.net, roi: r.roi, basis: r.basis, reason: r.reason, price: r.current ?? null, tier: r.plan ? r.plan.tier : null, sales: salesPriced(r), pricedTs: pricedAt } : {}),
       ...(hasSales ? { ...salesFields(sa, salesAt), ceiling: sellCeiling(sa) ?? null } : {}) };
   }
   // Priserna i beskedet är räknade på försäljningarna, med eller utan plan från radarn.
-  const salesPriced = r => (r.plan ? !!r.plan.sales : /försälj/.test(r.basis || ""));
+  const salesPriced = r => (r.plan ? !!r.plan.sales : /försälj|sales/.test(r.basis || ""));
   const salesFields = (sa, now) => ({ salesTs: now, sph: sa.perHour, salesMedian: sa.median, salesCount: sa.count, soldHours: sa.hours, bin: sa.bin });
 
   // FUTBIN visar även auktioner som inte såldes, och holo-kortet har en egen sida. Då går det att räkna ut hur stor andel
@@ -1144,14 +1145,14 @@
   function passStatus(p, price, events, regimeState, now) {
     const within = holdHours(p), hard = Math.max(PASS_HARD_H, within);
     const hours = (now - p.buyTs) / HOUR, ev = releaseToSellBefore(p, events, now), late = hours >= within;
-    const hold = { level: "HÅLL", reasons: ["Inget att göra – låt listningen ligga"] };
-    if (!price) return late ? { level: "VARNING", reasons: ["Inget aktuellt pris för kortet"] } : hold;
-    const lower = (level, why, to) => (to < p.targetSell ? { level, reasons: [`${why} – sänk till ${to}`], lowerTo: to } : hold);
-    if (ev) return lower("SÄLJ", `${ev.label} släpps om ${Math.round((ev.ts - now) / 60000)} min`, price);
-    if (hours >= hard) return lower("SÄLJ", `Inte sålt på ${hard} h`, price);
+    const hold = { level: "HOLD", reasons: ["Nothing to do – leave it listed"] };
+    if (!price) return late ? { level: "WARNING", reasons: ["No current price for the card"] } : hold;
+    const lower = (level, why, to) => (to < p.targetSell ? { level, reasons: [`${why} – lower to ${to}`], lowerTo: to } : hold);
+    if (ev) return lower("SELL", `${ev.label} releases in ${Math.round((ev.ts - now) / 60000)} min`, price);
+    if (hours >= hard) return lower("SELL", `Not sold in ${hard} h`, price);
     const even = Math.max(price, breakEven(p.buyPrice));
-    if (regimeState === "MARKET CRASH") return lower("VARNING", "Marknadskrasch", even);
-    return late ? lower("VARNING", `Inte sålt på ${within} h`, even) : hold;
+    if (regimeState === "MARKET CRASH") return lower("WARNING", "Market crash", even);
+    return late ? lower("WARNING", `Not sold in ${within} h`, even) : hold;
   }
 
   // Väntande kort visas bara när köpgränsen är rimlig att nå. Prishistorik 27–29 dec 2026, andel som nådde gränsen
@@ -1167,11 +1168,12 @@
   function unreachable(r, pv, now) {
     if (r.buyNow) return null;
     const hits = hitsPerHour(freshSales(pv, now), r.buyMax), limit = kr(r.buyMax);
-    if (r.gap > PASS_MAX_GAP) return `priset ${kr(r.m)} ligger för långt över köpgränsen ${limit}`;
-    if (r.dip === 0 && r.m > r.buyMax) return `har inte varit nere på köpgränsen ${limit} senaste 6 timmarna`;
-    return hits == null || hits >= MIN_HITS ? null : `säljs för sällan med Köp nu för ${limit} eller mindre`;
+    if (r.gap > PASS_MAX_GAP) return `the price ${kr(r.m)} is too far above the buy limit ${limit}`;
+    if (r.dip === 0 && r.m > r.buyMax) return `has not been down to the buy limit ${limit} in the last 6 hours`;
+    return hits == null || hits >= MIN_HITS ? null : `too few Buy Now sales at ${limit} or less`;
   }
-  const kr = n => n.toLocaleString("sv-SE");
+  const kr = n => n.toLocaleString("en-US");
+  const cardCount = n => `${n} ${n === 1 ? "card" : "cards"}`;
 
   // Köpraden med priserna från FUT.GG-sidan när du nyss öppnat kortet. null = köp inte.
   function passRow(r, pv, s, now, genTs) {
@@ -1201,10 +1203,10 @@
   // Köpförslaget som rad i Pass: { row }, eller { why } när kortet inte ska vara med.
   function passStep(r, pv, s, now, genTs) {
     const seen = seenVerdict(pv, now), page = freshSales(pv, now);
-    if (seen && seen.verdict === "AVSTA") return { why: "FUT.GG-sidan avråder" };
-    if (r.conf === "LÅG") return { why: "osäkert kort" };
+    if (seen && seen.verdict === "AVSTA") return { why: "the FUT.GG page advises against it" };
+    if (r.conf === "LOW") return { why: "uncertain card" };
     const priced = passRow(r, pv, s, now, genTs), row = capRow(priced, page, s);
-    if (!row) return { why: priced ? "säljs för billigt på FUTBIN" : "för liten vinst" };
+    if (!row) return { why: priced ? "sells for too little on FUTBIN" : "profit too small" };
     const why = unreachable(row, pv, now);
     return why ? { why } : { row: { ...row, ...soldAt(page, row.sell, row.buyMax) } };
   }
@@ -1220,14 +1222,14 @@
     if (r.verdict !== "BEVAKA" || (r.plan && /^(snipe|lazy)$/.test(r.plan.tier))) return r;
     const m = r.current || (c ? c.price : null), limit = r.buyMax;
     // Sidans graf väger upp en låg säkerhetspoäng, precis som i ideaFor.
-    const warning = LOW_POINTS.test(risk || "") && /graf/.test(r.basis || "") ? null : risk;
+    const warning = LOW_POINTS.test(risk || "") && /gra(f|ph)/.test(r.basis || "") ? null : risk;
     const why = warning || (m && m > limit ? unreachable({ m, buyMax: limit, gap: gapTo(limit, m), dip: c ? dipShare(c, limit, 1) : null }, page, now) : null);
-    return why ? { ...r, verdict: "AVSTA", reason: `Inget köpläge: ${why}.` } : r;
+    return why ? { ...r, verdict: "AVSTA", reason: `Not a buy: ${why}.` } : r;
   }
 
   // Varför inget ska köpas just nu, annars null. Ett släpp är bara en varning, se releaseWarning.
   function pauseReason(opts) {
-    return opts.stale ? "datan är för gammal" : RESTLESS.includes(opts.regime) ? "orolig marknad" : null;
+    return opts.stale ? "data is too old" : RESTLESS.includes(opts.regime) ? "unsettled market" : null;
   }
   const openCopies = (positions, id) => (positions || []).filter(p => p.strategy === "pass" && !p.sellPrice && String(p.eaId) === String(id))
     .reduce((sum, p) => sum + p.qty, 0);
@@ -1236,7 +1238,7 @@
   function passView(cards, s, positions, opts = {}) {
     const now = opts.now || Date.now(), byId = new Map((cards || []).map(c => [String(c.id), c]));
     const mine = (positions || []).filter(p => p.strategy === "pass"), pages = opts.pageVerdicts || {};
-    const urgency = { "SÄLJ": 2, "VARNING": 1, "HÅLL": 0 };
+    const urgency = { SELL: 2, WARNING: 1, HOLD: 0 };
     const open = mine.filter(p => !p.sellPrice)
       .map(p => ({ p, hoursLeft: holdHours(p) - (now - p.buyTs) / HOUR, ...positionStatus(p, byId.get(String(p.eaId)), opts.events, opts.regime, now) }))
       .sort((a, b) => urgency[b.level] - urgency[a.level] || a.p.buyTs - b.p.buyTs);
@@ -1256,13 +1258,13 @@
 
   // Radarns varning utifrån prishistoriken, utan budgetgräns och utan beskedet från FUT.GG-sidan (annars skulle det
   // bekräfta sig självt). sph = sålda/h på sidan du öppnat, med samma gräns som i ideaFor. risk = null: ingen varning.
-  const MIN_SPH = 6, LOW_POINTS = /säkerhetspoäng$/;
-  const RISKS = ["ovanligt pris", "stort prisfall", "finns i packs", "rasar", "börjar falla", "rusar", "fallande trend", "faller", "hackig graf", "orolig marknad"];
+  const MIN_SPH = 6, LOW_POINTS = /confidence points$/;
+  const RISKS = ["unusual price", "big price drop", "in packs", "crashing", "starting to fall", "spiking", "downtrend", "falling", "choppy graph", "unsettled market"];
   function radarRisk(c, s, opts, sph) {
     const now = opts.now || Date.now(), sales = sph == null ? null : { [c.id]: { ts: now, sph } };
     const { idea, skip } = ideaFor(c, { ...s, budget: Infinity }, { ...opts, now, pageVerdicts: sales, pop: null });
-    const risk = RISKS.includes(skip) ? skip : idea && idea.conf === "LÅG" ? `bara ${idea.points} av 6 säkerhetspoäng` : null;
-    return { idea, risk: risk || (sph != null && sph < MIN_SPH ? "säljs sällan" : null) };
+    const risk = RISKS.includes(skip) ? skip : idea && idea.conf === "LOW" ? `only ${idea.points} of 6 confidence points` : null;
+    return { idea, risk: risk || (sph != null && sph < MIN_SPH ? "rarely sells" : null) };
   }
 
   // Ett enda besked för ett kort, med samma rad som i Lazy eller Pass, annars Köpförslag. Används på FUTBIN och FUT.GG.
@@ -1271,22 +1273,22 @@
   // KOP = går att köpa nu, BEVAKA = vänta på köpgränsen, AVSTA = kortet är inget köpläge.
   function cardAdvice(c, s, positions, opts = {}) {
     const now = opts.now || Date.now(), live = liveFor(c, opts.fbPrices, now, s.liveMaxMin, opts.genTs);
-    const no = why => ({ verdict: "AVSTA", price: live ? live.price : c.price, reason: `Inget köpläge: ${why}.` });
+    const no = why => ({ verdict: "AVSTA", price: live ? live.price : c.price, reason: `Not a buy: ${why}.` });
     const { paused, buys: [lazy] } = lazyList([c], s, positions, { ...opts, now });
     if (paused) return no(paused);
-    if (openCopies(positions, c.id) >= PASS_COPIES) return no(`du har redan ${PASS_COPIES} av kortet`);
+    if (openCopies(positions, c.id) >= PASS_COPIES) return no(`you already have ${PASS_COPIES} of this card`);
     const { idea, skip } = lazy ? {} : ideaFor(c, s, { ...opts, now });
     const step = lazy ? { row: lazy } : skip ? { why: skip } : passStep(idea, (opts.pageVerdicts || {})[c.id], s, now, opts.genTs);
     const row = lazy || orSnipe(step.row, () => snipeIdea(c, s, opts, now));
     if (!row) return no(step.why);
     const { m, buyMax, sell, hits, listSold, listShare } = row, limit = kr(buyMax), risk = lazy ? lazy.risk : null;
-    const reason = risk ? `Priset är rätt, men kortet är osäkert: ${risk}.` : row.buyNow ? `Köp för ${limit} eller mindre och lista direkt.`
+    const reason = risk ? `The price is right, but the card is uncertain: ${risk}.` : row.buyNow ? `Buy at ${limit} or less and list right away.`
       : row.wait ? row.wait
-      : row.tier === "snipe" && m > buyMax ? `Snipa: sök på ${limit} eller mindre, ${kr(m - buyMax)} under priset nu.`
-      : m > buyMax ? `Priset ${kr(m)} är för högt. Köp bara om någon listar för ${limit} eller mindre.`
-      : `Bara en billig listning, den kan redan vara såld. Sök på ${limit} eller mindre i några minuter.`;
+      : row.tier === "snipe" && m > buyMax ? `Snipe: search at ${limit} or less, ${kr(m - buyMax)} below the price now.`
+      : m > buyMax ? `The price ${kr(m)} is too high. Only buy if someone lists at ${limit} or less.`
+      : `Only one cheap listing, and it may already be sold. Search at ${limit} or less for a few minutes.`;
     return { verdict: row.buyNow && !risk ? "KOP" : "BEVAKA", price: m, buyMax, sell, net: netProfit(buyMax, sell), hits, listSold, listShare, reason, risk, wait: row.wait || null,
-      from: lazy ? "Lazy" : row.tier ? "Pass" : "Köpförslag" };
+      from: lazy ? "Lazy" : row.tier ? "Session" : "Buy ideas" };
   }
 
   // Det sparade i Chrome som beskeden bygger på, och hur det blir underlag till cardAdvice och topFlips. d = cards.json.
@@ -1304,7 +1306,7 @@
   const FLIP_ROWS = 5;
   function topFlips(cards, s, positions, opts = {}) {
     const now = opts.now || Date.now(), paused = pauseReason(opts);
-    const pages = opts.pageVerdicts || {}, listed = a => !a.risk && (a.from === "Lazy" || a.from === "Pass");
+    const pages = opts.pageVerdicts || {}, listed = a => !a.risk && (a.from === "Lazy" || a.from === "Session");
     const all = paused ? [] : (cards || []).filter(c => sellsOften(c) || knownSales(pages[c.id], now))
       .map(c => ({ c, ...cardAdvice(c, s, positions, { ...opts, now }) }));
     const buys = all.filter(listed).sort((a, b) => (b.verdict === "KOP") - (a.verdict === "KOP") || b.c.liq - a.c.liq).slice(0, FLIP_ROWS);
@@ -1346,7 +1348,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, lazyPlan, pagePlan, salesCap, oddPrice, buyIdeas, ideaFor, dipShare, tierPlan, isPopular, ideaRank, releaseWarning, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, pageRecord, futbinSales, withFutbinSales, soldShare, pageCap, sellCeiling, seenVerdict, seenPrice, seenBuyNow, seenWait, hitsPerHour, pageVerdict, passView, pauseReason, openCopies, steadyPrice, marketLimit, soldAt, MIN_HITS, cardAdvice, radarRisk, snipeRisk, topFlips, SAVED, adviceInput, withLivePrices, liveOrNull, freshSales, marketState, tradeNet, priceRange, suggestions,
+    cardCount, exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, lazyPlan, pagePlan, salesCap, oddPrice, buyIdeas, ideaFor, dipShare, tierPlan, isPopular, ideaRank, releaseWarning, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, pageRecord, futbinSales, withFutbinSales, soldShare, pageCap, sellCeiling, seenVerdict, seenPrice, seenBuyNow, seenWait, hitsPerHour, pageVerdict, passView, pauseReason, openCopies, steadyPrice, marketLimit, soldAt, MIN_HITS, cardAdvice, radarRisk, snipeRisk, topFlips, SAVED, adviceInput, withLivePrices, liveOrNull, freshSales, marketState, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg, futbinSalesUrl,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

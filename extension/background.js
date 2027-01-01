@@ -28,8 +28,9 @@ async function cfg() {
   return c;
 }
 
-async function getFile(file, force) {
-  if (!FILES.includes(file)) throw new Error("okänd fil");
+// cache "default": Chromes cache svarar tills GitHubs kopia är 5 minuter gammal, så notiserna varje minut laddar inte ned samma fil.
+async function getFile(file, force, cache = "no-store") {
+  if (!FILES.includes(file)) throw new Error("unknown file");
   const hit = memo[file];
   if (!force && hit && Date.now() - hit.t < CACHE_MS) return hit.data;
   const { repo, ghToken } = await cfg();
@@ -37,33 +38,34 @@ async function getFile(file, force) {
   if (ghToken) {
     r = await fetch(`https://api.github.com/repos/${repo}/contents/${file}?ref=data`, {
       headers: { Authorization: `Bearer ${ghToken}`, Accept: "application/vnd.github.raw+json" },
-      cache: "no-store",
+      cache,
     });
     // Ogiltig eller utgången token: läs publikt i stället.
     if (r.status === 401 || r.status === 403) r = null;
   }
-  if (!r) r = await fetch(`https://raw.githubusercontent.com/${repo}/data/${file}`, { cache: "no-store" });
-  if (r.status === 404 && file !== "latest.json") throw new Error(`GitHub hittar inte ${file}: insamlingen har inte skapat filen ännu, eller så är repot inte publikt.`);
-  if (!r.ok) throw new Error(`GitHub svarade ${r.status}. Kontrollera repot under Inställningar.`);
+  if (!r) r = await fetch(`https://raw.githubusercontent.com/${repo}/data/${file}`, { cache });
+  if (r.status === 404 && file !== "latest.json") throw new Error(`GitHub can’t find ${file}: the data collection has not created the file yet, or the repo is not public.`);
+  if (!r.ok) throw new Error(`GitHub responded ${r.status}. Check the repo in Settings.`);
   const data = await r.json();
   memo[file] = { t: Date.now(), data };
   return data;
 }
 
 // Startar insamlingen på GitHub direkt (kräver att token har Actions: Read and write).
-let lastDispatch = 0;
+// Tiden sparas i Chrome: bakgrundsskriptet stängs av mellan larmen och skulle annars starta en mätning varje minut.
 async function measureNow() {
-  if (Date.now() - lastDispatch < 10 * 60000) return { error: "Mätning startades nyss – vänta några minuter." };
+  const { lastDispatch } = await chrome.storage.local.get({ lastDispatch: 0 });
+  if (Date.now() - lastDispatch < 10 * 60000) return { error: "A scan was just started – wait a few minutes." };
   const { repo, ghToken } = await cfg();
-  if (!ghToken) return { error: "\"Mät nu\" kräver en egen GitHub-token. Mätningen sker ändå automatiskt var 5:e minut." };
+  if (!ghToken) return { error: "\"Scan now\" needs your own GitHub token. Scans still run automatically every 5 minutes." };
   const r = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/collect.yml/dispatches`, {
     method: "POST",
     headers: { Authorization: `Bearer ${ghToken}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
     body: JSON.stringify({ ref: "main" }),
   });
-  if (r.status === 204) { lastDispatch = Date.now(); return { ok: true }; }
-  if (r.status === 403 || r.status === 404) return { error: "Token saknar rätt att starta mätningen. Lägg till Actions: Read and write på din token på GitHub (se instruktion i dashboarden)." };
-  return { error: `GitHub svarade ${r.status}` };
+  if (r.status === 204) { await chrome.storage.local.set({ lastDispatch: Date.now() }); return { ok: true }; }
+  if (r.status === 403 || r.status === 404) return { error: "The token is not allowed to start a scan. Add Actions: Read and write to your token on GitHub (see the instructions in the dashboard)." };
+  return { error: `GitHub responded ${r.status}` };
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
@@ -91,10 +93,11 @@ chrome.action.onClicked.addListener(() => {
 });
 
 // ------------------------------------------------------------ notiser
-chrome.runtime.onInstalled.addListener(() => chrome.alarms.create("radar", { periodInMinutes: 5, delayInMinutes: 1 }));
-chrome.runtime.onStartup.addListener(() => chrome.alarms.create("radar", { periodInMinutes: 5, delayInMinutes: 1 }));
-// Äldre installationer hade 15 min: byt intervall utan att nollställa ett larm som redan stämmer.
-chrome.alarms.get("radar", a => { if (!a || a.periodInMinutes !== 5) chrome.alarms.create("radar", { periodInMinutes: 5, delayInMinutes: 1 }); });
+const RADAR_ALARM = { periodInMinutes: 1, delayInMinutes: 1 };
+chrome.runtime.onInstalled.addListener(() => chrome.alarms.create("radar", RADAR_ALARM));
+chrome.runtime.onStartup.addListener(() => chrome.alarms.create("radar", RADAR_ALARM));
+// Äldre installationer hade 5 eller 15 min: byt intervall utan att nollställa ett larm som redan stämmer.
+chrome.alarms.get("radar", a => { if (!a || a.periodInMinutes !== RADAR_ALARM.periodInMinutes) chrome.alarms.create("radar", RADAR_ALARM); });
 
 chrome.alarms.onAlarm.addListener(async a => {
   if (a.name === "localUpdate") return checkLocalUpdate();
@@ -109,12 +112,27 @@ function notify(id, opts, log, entry) {
   log.length = Math.min(log.length, 40);
 }
 
+// Korten med priserna ur FUT.GG:s senaste prisfil. Filen före sparas mellan larmen, så att ett pris räknas som stabilt när det
+// stått i två filer. Går prisfilen inte att läsa gäller insamlingens priser.
+async function withFreshPrices(data) {
+  const live = await getLive(data.cards.map(c => c.id)).catch(() => null), saved = chrome.storage.session;
+  if (!live || !saved) return Radar.withLivePrices(data, live);
+  const { liveSeen: old } = await saved.get({ liveSeen: null }), isNew = !old || live.ts > old.ts;
+  const before = isNew ? old && old.prices : old.before;
+  if (isNew) await saved.set({ liveSeen: { ts: live.ts, prices: live.prices, before } });
+  return Radar.withLivePrices(data, { ...live, before });
+}
+
+// Högst tre notiser av varje sort på 5 minuter, även när kontrollen går varje minut.
+const MAX_SENT = 3, SENT_MS = 5 * 60000;
+const roomFor = (kind, log, now) => Math.max(0, MAX_SENT - log.filter(x => x.kind === kind && now - x.ts < SENT_MS).length);
+
 async function checkSignals() {
   const st = await chrome.storage.local.get({ settings: {}, positions: [], futbinPopular: null, notified: {}, watchlist: [], notifLog: [] });
   const log = st.notifLog;
   const s = Radar.withDefaults(st.settings);
   if (!s.notify) return;
-  const data = await getFile("cards.json", true);
+  const data = await withFreshPrices(await getFile("cards.json", false, "default"));
   const now = Date.now();
   // GitHub kan försena schemalagda körningar (särskilt nattetid). Är datan äldre än 15 min
   // och din token får starta mätningen: starta den själv (högst var 10:e minut).
@@ -122,36 +140,38 @@ async function checkSignals() {
   if ((now / 1000 - data.last_snapshot) / 60 > s.staleMinutes) return; // gammal data: inga notiser
   const regime = data.regime.state;
   const minRank = Radar.SIG_RANK[s.notifyMin] ?? 3;
-  const release = Radar.releaseWarning(data, now) ? " · OBS: släpp nära, priserna kan falla" : "";
+  const release = Radar.releaseWarning(data, now) ? " · Note: release soon, prices may fall" : "";
   const hits = [];
   for (const c of data.cards) {
     if (!c.name) continue;
     const { best } = Radar.bestFor(c, data.texts, s, st.futbinPopular, regime, now);
     if (Radar.SIG_RANK[best.signal] < minRank || !Radar.isBuy(best.signal)) continue;
+    if (best.buy_now && c.price > best.max_buy) continue;      // priset har gått upp sedan insamlingen
     const key = `${c.id}:${best.key}`;
     if (now - (st.notified[key] || 0) < 6 * 3600000) continue;
     hits.push({ c, best, key });
   }
   hits.sort((x, y) => y.best.score - x.best.score);
-  for (const { c, best, key } of hits.slice(0, 3)) {
+  for (const { c, best, key } of hits.slice(0, roomFor("buy", log, now))) {
     st.notified[key] = now;
-    const how = best.buy_now ? `Köp nu ≤ ${best.max_buy.toLocaleString("sv-SE")}` : `Snipa ≤ ${best.max_buy.toLocaleString("sv-SE")}`;
+    const how = best.buy_now ? `Buy Now ≤ ${best.max_buy.toLocaleString("en-US")}` : `Snipe ≤ ${best.max_buy.toLocaleString("en-US")}`;
     notify(key + ":" + now, { priority: 1,
       title: `${best.signal}: ${c.name} ${c.rating || ""}`,
-      message: `${how} · sälj ${best.sell.toLocaleString("sv-SE")} · netto ${best.net.toLocaleString("sv-SE")} (${best.roi} %) · score ${best.score}${release}`,
+      message: `${how} · sell ${best.sell.toLocaleString("en-US")} · net ${best.net.toLocaleString("en-US")} (${best.roi}%) · score ${best.score}${release}`,
     }, log, { kind: "buy", eaId: c.id });
   }
   // Köpförslag från grafen där priset redan ligger under köpgränsen
   if (s.ideaNotify !== false) {
-    const ideas = Radar.buyIdeas(data.cards, s, { now, regime, events: data.events, pop: st.futbinPopular, limit: Infinity }).filter(r => r.buyNow && r.conf !== "LÅG");
+    const ideas = Radar.buyIdeas(data.cards, s, { now, regime, events: data.events, pop: st.futbinPopular, limit: Infinity }).filter(r => r.buyNow && r.conf !== "LOW" && Radar.steadyPrice(r.c, r.m) <= r.buyMax);
+    const room = roomFor("idea", log, now);
     let sent = 0;
     for (const r of ideas) {
       const key = `idea:${r.c.id}`;
-      if (sent >= 3 || now - (st.notified[key] || 0) < 3 * 3600000) continue;
+      if (sent >= room || now - (st.notified[key] || 0) < 3 * 3600000) continue;
       st.notified[key] = now; sent++;
       notify(key + ":" + now, { priority: 2,
-        title: `Köpläge: ${r.name} ${r.c.rating || ""}`,
-        message: `Köp ≤ ${r.buyMax.toLocaleString("sv-SE")} (nu ${r.m.toLocaleString("sv-SE")}) · lista ${r.sell.toLocaleString("sv-SE")} · netto ${r.net.toLocaleString("sv-SE")} · säkerhet ${r.conf}${release}`,
+        title: `Buy idea: ${r.name} ${r.c.rating || ""}`,
+        message: `Buy ≤ ${r.buyMax.toLocaleString("en-US")} (now ${r.m.toLocaleString("en-US")}) · list at ${r.sell.toLocaleString("en-US")} · net ${r.net.toLocaleString("en-US")} · confidence ${r.conf}${release}`,
       }, log, { kind: "idea", eaId: r.c.id });
     }
   }
@@ -163,8 +183,8 @@ async function checkSignals() {
     if (c && c.price <= w.target && now - (st.notified[key] || 0) > 3 * 3600000) {
       st.notified[key] = now;
       notify(key + ":" + now, { priority: 2,
-        title: `Bevakning: ${w.name}`,
-        message: `Lägsta pris ${c.price.toLocaleString("sv-SE")} ≤ ditt mål ${w.target.toLocaleString("sv-SE")}`,
+        title: `Watchlist: ${w.name}`,
+        message: `Lowest price ${c.price.toLocaleString("en-US")} ≤ your target ${w.target.toLocaleString("en-US")}`,
       }, log, { kind: "watch", eaId: w.eaId });
     }
   }
@@ -173,24 +193,24 @@ async function checkSignals() {
     for (const p of st.positions.filter(x => !x.sellPrice)) {
       const c = data.cards.find(x => String(x.id) === String(p.eaId));
       const ps = Radar.positionStatus(p, c, data.events, regime, now);
-      if (!ps || ps.level === "HÅLL") continue;
+      if (!ps || ps.level === "HOLD") continue;
       const key = `pos:${p.id}:${ps.level}:${ps.reasons[0].slice(0, 20)}`;
       if (now - (st.notified[key] || 0) < 3 * 3600000) continue;
       st.notified[key] = now;
       notify(key + ":" + now, { priority: 2,
-        title: `${ps.level === "SÄLJ" ? "Sälj" : "Varning"}: ${p.name}`, message: ps.reasons.join(" · ") }, log, { kind: "pos", eaId: p.eaId });
+        title: `${ps.level === "SELL" ? "Sell" : "Warning"}: ${p.name}`, message: ps.reasons.join(" · ") }, log, { kind: "pos", eaId: p.eaId });
     }
   }
   // Dagsplanens viktigaste tider
   if (s.planAlerts) {
     const t = Radar.swedishTime(now), slot = `${t.wd}-${t.h}`;
-    const plan = { "4-9": "Torsdag: veckans bästa köptillfälle – massbjud på budlistan nu",
-      "3-11": "Onsdag: sälj dyrare kort före lunch", "5-18": "Fredag: innehållet släpps kl 19 – sälj eller sänk priset nu",
-      "1-21": "Måndag kväll: lägg bud som slutar i natt" }[slot];
+    const plan = { "4-9": "Thursday: best time of the week to buy – place mass bids from the Bid list now",
+      "3-11": "Wednesday: sell more expensive cards before lunch", "5-18": "Friday: content drops at 19:00 Swedish time – sell or lower the price now",
+      "1-21": "Monday evening: place bids that end tonight" }[slot];
     const dayKey = `plan:${slot}:${new Date(now).toDateString()}`;
     if (plan && t.m >= 15 && !st.notified[dayKey]) {
       st.notified[dayKey] = now;
-      notify(dayKey, { priority: 1, title: "FC27 Radar – dagsplan", message: plan }, log, { kind: "plan" });
+      notify(dayKey, { priority: 1, title: "FC27 Radar – daily plan", message: plan }, log, { kind: "plan" });
     }
   }
   for (const k of Object.keys(st.notified)) if (now - st.notified[k] > 2 * 86400000) delete st.notified[k];
@@ -225,7 +245,7 @@ function decodeIds(blob) {
 async function getJson(url, cache = "no-store") {
   let r = await fetch(url, { cache });
   if (!r.ok && cache === "force-cache") r = await fetch(url, { cache: "reload" });   // ett fel ska inte ligga kvar i cachen
-  if (!r.ok) throw new Error(`FUT.GG svarade ${r.status}`);
+  if (!r.ok) throw new Error(`FUT.GG responded ${r.status}`);
   return { body: await r.json(), at: Date.parse(r.headers.get("last-modified")) || Date.now() };
 }
 // ts är när FUT.GG skrev filen, inte när den hämtades: annars ser en gammal fil nyare ut än priset på sidan du har öppen.
@@ -234,7 +254,7 @@ async function getLive(ids) {
     LIVE_CHECK = Date.now();
     const { body: m } = await getJson(`${CDN}/manifest.json`);
     const v = m._version || 1, key = m["player-prices-ps5"];
-    if (!key) throw new Error("FUT.GG:s manifest saknar prisfil");
+    if (!key) throw new Error("The FUT.GG manifest has no price file");
     if (!LIVE || LIVE.key !== key) {
       const { body: blob, at: ts } = await getJson(`${CDN}/player-prices-ps5.v${v}.${key}.json`, "force-cache");
       const prices = {};

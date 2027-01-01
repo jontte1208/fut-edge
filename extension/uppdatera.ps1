@@ -16,8 +16,8 @@ $old = (Get-Content (Join-Path $dir "manifest.json") -Raw | ConvertFrom-Json).ve
 # Kolla versionen först (liten fil) – ladda bara ner allt om det finns en ny.
 try {
   $remote = (Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jontte1208/fut-edge/main/extension/manifest.json" -UseBasicParsing -Headers @{ "Cache-Control" = "no-cache" }).Content | ConvertFrom-Json
-  if ($remote.version -eq $old) { Write-Host "Redan senaste versionen ($old)."; return }
-} catch { Write-Host "Kunde inte läsa versionen, laddar ner ändå." }
+  if ($remote.version -eq $old) { Write-Host "Already the latest version ($old)."; return }
+} catch { Write-Host "Could not read the version, downloading anyway." }
 $tmp = Join-Path $env:TEMP "fc27-radar-update"
 if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
 New-Item -ItemType Directory $tmp | Out-Null
@@ -31,9 +31,9 @@ $src = Join-Path (Get-ChildItem $tmp -Directory | Select-Object -First 1).FullNa
 $new = (Get-Content (Join-Path $src "manifest.json") -Raw | ConvertFrom-Json).version
 Copy-Item -Path (Join-Path $src "*") -Destination $dir -Recurse -Force
 Remove-Item $tmp -Recurse -Force
-if ($old -eq $new) { Write-Host "Redan senaste versionen ($new)." } else { Write-Host "Uppdaterat $old -> $new. Chrome laddar om tillägget inom en minut." }
+if ($old -eq $new) { Write-Host "Already the latest version ($new)." } else { Write-Host "Updated $old -> $new. Chrome reloads the extension within a minute." }
 } catch {
-  Write-Host "FEL: $($_.Exception.Message)"
+  Write-Host "ERROR: $($_.Exception.Message)"
 } finally {
   # Den automatiska uppdateringen körs i bakgrunden utan fönster (via uppdatera-dolt.vbs).
   try {
@@ -41,7 +41,7 @@ if ($old -eq $new) { Write-Host "Redan senaste versionen ($new)." } else { Write
     $q = schtasks /Query /TN "FC27 Radar uppdatering" /XML 2>$null | Out-String
     if ($q -and (Test-Path $vbs) -and ($q -notmatch "uppdatera-dolt.vbs")) {
       schtasks /Create /F /SC HOURLY /TN "FC27 Radar uppdatering" /TR "wscript.exe `"$vbs`"" | Out-Null
-      Write-Host "Automatisk uppdatering körs nu dolt i bakgrunden."
+      Write-Host "Automatic updates now run hidden in the background."
     }
   } catch { }
   Stop-Transcript | Out-Null

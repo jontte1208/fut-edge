@@ -82,7 +82,7 @@ class Analyse(unittest.TestCase):
         pts = series(prices)
         now = pts[-1][0]
         a = analyse_card(pts, now, current=14_000)
-        self.assertEqual(a["basis"], "graf")
+        self.assertEqual(a["basis"], "graph")
         self.assertEqual(a["sell"], 15_500)
         self.assertEqual(a["buy_max"], 13_750)
         self.assertEqual(a["action"], "BEVAKA")  # 14 000 är inom 5 % från 13 750
@@ -153,11 +153,11 @@ class Market(unittest.TestCase):
 
     def test_group_of(self):
         from analysis import group_of
-        self.assertEqual(group_of("Base Icon"), "Ikoner")
-        self.assertEqual(group_of("Winter Wildcards ICON"), "Ikoner")
+        self.assertEqual(group_of("Base Icon"), "Icons")
+        self.assertEqual(group_of("Winter Wildcards ICON"), "Icons")
         self.assertEqual(group_of("Base Hero"), "Heroes")
         self.assertEqual(group_of("Team of the week"), "TOTW")
-        self.assertEqual(group_of("Ultimate Scream"), "Promokort")
+        self.assertEqual(group_of("Ultimate Scream"), "Promo cards")
 
     def test_group_falling_blocks_buy(self):
         pts = self.osc()
@@ -193,13 +193,13 @@ class Market(unittest.TestCase):
         from analysis import market_window
         ts = lambda s: int(dt.datetime.fromisoformat(s).replace(tzinfo=dt.timezone.utc).timestamp())
         self.assertFalse(market_window(ts("2026-12-18T16:00:00"))["buy_ok"])    # fredag före innehåll
-        self.assertIn("Köpfönster", market_window(ts("2026-12-17T08:00:00"))["label"])  # torsdag morgon
-        self.assertIn("Säljfönster", market_window(ts("2026-12-19T09:00:00"))["label"])  # lördag förmiddag
+        self.assertIn("Buy window", market_window(ts("2026-12-17T08:00:00"))["label"])  # torsdag morgon
+        self.assertIn("Sell window", market_window(ts("2026-12-19T09:00:00"))["label"])  # lördag förmiddag
         self.assertTrue(market_window(ts("2026-12-22T10:00:00"))["buy_ok"])     # tisdag
         ev = [{"at": "2026-12-25T18:00:00Z", "label": "Winter Wildcards lag 2"}]
         w = market_window(ts("2026-12-25T06:00:00"), ev)
         self.assertFalse(w["buy_ok"])
-        self.assertIn("fre 19:00", w["label"])
+        self.assertIn("Fri 19:00", w["label"])
         self.assertTrue(market_window(ts("2026-12-23T06:00:00"), ev)["buy_ok"])  # mer än 24 h kvar
 
 
@@ -215,7 +215,7 @@ class GroupMoves(unittest.TestCase):
             meta["cards"][f"i{k}"] = {"r": "Base Icon", "m6": -10}
             meta["cards"][f"h{k}"] = {"r": "Base Hero", "m6": -30}   # m6 ska ignoreras
         g = group_moves(h, meta, h["ts"][-1])
-        self.assertEqual(g["Ikoner"]["6h"], -10.0)
+        self.assertEqual(g["Icons"]["6h"], -10.0)
         self.assertEqual(g["Heroes"]["6h"], 0.0)
 
     def test_no_history_no_groups(self):

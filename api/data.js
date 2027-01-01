@@ -8,18 +8,18 @@ const FILES = ["cards.json", "paper.json", "latest.json", "backtest.json"];
 export default async function handler(req, res) {
   const key = process.env.DASHBOARD_KEY;
   if (key && req.query.key !== key) {
-    res.status(401).json({ error: "Fel eller saknad nyckel. Öppna sidan med ?key=DIN_NYCKEL en gång." });
+    res.status(401).json({ error: "Wrong or missing key. Open the page with ?key=YOUR_KEY once." });
     return;
   }
   const file = req.query.file || "latest.json";
   if (!FILES.includes(file)) {
-    res.status(400).json({ error: "Okänd fil" });
+    res.status(400).json({ error: "Unknown file" });
     return;
   }
   const repo = process.env.GH_REPO;
   const token = process.env.GH_TOKEN;
   if (!repo || !token) {
-    res.status(500).json({ error: "GH_REPO eller GH_TOKEN saknas i Vercel" });
+    res.status(500).json({ error: "GH_REPO or GH_TOKEN is missing in Vercel" });
     return;
   }
   try {
@@ -27,7 +27,7 @@ export default async function handler(req, res) {
       headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github.raw+json", "User-Agent": "fut-edge" },
     });
     if (!r.ok) {
-      res.status(502).json({ error: `GitHub svarade ${r.status} för ${file}` });
+      res.status(502).json({ error: `GitHub responded ${r.status} for ${file}` });
       return;
     }
     res.setHeader("Cache-Control", "s-maxage=60, stale-while-revalidate=300");

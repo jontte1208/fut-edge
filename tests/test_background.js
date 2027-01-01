@@ -54,7 +54,30 @@ async function getLive(fail) {
     return sent;
   };
   const near = await messages({ buy_ok: false }), calm = await messages({ buy_ok: true });
-  assert.ok(near.length === 2 && near.every(m => /OBS: släpp nära/.test(m)), near.join("\n"));
-  assert.ok(calm.length === 2 && !calm.some(m => /släpp/.test(m)), calm.join("\n"));
+  assert.ok(near.length === 2 && near.every(m => /Note: release soon/.test(m)), near.join("\n"));
+  assert.ok(calm.length === 2 && !calm.some(m => /release/.test(m)), calm.join("\n"));
+
+  // Varje minut: ett pris måste stå i två prisfiler innan köpförslaget ger en notis, och högst tre kommer på 5 minuter
+  const popular = { ...card, liq: 0.8, liq3: 0.9, p10: 46000, low: 44000, med24: 50000, p50: 50000, p80: 52000, p90: 54000, med3: 50000, lo24: 46000, hi24: 54000, peak3h: 53000 };
+  const minute = async (radarPrice, files, count = 1) => {
+    const { context } = await start(), sent = [], sec = Date.now() / 1000, session = {}, local = {};
+    const cards = Array.from({ length: count }, (_, i) => ({ ...popular, id: i + 1, price: radarPrice, prev: radarPrice }));
+    context.chrome.storage.session = { get: async def => ({ ...def, ...session }), set: async o => { Object.assign(session, o); } };
+    context.chrome.storage.local = { get: async def => structuredClone({ ...def, ...local }), set: async o => { Object.assign(local, structuredClone(o)); } };
+    context.chrome.notifications.create = (id, o) => sent.push(o.title);
+    context.Radar.bestFor = () => ({ best: { signal: "AVOID" } });
+    context.getFile = async () => ({ cards: structuredClone(cards), texts: [], regime: { state: "STABLE" }, events: [], window: { buy_ok: true }, last_snapshot: sec, generated_at: sec - 600 });
+    const perRun = [];
+    for (const [ago, price] of files) {
+      context.getLive = async ids => ({ ts: Date.now() - ago * 1000, prices: Object.fromEntries(ids.map(id => [id, price])) });
+      const before = sent.length;
+      await context.checkSignals();
+      perRun.push(sent.length - before);
+    }
+    return perRun;
+  };
+  assert.deepStrictEqual(await minute(50000, [[180, 50000], [120, 45000], [60, 45000]]), [0, 0, 1]);
+  assert.deepStrictEqual(await minute(50000, [[180, 50000], [120, 45000], [60, 50000]]), [0, 0, 0]);   // försvann efter en fil
+  assert.deepStrictEqual(await minute(45000, [[120, 45000], [60, 45000]], 5), [3, 0]);
   console.log("background: livepriser och notiser OK");
 })().catch(e => { console.error(e); process.exit(1); });

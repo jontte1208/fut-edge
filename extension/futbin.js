@@ -6,8 +6,8 @@
   // Efter en uppdatering av tillägget slutar gamla flikar prata med det: stäng av tyst.
   const alive = () => { try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; } };
   const R = self.Radar, M = self.RadarMethods, Store = self.RadarStore, FE = self.FutEdge, F = self.RadarFlips, { esc } = F;
-  const fmt = n => (n == null || Number.isNaN(n) ? "–" : Math.round(n).toLocaleString("sv-SE"));
-  const VERDICT = { KOP: ["BRA KÖP", "#22c55e"], BEVAKA: ["BEVAKA", "#eab308"], AVSTA: ["AVSTÅ", "#ef4444"] };   // samma ord som på FUT.GG
+  const fmt = n => (n == null || Number.isNaN(n) ? "–" : Math.round(n).toLocaleString("en-US"));
+  const VERDICT = { KOP: ["GOOD BUY", "#22c55e"], BEVAKA: ["WATCH", "#eab308"], AVSTA: ["AVOID", "#ef4444"] };   // samma ord som på FUT.GG
 
   const P = self.FutbinParse;
   const page = () => P.pageType(location.pathname);
@@ -70,16 +70,16 @@
     const { s, positions, opts } = await savedInput(d);
     return c => M.adviceWithMethods(R.cardAdvice(c, s, positions, opts), c, s, positions, opts);
   }
-  const soldText = a => `${String(+a.listSold.toFixed(1)).replace(".", ",")}/h${a.listShare == null ? "" : ` · ${Math.round(a.listShare * 100)} % säljs`}`;
+  const soldText = a => `${String(+a.listSold.toFixed(1))}/h${a.listShare == null ? "" : ` · ${Math.round(a.listShare * 100)}% sold`}`;
   function adviceHtml(a, tooFew) {
     const [label, color] = VERDICT[a.verdict];
     return `<div class="sig" style="color:${color}">${label}</div><div>${esc(a.reason)}</div>
-      ${a.buyMax ? `<div class="nums"><div data-c="${a.buyMax}"><small>KÖP ≤ (klicka = kopiera)</small><b>${fmt(a.buyMax)}</b></div><div data-c="${a.sell}"><small>LISTA PÅ</small><b>${fmt(a.sell)}</b></div></div>
-      <div class="kv"><span>Netto efter skatt</span><span>${fmt(a.net)}</span></div>` : ""}
-      <div class="kv"><span>Pris nu</span><span>${fmt(a.price)}</span></div>
-      ${a.hits == null || a.verdict === "KOP" ? "" : `<div class="kv"><span>Köp nu-sälj för köpgränsen</span><span>${String(+a.hits.toFixed(1)).replace(".", ",")}/h</span></div>`}
-      ${!a.buyMax ? "" : a.listSold == null ? `<div class="muted" style="margin-top:6px">${tooFew ? "För få auktioner senaste 3 timmarna, så listpriset kan inte kollas." : "Öppna fliken Market innan du köper, så kollas listpriset mot riktiga försäljningar."}</div>`
-      : `<div class="kv"><span>Sålda för listpriset</span><span>${soldText(a)}</span></div>`}`;
+      ${a.buyMax ? `<div class="nums"><div data-c="${a.buyMax}"><small>BUY ≤ (click = copy)</small><b>${fmt(a.buyMax)}</b></div><div data-c="${a.sell}"><small>LIST AT</small><b>${fmt(a.sell)}</b></div></div>
+      <div class="kv"><span>Net after tax</span><span>${fmt(a.net)}</span></div>` : ""}
+      <div class="kv"><span>Price now</span><span>${fmt(a.price)}</span></div>
+      ${a.hits == null || a.verdict === "KOP" ? "" : `<div class="kv"><span>Buy Now sales at the buy limit</span><span>${String(+a.hits.toFixed(1))}/h</span></div>`}
+      ${!a.buyMax ? "" : a.listSold == null ? `<div class="muted" style="margin-top:6px">${tooFew ? "Too few auctions in the last 3 hours, so the list price can’t be checked." : "Open the Market tab before you buy to check the list price against real sales."}</div>`
+      : `<div class="kv"><span>Sold at the list price</span><span>${soldText(a)}</span></div>`}`;
   }
 
   // ---------------------------------------------------------- sidor
@@ -117,7 +117,7 @@
     });
     return record;
   }
-  const HOLO_NOTE = "Det här är holo-versionen. Den har eget pris och finns inte i Lazy eller Pass. Öppna originalkortet.";
+  const HOLO_NOTE = "This is the holo version. It has its own price and is not in Lazy or Session. Open the original card.";
 
   // Ett kort per rad med beskedet, köpbara först.
   const byVerdict = (x, y) => Object.keys(VERDICT).indexOf(x.a.verdict) - Object.keys(VERDICT).indexOf(y.a.verdict);
@@ -130,7 +130,7 @@
     await saveIds(items);
     if (!loading) return;
     const d = await loading;
-    let html = `<section><b>${items.length} populära kort lästa</b><div class="muted">${items.filter(i => i.eaId).length} matchade exakt via kort-id. Popularitet används nu i Trading Score i 24 h.</div></section>`;
+    let html = `<section><b>${items.length} popular cards read</b><div class="muted">${items.filter(i => i.eaId).length} matched exactly by card ID. Popularity now counts in the Trading Score for 24 h.</div></section>`;
     if (d.error) html += `<section class="err">${esc(d.error)}</section>`;
     else {
       const advise = await adviser(d);
@@ -138,10 +138,10 @@
         const c = d.cards.find(x => String(x.id) === String(it.eaId));
         return c ? { it, a: advise({ ...c, name: c.name || it.name }) } : null;
       }).filter(Boolean).sort((x, y) => byVerdict(x, y) || x.it.rank - y.it.rank);
-      html += `<section><div class="muted" style="margin-bottom:6px">Populära kort enligt radarn</div>${rows.slice(0, 12).map(({ it, a }) =>
-        `<div class="row"><a href="${esc(it.url)}">#${it.rank} ${esc(it.name)} ${it.rating || ""}</a>${tagHtml(a)}</div>`).join("") || '<div class="muted">Inga av korten finns i din historik ännu.</div>'}</section>`;
+      html += `<section><div class="muted" style="margin-bottom:6px">Popular cards according to the radar</div>${rows.slice(0, 12).map(({ it, a }) =>
+        `<div class="row"><a href="${esc(it.url)}">#${it.rank} ${esc(it.name)} ${it.rating || ""}</a>${tagHtml(a)}</div>`).join("") || '<div class="muted">None of these cards are in your history yet.</div>'}</section>`;
     }
-    body.innerHTML = html + `<section><button class="btn" id="dash">Öppna dashboard</button></section>`;
+    body.innerHTML = html + `<section><button class="btn" id="dash">Open dashboard</button></section>`;
     root.getElementById("dash").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#popular" });
   }
 
@@ -151,17 +151,17 @@
     return [...m.losers.map(it => ({ ...it, pct4h: last4h.get(it.futbinId) ?? null })),
       ...m.losers4h.filter(it => !day.has(it.futbinId)).map(it => ({ ...it, pct: null, pct4h: it.pct }))];
   }
-  const fallText = it => [[it.pct, 24], [it.pct4h, 4]].filter(([p]) => p != null).map(([p, h]) => `${String(p).replace(".", ",").replace("-", "−")} % på ${h} h`).join(", ");
+  const fallText = it => [[it.pct, 24], [it.pct4h, 4]].filter(([p]) => p != null).map(([p, h]) => `${String(p).replace("-", "−")}% in ${h} h`).join(", ");
   async function losersHtml(m, loading) {
     const d = await loading, items = fallen(m);
-    if (d.error || !items.length) return items.length ? "" : '<section class="muted">Hittade inga kort i Top Losers på sidan.</section>';
+    if (d.error || !items.length) return items.length ? "" : '<section class="muted">Found no cards in Top Losers on the page.</section>';
     const advise = await adviser(d), byId = new Map(d.cards.map(c => [String(c.id), c]));
     const known = items.map(it => ({ it, c: byId.get(String(it.eaId)) }));
     const rows = known.filter(r => r.c).map(({ it, c }) => ({ it, a: advise({ ...c, name: c.name || it.name }) })).sort(byVerdict);
     const row = (it, text, tag) => `<div class="row"><div><a href="${esc(it.url)}">${esc(it.name)} ${it.rating || ""}</a><div class="muted">${esc([fallText(it), text].filter(Boolean).join(". "))}</div></div>${tag}</div>`;
-    return `<section><h3>Top Losers · ${items.length} kort, konsol</h3>
-      ${rows.map(({ it, a }) => row(it, `Nu ${fmt(a.price)}. ${a.reason}`, tagHtml(a))).join("")}
-      ${known.filter(r => !r.c).map(({ it }) => row(it, it.holo ? "Holo-versionen har eget pris." : "Finns inte i din prishistorik.", '<span class="b muted">INGEN DATA</span>')).join("")}</section>`;
+    return `<section><h3>Top Losers · ${R.cardCount(items.length)}, console</h3>
+      ${rows.map(({ it, a }) => row(it, `Now ${fmt(a.price)}. ${a.reason}`, tagHtml(a))).join("")}
+      ${known.filter(r => !r.c).map(({ it }) => row(it, it.holo ? "The holo version has its own price." : "Not in your price history.", '<span class="b muted">NO DATA</span>')).join("")}</section>`;
   }
 
   async function onMarket(loading) {
@@ -170,11 +170,11 @@
     await saveIds([...m.gainers, ...m.losers, ...m.losers4h]);
     if (!loading) return;
     const i100 = m.indices.find(x => x.name === "Index 100");
-    body.innerHTML = `<section><b>Marknadsindex sparat</b><div class="muted">Används i marknadsläget i ${R.DEFAULT_SETTINGS.indexMaxAgeH} h.</div>
-      ${m.indices.map(x => `<div class="kv"><span>${esc(x.name)}</span><span style="color:${x.change < 0 ? "#f87171" : "#4ade80"}">${x.last} (${x.change > 0 ? "+" : ""}${x.change} %)</span></div>`).join("") || '<div class="err">Hittade inga index på sidan.</div>'}
-      ${i100 && i100.change <= -5 ? '<div class="warn" style="margin-top:6px">Index 100 faller kraftigt – radarn pausar köpsignaler.</div>' : ""}</section>
+    body.innerHTML = `<section><b>Market index saved</b><div class="muted">Used in the market status for ${R.DEFAULT_SETTINGS.indexMaxAgeH} h.</div>
+      ${m.indices.map(x => `<div class="kv"><span>${esc(x.name)}</span><span style="color:${x.change < 0 ? "#f87171" : "#4ade80"}">${x.last} (${x.change > 0 ? "+" : ""}${x.change}%)</span></div>`).join("") || '<div class="err">Found no index on the page.</div>'}
+      ${i100 && i100.change <= -5 ? '<div class="warn" style="margin-top:6px">Index 100 is falling hard – the radar pauses buy signals.</div>' : ""}</section>
       ${await losersHtml(m, loading)}
-      <section><button class="btn" id="dash">Öppna dashboard</button></section>`;
+      <section><button class="btn" id="dash">Open dashboard</button></section>`;
     root.getElementById("dash").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#market" });
   }
 
@@ -189,26 +189,26 @@
       await Store.set("futbinPrices", seen);
     }
     if (!loading) return;
-    let html = `<section><b>${esc(p.name || "Spelare")} ${p.rating || ""}</b> <span class="muted">${esc(p.version || "")}</span>`;
-    if (p.platform === "pc") html += `<div class="warn">Sidan visar PC-priser. Byt till PlayStation/Xbox på FUTBIN – radarn räknar på konsol.</div>`;
+    let html = `<section><b>${esc(p.name || "Player")} ${p.rating || ""}</b> <span class="muted">${esc(p.version || "")}</span>`;
+    if (p.platform === "pc") html += `<div class="warn">The page shows PC prices. Switch to PlayStation/Xbox on FUTBIN – the radar uses console prices.</div>`;
     if (p.holo) html += `<div class="warn">${HOLO_NOTE}</div>`;
-    else if (!p.eaId) html += `<div class="err">Kunde inte läsa kortets id på sidan – kan inte matcha kortet säkert.</div>`;
+    else if (!p.eaId) html += `<div class="err">Could not read the card ID on the page – can’t match the card safely.</div>`;
     html += `</section>`;
     const d = p.eaId ? await loading : null;
     const c = d && !d.error ? d.cards.find(x => String(x.id) === String(p.eaId)) : null;
     if (d && d.error) html += `<section class="err">${esc(d.error)}</section>`;
-    else if (p.eaId && !c) html += `<section class="muted">Kortet finns inte i din egen prishistorik (spåras från 2 000 coins). Radarn ger inget besked utan egen data.</section>`;
+    else if (p.eaId && !c) html += `<section class="muted">The card is not in your own price history (tracked from 2,000 coins). The radar gives no verdict without its own data.</section>`;
     if (c) {
       const advice = (await adviser(d))({ ...c, name: c.name || p.name });
       html += `<section>${adviceHtml(advice, tooFew)}
-        <button class="btn" id="watch">Bevaka</button><button class="btn" id="dash">Dashboard</button></section>`;
+        <button class="btn" id="watch">Watch</button><button class="btn" id="dash">Dashboard</button></section>`;
       body.innerHTML = html;
       root.querySelectorAll("[data-c]").forEach(el => el.onclick = () => copy(el.dataset.c));
       root.getElementById("watch").onclick = async () => {
         const w = await Store.get("watchlist", []);
         if (!w.some(x => String(x.eaId) === String(c.id))) w.push({ eaId: c.id, name: c.name || p.name, target: advice.buyMax || null, added: Date.now() });
         await Store.set("watchlist", w);
-        root.getElementById("watch").textContent = "Bevakas ✓";
+        root.getElementById("watch").textContent = "Watching ✓";
       };
       root.getElementById("dash").onclick = () => chrome.runtime.sendMessage({ type: "openDashboard", hash: "#card=" + c.id });
       return;
@@ -221,17 +221,17 @@
     const p = readSalesPage(), record = p.platform === "pc" ? null : await saveSales(p.eaId);
     if (p.eaId) await saveIds([{ ...p, url: `${location.origin}/27/player/${p.futbinId}` }]);
     if (!loading) return;
-    const why = p.platform === "pc" ? "Sidan visar PC-försäljningar. Byt till Shared Market (konsol)." : p.holo ? HOLO_NOTE
-      : !p.eaId ? "Kunde inte läsa kortets id på sidan." : !record ? "För få auktioner senaste 3 timmarna för att säga något." : null;
+    const why = p.platform === "pc" ? "The page shows PC sales. Switch to Shared Market (console)." : p.holo ? HOLO_NOTE
+      : !p.eaId ? "Could not read the card ID on the page." : !record ? "Too few auctions in the last 3 hours to say anything." : null;
     const head = `<section><b>${esc(p.name)}</b>`;
     if (why) { body.innerHTML = `${head}<div class="warn">${esc(why)}</div></section>`; return; }
     const d = await loading, c = d.error ? null : d.cards.find(x => String(x.id) === String(p.eaId));
-    body.innerHTML = `${head} <span class="muted">senaste ${fmt(Math.round(record.soldHours * 60))} min</span>
-      <div class="kv"><span>Sålda</span><span>${record.salesCount} (${String(record.sph).replace(".", ",")}/h)</span></div>
-      <div class="kv"><span>Osålda</span><span>${record.unsold.length}</span></div>
-      <div class="kv"><span>Säljs upp till</span><span>${record.ceiling ? fmt(R.roundDown(record.ceiling)) : "säljs för sällan"}</span></div></section>
+    body.innerHTML = `${head} <span class="muted">last ${fmt(Math.round(record.soldHours * 60))} min</span>
+      <div class="kv"><span>Sold</span><span>${record.salesCount} (${String(record.sph)}/h)</span></div>
+      <div class="kv"><span>Unsold</span><span>${record.unsold.length}</span></div>
+      <div class="kv"><span>Sells up to</span><span>${record.ceiling ? fmt(R.roundDown(record.ceiling)) : "sells too rarely"}</span></div></section>
       <section>${d.error ? `<div class="err">${esc(d.error)}</div>` : c ? adviceHtml((await adviser(d))({ ...c, name: c.name || p.name }))
-      : '<div class="muted">Kortet finns inte i din egen prishistorik.</div>'}</section>`;
+      : '<div class="muted">The card is not in your own price history.</div>'}</section>`;
     root.querySelectorAll("[data-c]").forEach(el => el.onclick = () => copy(el.dataset.c));
   }
 
@@ -239,7 +239,7 @@
   async function renderFlips(d) {
     const saved = d.error ? null : await savedInput(d), ids = await Store.get("futbinIds", {});
     const href = c => (ids[c.id] ? R.futbinSalesUrl(ids[c.id].futbinId) : `https://www.futbin.com/players?search=${encodeURIComponent(c.name)}`);
-    flipsBox.innerHTML = F.listHtml(d, saved && R.topFlips(d.cards, saved.s, saved.positions, saved.opts), href, "Öppna kortet före köp, så kollas senaste sälj");
+    flipsBox.innerHTML = F.listHtml(d, saved && R.topFlips(d.cards, saved.s, saved.positions, saved.opts), href, "Open the card before you buy to check the latest sales");
   }
 
   const DATA_MAX_MS = 60000;
@@ -252,7 +252,7 @@
       drawnAt = Date.now();
       // Kortet du tittar på först, annars listan först.
       if (t === "player" || t === "sales") body.after(flipsBox); else body.before(flipsBox);
-      if (!quiet) { body.innerHTML = t ? '<section class="muted">Läser sidan…</section>' : ""; flipsBox.innerHTML = '<h3>Bästa flippen nu</h3><div class="muted">Laddar…</div>'; }
+      if (!quiet) { body.innerHTML = t ? '<section class="muted">Reading the page…</section>' : ""; flipsBox.innerHTML = '<h3>Best flip now</h3><div class="muted">Loading…</div>'; }
     }
     try {
       if (t === "popular") await onPopular(loading);
@@ -260,7 +260,7 @@
       if (t === "player") await onPlayer(loading);
       if (t === "sales") await onSales(loading);
     } catch (e) {
-      if (render) body.innerHTML = `<section class="err">Kunde inte läsa sidan: ${esc(e.message)}</section>`;
+      if (render) body.innerHTML = `<section class="err">Could not read the page: ${esc(e.message)}</section>`;
     }
     if (mine === runs) await renderFlips(await loading);      // sist, så att det sidan just sparade räknas med
   }

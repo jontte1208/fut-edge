@@ -53,7 +53,7 @@ const rise = Array.from({ length: 60 }, (_, i) => 160000 + 41000 * i / 59);
 const drop = Array.from({ length: 12 }, (_, i) => 201000 - 32000 * i / 11);
 r = FE.verdict({ current: 169000, graph: FE.analyseSeries([...rise, ...drop]), sales: null, listings: [169000] });
 assert.strictEqual(r.verdict, "AVSTA", r.reason);
-assert.ok(r.checks.some(c => c.label === "Spik" && c.status === "fail"));
+assert.ok(r.checks.some(c => c.label === "Spike" && c.status === "fail"));
 
 // 4. Fallande kniv -> AVSTÅ
 r = FE.verdict({ current: 15000, graph: FE.analyseSeries(Array.from({ length: 72 }, (_, i) => 20000 - i * 60)), listings: [15000] });
@@ -67,7 +67,7 @@ assert.strictEqual(r.verdict, "AVSTA");
 // 6. Nytt promokort -> varning, inte automatiskt köp med varning kvar
 r = FE.verdict({ current: 13500, graph: FE.analyseSeries(osc(14000, 15500)), sales: FE.analyseSales(viegaSales),
   listings: [13500], rarity: "Winter Wildcards Hero", addedDaysAgo: 2 });
-assert.ok(r.checks.some(c => c.label === "Korttyp" && c.status === "warn"));
+assert.ok(r.checks.some(c => c.label === "Card type" && c.status === "warn"));
 
 // 7. Säljmålet tar aldrig grafens topp om försäljningarna ligger lägre
 r = FE.verdict({ current: 13000, graph: FE.analyseSeries(osc(14000, 17000)), sales: FE.analyseSales(viegaSales), listings: [] });
@@ -80,16 +80,16 @@ assert.strictEqual(r.verdict, "AVSTA");
 
 // 9. Hela gruppen faller -> AVSTÅ
 const good = { current: 13500, graph: FE.analyseSeries(osc(14000, 15500)), sales: FE.analyseSales(viegaSales), listings: [13500] };
-r = FE.verdict({ ...good, rarity: "Base Icon", market: { window: { label: "Normalt läge", buy_ok: true }, groups: { Ikoner: { "24h": -7.2 } } } });
+r = FE.verdict({ ...good, rarity: "Base Icon", market: { window: { label: "Normal market", buy_ok: true }, groups: { Icons: { "24h": -7.2 } } } });
 assert.strictEqual(r.verdict, "AVSTA", r.reason);
 // ...men en annan grupp som faller påverkar inte kortet
-r = FE.verdict({ ...good, rarity: "Base Hero", market: { window: { label: "Normalt läge", buy_ok: true }, groups: { Ikoner: { "24h": -7.2 } } } });
+r = FE.verdict({ ...good, rarity: "Base Hero", market: { window: { label: "Normal market", buy_ok: true }, groups: { Icons: { "24h": -7.2 } } } });
 assert.strictEqual(r.verdict, "KOP", r.reason);
 
 // 10. Släpp nära: bara en varning, köpet står kvar
-r = FE.verdict({ ...good, market: { window: { label: "Nytt innehåll kl 19 – vänta med köp", buy_ok: false }, groups: {} } });
+r = FE.verdict({ ...good, market: { window: { label: "New content at 19:00 – wait to buy", buy_ok: false }, groups: {} } });
 assert.strictEqual(r.verdict, "KOP", r.reason);
-assert.ok(r.checks.some(c => c.label === "Marknad" && c.status === "warn"));
+assert.ok(r.checks.some(c => c.label === "Market" && c.status === "warn"));
 
 // 11. Inget att gå på
 assert.strictEqual(FE.verdict({}).verdict, "OKAND");
@@ -103,48 +103,48 @@ const guarin = [row(3, 53), row(3, 57), row(4, 52, "Bid"), row(4, 57.5), row(6, 
   row(29, 56, "Bid"), row(29, 55, "Bid"), row(29, 55.5, "Bid"), row(29, 55.5), row(29, 58), row(29, 58), row(31, 57.5), row(32, 59.5),
   row(33, 58), row(34, 60), row(34, 57), row(34, 58.5), row(34, 55), row(34, 58.5), row(34, 59.5), row(34, 59.5), row(34, 60.5)];
 // FUTBIN: säljs kortet inte så högt som listpriset blir beskedet AVSTÅ, annars påverkas det inte
-const futbin = futbinCap => FE.verdict({ ...good, radar: { conf: "HÖG", futbinCap } });
+const futbin = futbinCap => FE.verdict({ ...good, radar: { conf: "HIGH", futbinCap } });
 const openPrice = futbin(Infinity);
 assert.deepStrictEqual([openPrice.verdict, futbin(undefined).verdict, futbin(openPrice.sell).verdict], ["KOP", "KOP", "KOP"]);
-assert.deepStrictEqual([futbin(openPrice.sell - 250).verdict, futbin(0).verdict, futbin(0).reason], ["AVSTA", "AVSTA", "Säljs för sällan på FUTBIN."]);
+assert.deepStrictEqual([futbin(openPrice.sell - 250).verdict, futbin(0).verdict, futbin(0).reason], ["AVSTA", "AVSTA", "Sells too rarely on FUTBIN."]);
 
 const gs = FE.analyseSales(guarin), p80 = FE.roundDown(gs.ceiling), oldBuy = FE.roundDown(p80 * 0.9);
 r = FE.verdict({ current: 54000, sales: gs, listings: [57500, 57500, 58000, 59500, 60000, 65000] });
 assert.ok(r.sell > p80 && r.sell <= gs.median * 1.08, `sälj ${r.sell}`);
 assert.ok(r.buyMax > oldBuy, `max köp ${r.buyMax} ska ligga över ${oldBuy}`);
 assert.ok(r.roi >= 5 && r.buyMax % FE.priceStep(r.buyMax) === 0, `roi ${r.roi}`);
-assert.ok(r.checks.some(c => c.label === "Tillgång" && /2 Köp nu-sälj\/h/.test(c.text)));   // 1 av 50 sälj på 34 min, buden räknas inte
+assert.ok(r.checks.some(c => c.label === "Supply" && /2 Buy Now sales\/h/.test(c.text)));   // 1 av 50 sälj på 34 min, buden räknas inte
 
 // 12b. Radarns säkerhet: samma kort ger ett enda besked, och risk stoppar BRA KÖP
 const cheapGuarin = { current: r.buyMax, sales: gs, listings: [] };
-const okRadar = FE.verdict({ ...cheapGuarin, radar: { risk: null, conf: "HÖG", points: 5, touches: 13 } });
+const okRadar = FE.verdict({ ...cheapGuarin, radar: { risk: null, conf: "HIGH", points: 5, touches: 13 } });
 assert.strictEqual(okRadar.verdict, "KOP");
-assert.ok(okRadar.checks.some(c => c.label === "Mönster" && c.status === "pass" && /13 gånger/.test(c.text)));
-const risky = FE.verdict({ ...cheapGuarin, radar: { risk: "hackig graf", conf: null, points: null, touches: 0 } });
+assert.ok(okRadar.checks.some(c => c.label === "Pattern" && c.status === "pass" && /13 times/.test(c.text)));
+const risky = FE.verdict({ ...cheapGuarin, radar: { risk: "choppy graph", conf: null, points: null, touches: 0 } });
 assert.strictEqual(risky.verdict, "BEVAKA");
-assert.ok(/osäkert: hackig graf/.test(risky.reason));
+assert.ok(/uncertain: choppy graph/.test(risky.reason));
 assert.strictEqual(FE.verdict(cheapGuarin).verdict, "KOP");   // utan radardata som förut
 
 // 12c. Kort på 30–200k: radarns upplägg (dygnslägsta till normalpris) styr priserna, och säkra TOTW får köpas
 const plan = { market: 56000, buyMax: 54000, sell: 61000, net: 3950, tier: "under", capped: true };
-const planned = FE.verdict({ current: 54000, sales: gs, listings: [], rarity: "Team of the week", radar: { risk: null, conf: "HÖG", points: 5, touches: 9, plan } });
+const planned = FE.verdict({ current: 54000, sales: gs, listings: [], rarity: "Team of the week", radar: { risk: null, conf: "HIGH", points: 5, touches: 9, plan } });
 assert.deepStrictEqual([planned.verdict, planned.buyMax, planned.sell], ["KOP", 54000, 61000]);
-assert.ok(/försäljningar/.test(planned.basis));
+assert.ok(/sales/.test(planned.basis));
 assert.strictEqual(FE.verdict({ current: 54000, sales: gs, listings: [], rarity: "Team of the week" }).verdict, "AVSTA");
 // TOTW ur Lazy får köpas när radarn inte varnar, även utan eget säkerhetsbetyg
 const lazyTotw = risk => FE.verdict({ current: 54000, sales: gs, listings: [], rarity: "Team of the week", radar: { risk, conf: null, points: null, touches: 9, plan: { ...plan, tier: "lazy" } } }).verdict;
-assert.deepStrictEqual([lazyTotw(null), lazyTotw("hackig graf")], ["KOP", "AVSTA"]);
+assert.deepStrictEqual([lazyTotw(null), lazyTotw("choppy graph")], ["KOP", "AVSTA"]);
 // Snipa: TOTW är ok, och köpgränsen ligger alltid en bit under priset, så avståndet är inget fel
 const snipe = FE.verdict({ current: 27500, listings: [], rarity: "Team of the week", radar: { risk: null, conf: null, touches: 9, plan: { tier: "snipe", market: 27500, buyMax: 25500, sell: 32000 } } });
-assert.deepStrictEqual([snipe.verdict, snipe.checks.find(c => c.label === "Läge").status], ["BEVAKA", "warn"]);
+assert.deepStrictEqual([snipe.verdict, snipe.checks.find(c => c.label === "Entry").status], ["BEVAKA", "warn"]);
 
-assert.ok(FE.verdict({ ...cheapGuarin, radar: { risk: null, conf: "MEDEL", points: 2, tier: "low", touches: 3 } }).checks.some(c => c.label === "Säkerhet" && /dygnslägsta/.test(c.text)));
+assert.ok(FE.verdict({ ...cheapGuarin, radar: { risk: null, conf: "MEDIUM", points: 2, tier: "low", touches: 3 } }).checks.some(c => c.label === "Confidence" && /24h low/.test(c.text)));
 
 // 12d. Minsta vinst per kort: samma kort är inget köp om vinsten är lägre än du vill ha
-const netFail = c => c.label === "Marginal" && c.status === "fail";
+const netFail = c => c.label === "Margin" && c.status === "fail";
 const thin = FE.verdict({ ...cheapGuarin, minNet: 50000 });
 assert.notStrictEqual(thin.verdict, "KOP");
-assert.ok(thin.checks.some(c => netFail(c) && /du vill ha minst/.test(c.text)));
+assert.ok(thin.checks.some(c => netFail(c) && /you want at least/.test(c.text)));
 assert.ok(!FE.verdict({ ...cheapGuarin, minNet: 100 }).checks.some(netFail));
 
 // 13. Få sälj per timme: 10 %-regeln gäller fortfarande
@@ -159,6 +159,6 @@ assert.ok(r.sell <= 58000 * 1.08, `sälj ${r.sell}`);
 // 15. Säljs ofta men nästan aldrig så billigt som max köp -> det syns i Tillgång, och kortsidan avråder (pageVerdict i lib.js)
 r = FE.verdict({ current: 104000, sales: FE.analyseSales(Array.from({ length: 50 }, (_, i) => row(i + 1, 104 + i % 5))), listings: [107000] });
 assert.strictEqual(r.verdict, "BEVAKA", r.reason);
-assert.ok(r.checks.some(c => c.label === "Tillgång" && c.status === "warn"));
+assert.ok(r.checks.some(c => c.label === "Supply" && c.status === "warn"));
 
 console.log("extension: alla tester OK");

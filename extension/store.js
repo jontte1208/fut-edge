@@ -27,7 +27,7 @@
   async function fetchData(file, force) {
     if (inExt) {
       const r = await chrome.runtime.sendMessage({ type: "getFile", file, force: !!force });
-      if (!r || r.error) throw new Error((r && r.error) || "ingen data");
+      if (!r || r.error) throw new Error((r && r.error) || "no data");
       return r.data;
     }
     // Repot är publikt: läs datan direkt från GitHub (fungerar på GitHub Pages och i mobilen).
@@ -45,7 +45,7 @@
     } catch (e) { /* ignorera */ }
     const r = await fetch(`/api/data?file=${encodeURIComponent(file)}&key=${encodeURIComponent(key)}`, { cache: "no-store" });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || `servern svarade ${r.status}`);
+    if (!r.ok) throw new Error(j.error || `the server responded ${r.status}`);
     return j;
   }
 

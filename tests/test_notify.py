@@ -34,7 +34,7 @@ class Notify(unittest.TestCase):
     def test_only_safe_cards(self):
         risky = {"liq3": 0.95, "vol": 6, "trend": 5, "touches": 1}
         ideas = notify.buy_ideas([card(1, 25500, **risky), card(2, 25500, hours=20), card(3, 25500, touches=2), card(4, 25500)])
-        self.assertEqual([(r["id"], r["conf"]) for r in ideas], [(4, "HÖG"), (3, "MEDEL")])
+        self.assertEqual([(r["id"], r["conf"]) for r in ideas], [(4, "HIGH"), (3, "MEDIUM")])
 
     def test_safe_falling_cards_allowed(self):
         fall = {"1h": -3, "6h": -9}
@@ -52,7 +52,7 @@ class Notify(unittest.TestCase):
         self.assertIsNone(notify.tier_plan(self.tier(49_000), 49_000))
         cards = [{**self.tier(p), "id": i} for i, p in ((1, 46_500), (2, 45_500), (3, 43_000), (4, 49_000))] + [card(5, 25500)]
         self.assertEqual([(r["id"], r["tier"], r["conf"]) for r in notify.buy_ideas(cards, "STABLE")],
-                         [(3, "low", "HÖG"), (2, "low", "HÖG"), (1, "under", "MEDEL"), (5, None, "HÖG")])
+                         [(3, "low", "HIGH"), (2, "low", "HIGH"), (1, "under", "MEDIUM"), (5, None, "HIGH")])
 
     def test_popular_safe_cards_first(self):
         ideas = notify.buy_ideas([card(1, 25500, liq=0.3), card(2, 25500, liq=0.7, touches=2)])
@@ -80,9 +80,9 @@ class Notify(unittest.TestCase):
                 notify.main(d)
                 self.assertEqual(send.call_count, 1)
                 return send.call_args.args[2]
-        self.assertIn("släpp nära", body([{"at": "2027-01-01T18:00:00Z", "label": "Running Riot"}]))
-        self.assertIn("släpp nära", body([], {"buy_ok": False}))      # fredag utan inlagt släpp
-        self.assertNotIn("släpp", body([], {"buy_ok": True}))
+        self.assertIn("release soon", body([{"at": "2027-01-01T18:00:00Z", "label": "Running Riot"}]))
+        self.assertIn("release soon", body([], {"buy_ok": False}))      # fredag utan inlagt släpp
+        self.assertNotIn("release", body([], {"buy_ok": True}))
 
     def test_no_topic_no_send(self):
         self.assertEqual(notify.main("/nonexistent"), 0)

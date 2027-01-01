@@ -223,20 +223,20 @@ def market_regime(all_stats: list[dict], min_price: int = 5_000) -> dict:
     ch6 = [s["ch"]["6h"] for s in all_stats if s and s["cur"] >= min_price and s["ch"]["6h"] is not None]
     ch24 = [s["ch"]["24h"] for s in all_stats if s and s["cur"] >= min_price and s["ch"]["24h"] is not None]
     if len(ch6) < 100:
-        return {"state": "OKÄNT", "reason": "för lite egen historik för marknadsläge",
+        return {"state": "UNKNOWN", "reason": "not enough own price history to judge the market",
                 "n": len(ch6), "m6": None, "m24": None, "down_share": None}
     m6 = median(ch6)
     m24 = median(ch24) if len(ch24) >= 100 else None
     down = sum(1 for x in ch6 if x <= -5) / len(ch6)
     abs6 = median([abs(x) for x in ch6])
     if m6 <= -6 or (m24 is not None and m24 <= -12) or down >= 0.5:
-        state, reason = "MARKET CRASH", "bred nedgång över hela marknaden"
+        state, reason = "MARKET CRASH", "broad drop across the whole market"
     elif m6 <= -3 or abs6 >= 6 or down >= 0.3:
-        state, reason = "VOLATILE", "stora eller breda prisrörelser"
+        state, reason = "VOLATILE", "large or broad price moves"
     elif m6 >= 3 and (m24 is None or m24 >= 5):
-        state, reason = "BULLISH", "bred uppgång"
+        state, reason = "BULLISH", "broad rise"
     else:
-        state, reason = "STABLE", "inga breda rörelser"
+        state, reason = "STABLE", "no broad moves"
     return {"state": state, "reason": reason, "n": len(ch6), "m6": round(m6, 1),
             "m24": round(m24, 1) if m24 is not None else None, "down_share": round(down, 2)}
 
@@ -245,7 +245,7 @@ REGIME_ADJ = {
     "BULLISH": {"extra_margin_pct": 0, "qty_factor": 1.0, "pause": False},
     "STABLE": {"extra_margin_pct": 0, "qty_factor": 1.0, "pause": False},
     "VOLATILE": {"extra_margin_pct": 2, "qty_factor": 0.5, "pause": False},
-    "OKÄNT": {"extra_margin_pct": 2, "qty_factor": 0.5, "pause": False},
+    "UNKNOWN": {"extra_margin_pct": 2, "qty_factor": 0.5, "pause": False},
     "MARKET CRASH": {"extra_margin_pct": 5, "qty_factor": 0.0, "pause": True},
 }
 
@@ -286,22 +286,22 @@ def strategy_safe(s: dict, cfg: dict, adj: dict) -> dict:
     required = max(req_net, (sell - tax(sell)) - mb_roi)
     out = _pricing(s["cur"], sell, required, s)
     if s["hours"] < 12:
-        reasons.append("för lite egen historik (<12 h)")
+        reasons.append("not enough own price history (<12 h)")
     if s["trend"] is not None and s["trend"] < -8:
-        reasons.append(f"fallande trend {s['trend']} %")
+        reasons.append(f"downtrend {s['trend']}%")
     if s["range_pct"] is not None and s["range_pct"] > 40:
-        reasons.append("för stora svängningar för säker flip")
+        reasons.append("swings too big for a safe flip")
     if (s["ch"]["6h"] or 0) <= -5 or (s["ch"]["1h"] or 0) < -1:
-        reasons.append("pågående prisfall (se REBOUND i stället)")
+        reasons.append("ongoing price drop (see REBOUND instead)")
     if s["flags"]:
-        reasons.append("avvikande prisdata")
+        reasons.append("abnormal price data")
     if not out["max_buy"]:
-        reasons.append("ingen marginal efter skatt")
+        reasons.append("no margin after tax")
     elif s["cur"] > out["max_buy"] * 1.05:
         gap = (s["cur"] / out["max_buy"] - 1) * 100
-        reasons.append(f"marknaden ligger {gap:.0f} % över max köp – ingen säker flip nu")
+        reasons.append(f"the market is {gap:.0f}% above max buy – no safe flip right now")
     out.update({"key": "safe", "label": "SAFE FLIP", "valid": not reasons, "reasons": reasons,
-                "rule": f"Konservativt säljpris (median −{cfg['safe_margin_pct']:g} %), krav ≥{roi:g} % ROI och ≥{req_net} netto"})
+                "rule": f"Conservative sell price (median −{cfg['safe_margin_pct']:g}%), needs ≥{roi:g}% ROI and ≥{req_net} net"})
     return out
 
 
@@ -316,23 +316,23 @@ def strategy_slow(s: dict, cfg: dict, adj: dict, popular: bool | None) -> dict:
     out = _pricing(m, sell, required, s) if sell > m else {"market": m, "max_buy": 0, "rec_buy": 0,
                                                              "snipe": 0, "sell": sell, "buy_now": False}
     if not mk:
-        reasons.append("under 10 000 coins: påslag för litet")
+        reasons.append("below 10,000 coins: markup too small")
     if sell and sell <= m:
-        reasons.append("kortet har inte nått över dagens pris i historiken (taket nås inte)")
+        reasons.append("the card has not been above today’s price in the history (ceiling not reached)")
     if s["hours"] < 12:
-        reasons.append("för lite egen historik (<12 h)")
+        reasons.append("not enough own price history (<12 h)")
     if m > s["p30"]:
-        reasons.append("ligger inte nära lokal botten")
+        reasons.append("not near a local low")
     if (s["ch"]["6h"] or 0) <= -5 or (s["ch"]["1h"] or 0) <= -2:
-        reasons.append("pågående prisfall")
+        reasons.append("ongoing price drop")
     if s["trend"] is not None and s["trend"] < -10:
-        reasons.append("fallande trend")
+        reasons.append("downtrend")
     if popular is False:
-        reasons.append("inte bland populära kort")
+        reasons.append("not among popular cards")
     out.update({"key": "slow", "label": "SLOW FLIP", "valid": not reasons, "reasons": reasons, "markup": mk,
-                "rule": f"Snipa under marknad, lista +{mk:,} (hypotesband), krav ≥{cfg['slow_min_net']:,} netto och ≥{cfg['slow_min_roi']:g} % ROI".replace(",", " ")})
+                "rule": f"Snipe below market and list at +{mk:,} (hypothesis range); needs ≥{cfg['slow_min_net']:,} net and ≥{cfg['slow_min_roi']:g}% ROI"})
     if popular is None:
-        out["note"] = "inte bekräftat populärt eller meta – öppna FUTBIN Popular med tillägget"
+        out["note"] = "not confirmed as popular or meta – open FUTBIN Popular with the extension"
     return out
 
 
@@ -347,29 +347,29 @@ def strategy_rebound(s: dict, cfg: dict, adj: dict, group_6h: float | None) -> d
     out = _pricing(m, target, required, s) if target else {"market": m, "max_buy": 0, "rec_buy": 0,
                                                             "snipe": 0, "sell": 0, "buy_now": False}
     if s["hours"] < 24:
-        reasons.append("rekyl kräver minst 24 h egen graf")
+        reasons.append("a rebound needs at least 24 h of own graph data")
     if drop > -cfg["rebound_min_drop"] and (ch6 is None or ch6 > -cfg["rebound_min_drop"]):
-        reasons.append("inget tydligt fall att studsa från")
+        reasons.append("no clear drop to bounce from")
     if "NIVASKIFTE" in s["flags"]:
-        reasons.append("bekräftat ras >25 % – troligen ny version/SBC (fallande kniv)")
+        reasons.append("confirmed crash >25% – probably a new version/SBC (falling knife)")
     if "PRISHOPP" in s["flags"]:
-        reasons.append("fallet syns bara i en mätning – kontrollera")
+        reasons.append("the drop shows in only one scan – check it")
     if (s["ch"]["1h"] or 0) < -1:
-        reasons.append("faller fortfarande senaste timmen")
+        reasons.append("still falling in the last hour")
     if s["higher_low"] is False:
-        reasons.append("ingen högre botten ännu")
+        reasons.append("no higher low yet")
     if s.get("prior_low") and m < s["prior_low"] * 0.85:
-        reasons.append("mer än 15 % under tidigare botten (inget stöd)")
+        reasons.append("more than 15% below the earlier low (no support)")
     if (s["touches"] or 0) < 2:
-        reasons.append("taket är inte bekräftat (färre än 2 toppar)")
+        reasons.append("ceiling not confirmed (fewer than 2 peaks)")
     if group_6h is not None and group_6h <= -4:
-        reasons.append("hela korttypen faller")
+        reasons.append("the whole card type is falling")
     if (s["ch"]["24h"] or 0) <= -35:
-        reasons.append("ras över 35 % på 24 h")
+        reasons.append("crash of more than 35% in 24 h")
     out.update({"key": "rebound", "label": "REBOUND FLIP", "valid": not reasons, "reasons": reasons,
                 "drop": round(drop, 1),
-                "rule": "Köp vid lokal botten efter fall med inbromsning; mål halva återhämtningen mot taket"})
-    out["note"] = "Ett prisfall är aldrig ensamt en köpsignal"
+                "rule": "Buy at a local low after a drop that is slowing down; target half the recovery towards the ceiling"})
+    out["note"] = "A price drop alone is never a buy signal"
     return out
 
 
@@ -418,7 +418,7 @@ def components(s: dict, strat: dict, regime: dict, popularity_rank: int | None,
         c["net"] = 0 if n < 500 else clamp(n / m * 100 * 10)
     rp = s["range_pct"]
     c["stability"] = None if rp is None else clamp(110 - rp * 3)
-    mk = {"BULLISH": 100, "STABLE": 80, "VOLATILE": 40, "OKÄNT": 50, "MARKET CRASH": 0}[regime["state"]]
+    mk = {"BULLISH": 100, "STABLE": 80, "VOLATILE": 40, "UNKNOWN": 50, "MARKET CRASH": 0}[regime["state"]]
     if group_6h is not None and group_6h <= -4:
         mk -= 30
     c["market"] = clamp(mk)
@@ -443,23 +443,23 @@ def reliability(s: dict, known: bool, stale_min: int) -> int:
 
 
 def rel_label(r: int) -> str:
-    return "HÖG" if r >= 70 else ("MEDEL" if r >= 45 else "LÅG")
+    return "HIGH" if r >= 70 else ("MEDIUM" if r >= 45 else "LOW")
 
 
 def signal_for(score: int, strat: dict, rel: int, s: dict, regime: dict, stale_min: int):
     sig = next(lbl for thr, lbl in SIGNALS if score >= thr)
     caps = []
     if not strat["valid"]:
-        hard = any(k in " ".join(strat["reasons"]) for k in ("kniv", "ras", "fallande trend", "pågående"))
+        hard = any(k in " ".join(strat["reasons"]) for k in ("knife", "crash", "downtrend", "ongoing"))
         sig = "AVOID" if hard else ("HOLD/WAIT" if score >= 60 else "AVOID")
-        caps.append("strategins villkor uppfylls inte")
+        caps.append("the strategy’s conditions are not met")
     if sig in BUY_SIGNALS:
         if rel < 45:
-            sig, _ = "WATCH", caps.append("låg datapålitlighet")
+            sig, _ = "WATCH", caps.append("low data reliability")
         elif s["age_min"] > stale_min:
-            sig, _ = "WATCH", caps.append("priset är för gammalt")
+            sig, _ = "WATCH", caps.append("the price is too old")
         elif regime["state"] == "MARKET CRASH":
-            sig, _ = "WATCH", caps.append("marknadskrasch – köp pausade")
+            sig, _ = "WATCH", caps.append("market crash – buying paused")
     return sig, caps
 
 

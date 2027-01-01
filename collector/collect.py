@@ -96,7 +96,7 @@ def load_gg(data_dir: Path, manifest: dict | None, errors: list) -> dict[str, fl
             cache = {"hash": manifest["player-gg-ratings"], "sc": {str(i): sc / 100 for i, sc in zip(ids, g["sc"]) if sc}}
             path.write_text(json.dumps(cache, separators=(",", ":")))
         except Exception as e:
-            errors.append(f"meta-betyg: {e}")
+            errors.append(f"meta rating: {e}")
     return cache.get("sc", {})
 
 
@@ -112,7 +112,7 @@ def load_squads(data_dir: Path, manifest: dict | None, errors: list) -> dict:
                                              for s in core.get("raritySquads", []) if s.get("releaseDate")}}
             path.write_text(json.dumps(cache, ensure_ascii=False, separators=(",", ":")))
         except Exception as e:
-            errors.append(f"kärndata: {e}")
+            errors.append(f"core data: {e}")
     return cache.get("squads", {})
 
 
@@ -280,7 +280,7 @@ def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_
     evaluated, rows, texts = {}, [], {}
     for cid, s in stats.items():
         mc = cards_meta.get(cid, {})
-        grp = (group_of(mc.get("r", "")) if mc.get("s", True) else "Guld") if mc else None
+        grp = (group_of(mc.get("r", "")) if mc.get("s", True) else "Gold") if mc else None
         g6 = (groups.get(grp) or {}).get("6h") if grp else None
         ev = evaluate(s, regime=regime, group_6h=g6, known=bool(mc.get("n")),
                       meta_rating=gg.get(cid))
@@ -327,7 +327,7 @@ def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_
                     r["holo"] = "trolig"
     cards = {"generated_at": now, "last_snapshot": h["ts"][-1] if h["ts"] else None,
              "history_hours": round((now - h["ts"][0]) / 3600, 1) if h["ts"] else 0,
-             "platform": "konsol (PS + Xbox)", "regime": regime, "window": window, "groups": groups,
+             "platform": "console (PS + Xbox)", "regime": regime, "window": window, "groups": groups,
              "defaults": DEFAULTS, "top": top, "paper": paper["summary"],
              "events": json.loads(EVENTS_FILE.read_text()) if EVENTS_FILE.exists() else [],
              "texts": [t for t, _ in sorted(texts.items(), key=lambda x: x[1])], "cards": rows}
@@ -364,14 +364,14 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
             main_hash = manifest["player-prices-ps5"]
             blob_hash = f"{main_hash}:"  # historiken har äldre mätningar som "huvudfil:dyn-fil"
             if h["blob_hash"] and same_prices(h["blob_hash"][-1], blob_hash):
-                errors.append("prisfilen oförändrad sedan förra körningen")
+                errors.append("price file unchanged since the last run")
                 prices = {int(k): v[-1] for k, v in h["prices"].items() if v and v[-1]}
             else:
                 blob = fetch_json(f"{CDN}/player-prices-ps5.v{version}.{main_hash}.json")
                 prices = decode_price_blob(blob)
                 add_snapshot(h, now, blob_hash, prices, fodder)
     except Exception as e:  # nätverk/format: fortsätt med det vi har
-        errors.append(f"prisfil: {e}")
+        errors.append(f"price file: {e}")
 
     # FUT.GG:s meta-betyg per kort (används som meta-signal i score)
     gg = load_gg(data_dir, manifest, errors)
@@ -422,7 +422,7 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
                 time.sleep(2)
             meta["cursor_all"] = cur
     except Exception as e:
-        errors.append(f"momentum alla: {e}")
+        errors.append(f"momentum all: {e}")
     def nm(v):
         return v.get("name") if isinstance(v, dict) else (v if isinstance(v, str) else None)
     for m in seen:
@@ -502,8 +502,8 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
             **a,
         })
     # Kort med egen graf först. Kort utan graf rankas inte, bara efter 6h-fall.
-    candidates.sort(key=lambda c: (c["basis"] != "graf",
-                                   -c["score"] if c["basis"] == "graf" else c["mom6h"]))
+    candidates.sort(key=lambda c: (c["basis"] != "graph",
+                                   -c["score"] if c["basis"] == "graph" else c["mom6h"]))
 
     # 4. Strategimotorn på alla spårade kort
     radar = build_radar(h, meta, now, window, groups, data_dir, gg, squads)
@@ -514,7 +514,7 @@ def run(data_dir: Path, offline_blob: Path | None = None, offline_momentum: Path
         "last_snapshot": h["ts"][-1] if h["ts"] else None,
         "history_hours": round(hours, 1),
         "tracked_cards": len(h["prices"]),
-        "platform": "konsol (PS + Xbox)",
+        "platform": "console (PS + Xbox)",
         "errors": errors,
         "market": {"window": window, "groups": groups, "regime": radar["regime"]},
         "top": radar["top"],
@@ -530,15 +530,15 @@ def main() -> int:
     ap.add_argument("--data-dir", default="data")
     ap.add_argument("--offline-blob")
     ap.add_argument("--offline-momentum")
-    ap.add_argument("--backtest", action="store_true", help="kör även backtest och skriv backtest.json")
+    ap.add_argument("--backtest", action="store_true", help="also run a backtest and write backtest.json")
     args = ap.parse_args()
     latest = run(Path(args.data_dir),
                  Path(args.offline_blob) if args.offline_blob else None,
                  Path(args.offline_momentum) if args.offline_momentum else None)
-    print(f"{len(latest['candidates'])} kandidater, {latest['tracked_cards']} kort spåras, "
-          f"{latest['history_hours']} h historik")
+    print(f"{len(latest['candidates'])} candidates, {latest['tracked_cards']} cards tracked, "
+          f"{latest['history_hours']} h of history")
     for e in latest["errors"]:
-        print("OBS:", e)
+        print("Note:", e)
     if args.backtest:
         from paper import backtest
         d = Path(args.data_dir)

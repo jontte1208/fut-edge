@@ -37,7 +37,7 @@ tr.sel{background:#13202e}
 .sig{font-weight:800;font-size:11px;padding:2px 7px;border-radius:6px;display:inline-block}
 .s-STRONG{background:#052e16;color:var(--green)}.s-BUY{background:#0d2a17;color:var(--green2)}.s-WATCH{background:#2a2205;color:var(--yellow)}
 .s-HOLD{background:#1e293b;color:#94a3b8}.s-AVOID{background:#2c0b0e;color:#f87171}
-.r-LÅG{color:var(--green2)}.r-MEDEL{color:var(--yellow)}.r-HÖG{color:#f87171}
+.r-LOW{color:var(--green2)}.r-MEDIUM{color:var(--yellow)}.r-HIGH{color:#f87171}
 .star{color:#475569;cursor:pointer}.star.on{color:var(--yellow)}
 .detail{display:grid;grid-template-columns:minmax(280px,1.1fr) 1fr;gap:14px}
 @media(max-width:900px){.detail{grid-template-columns:1fr}}

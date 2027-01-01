@@ -98,7 +98,7 @@ def backtest(h: dict, meta: dict, step: int = 2, min_hours: float = 24, only: se
     t_start = _t.time()
     ts = h["ts"]
     if not ts or (ts[-1] - ts[0]) / 3600 < min_hours + 12:
-        return {"status": "för lite historik",
+        return {"status": "not enough history",
                 "hours": round((ts[-1] - ts[0]) / 3600, 1) if ts else 0,
                 "needed_hours": min_hours + 12}
     trades = []
@@ -126,9 +126,9 @@ def backtest(h: dict, meta: dict, step: int = 2, min_hours: float = 24, only: se
                     trades.append(open_trade(now, cid, st, st["score"], st["signal"], None))
     end = ts[-1]
     trades = [settle(t, ts, h["prices"].get(t["id"], []), end) for t in trades]
-    return {"status": "ofullständig (tidsgräns)" if partial else "ok", "from": ts[start], "to": end,
+    return {"status": "incomplete (time limit)" if partial else "ok", "from": ts[start], "to": end,
             "summary": summarize(trades), "generated_at": int(_t.time()),
             "trades": trades[-200:],
-            "caveats": ["Säljpris räknas som uppnått när lägsta BIN når det – din listning är inte garanterad att sälja.",
-                        "Snipe-köp under marknad ingår inte.",
-                        "Kort utan pris senare räknas som INGEN DATA, inte som vinst."]}
+            "caveats": ["The sell price counts as reached when the lowest BIN gets there – your listing is not guaranteed to sell.",
+                        "Snipe buys below market are not included.",
+                        "Cards with no later price count as NO DATA, not as a win."]}

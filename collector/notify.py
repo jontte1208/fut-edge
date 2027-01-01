@@ -125,7 +125,7 @@ def buy_ideas(cards: list[dict], regime: str | None = None) -> list[dict]:
         points = safety_points(c, m, hi / lo - 1)
         if (points < 4 and not tier) or (c.get("hours") or 0) < 24:
             continue                                    # bara säkra kort och kort i de två stegen som notis
-        conf = "HÖG" if (tier == "low" if tier else points >= 5) else "MEDEL"
+        conf = "HIGH" if (tier == "low" if tier else points >= 5) else "MEDIUM"
         out.append({"id": c["id"], "name": name, "rating": c.get("rating"), "rarity": c.get("rarity"), "url": c.get("url"),
                     "price": m, "buy_max": buy_max,
                     "sell": sell, "net": net, "conf": conf, "points": points, "popular": (c.get("liq") or 0) >= POPULAR_LIQ,
@@ -136,7 +136,7 @@ def buy_ideas(cards: list[dict], regime: str | None = None) -> list[dict]:
 
 
 def fmt(n: int) -> str:
-    return f"{n:,}".replace(",", " ")
+    return f"{n:,}"
 
 
 def send(topic: str, title: str, body: str, click: str | None = None) -> None:
@@ -152,41 +152,41 @@ def send(topic: str, title: str, body: str, click: str | None = None) -> None:
 def main(data_dir: str = "data") -> int:
     topic = os.environ.get("NTFY_TOPIC", "").strip()
     if not topic:
-        print("notiser: ingen NTFY_TOPIC – hoppar över")
+        print("notifications: no NTFY_TOPIC – skipping")
         return 0
     now = time.time()
     h = datetime.now(ZoneInfo("Europe/Stockholm")).hour
     if QUIET[0] <= h < QUIET[1]:
-        print("notiser: tyst period")
+        print("notifications: quiet hours")
         return 0
     d = Path(data_dir)
     cards = json.loads((d / "cards.json").read_text())
     if (now - (cards.get("last_snapshot") or 0)) / 60 > 30:
-        print("notiser: gammal data – skickar inget")
+        print("notifications: old data – sending nothing")
         return 0
     state_path = d / "push_state.json"
     state = json.loads(state_path.read_text()) if state_path.exists() else {}
     state = {k: v for k, v in state.items() if now - v < 2 * 86400}
     sent = 0
     release = near_release(cards.get("events"), now) or (cards.get("window") or {}).get("buy_ok") is False
-    warning = "\nOBS: släpp nära, priserna kan falla." if release else ""
+    warning = "\nNote: release soon, prices may fall." if release else ""
     for r in buy_ideas(cards.get("cards", []), (cards.get("regime") or {}).get("state")):
         key = f"idea:{r['id']}"
         if sent >= MAX_PER_RUN or now - state.get(key, 0) < DEDUPE_S:
             continue
-        title = f"Köpläge: {r['name']} {r['rating'] or ''} ({r['rarity'] or ''})".replace(" ()", "").strip()
-        body = (f"Köp ≤ {fmt(r['buy_max'])} (nu {fmt(r['price'])})\n"
-                f"Lista på {fmt(r['sell'])} · netto ca {fmt(r['net'])}\n"
-                f"Säkerhet {r['conf']} – kolla priset i spelet först.{warning}")
+        title = f"Buy idea: {r['name']} {r['rating'] or ''} ({r['rarity'] or ''})".replace(" ()", "").strip()
+        body = (f"Buy ≤ {fmt(r['buy_max'])} (now {fmt(r['price'])})\n"
+                f"List at {fmt(r['sell'])} · net approx. {fmt(r['net'])}\n"
+                f"Confidence {r['conf']} – check the price in the game first.{warning}")
         try:
             send(topic, title, body, r.get("url") or f"https://www.fut.gg/players/?search={urllib.parse.quote(r['name'])}")
             state[key] = now
             sent += 1
         except Exception as e:  # nätverk: försök nästa körning
-            print("notiser: fel", e)
+            print("notifications: error", e)
             break
     state_path.write_text(json.dumps(state))
-    print(f"notiser: {sent} skickade")
+    print(f"notifications: {sent} sent")
     return 0
 
 

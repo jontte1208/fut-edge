@@ -17,14 +17,14 @@
   const DIP = { min: 200000, max: 1000000, liq: 0.3, trend: -3, under: 0.05, roi: 0.01, rows: 10, budgetShare: 0.25 };
   const BID = { min: 500000, trend: -6, roi: 0.02, maxUnder: 0.08, rows: 15, minWon: 3, wonMs: 12 * 3600000, endsMin: 5 };
   const ICON = { min: 100000, max: 200000, under: 0.05, steady: 1.02, swing: 1.1, sell: 0.97, rows: 15 };
-  const FROM = { icon: "Ikoner", volume: "Lazy, många billiga", dip: "Dyra dippar", bid: "Bud" };
+  const FROM = { icon: "Icons", volume: "Lazy, many cheap cards", dip: "Expensive dips", bid: "Bid" };
 
   // Varför inget ska köpas, annars null. opts.m24: hur mycket marknaden rört sig senaste dygnet, i procent.
-  const pauseReason = opts => R.pauseReason(opts) || (opts.m24 == null ? "okänd marknad" : opts.m24 < MIN_MARKET_24H ? "marknaden faller" : null);
+  const pauseReason = opts => R.pauseReason(opts) || (opts.m24 == null ? "unknown market" : opts.m24 < MIN_MARKET_24H ? "market is falling" : null);
 
   // Kortets sida avråder av ett skäl som gäller även här. Liten vinst och fel pris gör det inte, för priserna är egna.
   // Dyra kort säljs alltid sällan, och billiga kort listas över andra med flit och har ett eget krav på sälj.
-  const OWN_PRICES = ["Marginal", "Läge", "FUTBIN"], RARE = ["Säljer", "Konkurrens"];
+  const OWN_PRICES = ["Margin", "Entry", "FUTBIN"], RARE = ["Sales", "Competition"];
   const FAILS_MS = 2 * 3600000;
   const ignores = (fail, price) => OWN_PRICES.includes(fail) || (RARE.includes(fail) && (price >= ICON.min || price <= VOLUME.max));
   const blocked = (fails, price) => fails.some(f => !ignores(f, price));
@@ -32,7 +32,7 @@
   // Kortets namn, pris nu och säljtak, eller null när kortet inte ska köpas.
   function tradable(c, s, opts, now) {
     const name = opts.nameOf ? opts.nameOf(c) : c.name, ch = c.ch || {};
-    if (!name || /^Kort #/.test(name) || !c.price || !c.med3 || !c.med24 || !c.peak3h || (c.hours || 0) < MIN_HOURS) return null;
+    if (!name || /^Card #/.test(name) || !c.price || !c.med3 || !c.med24 || !c.peak3h || (c.hours || 0) < MIN_HOURS) return null;
     if ((c.flags || []).length || c.holo || c.in_packs || (c.vol ?? 0) > MAX_VOL) return null;
     if ((ch["6h"] ?? 0) <= CRASH_6H || (ch["1h"] ?? 0) >= RUSH_1H) return null;
     const pv = (opts.pageVerdicts || {})[c.id], warned = pv && now - pv.failsTs < FAILS_MS ? pv.fails : null, seen = R.seenVerdict(pv, now), page = R.freshSales(pv, now);
@@ -80,7 +80,7 @@
   // Varför inte en lägre gräns: av 112 vunna bud på fem ikoner låg 100 inom 5 % under priset nu, men bara 29 inom 12 %. Förlorade bud syns inte.
   function iconIdea(c, s, card, pv, now) {
     const { m, steady } = card;
-    if (c.group !== "Ikoner" || m < ICON.min || m >= ICON.max || !c.lo24 || !c.hi24) return null;
+    if (c.group !== "Icons" || m < ICON.min || m >= ICON.max || !c.lo24 || !c.hi24) return null;
     if (m > c.lo24 || steady > c.lo24 * ICON.steady || c.hi24 < c.lo24 * ICON.swing) return null;
     const buyMax = R.roundDown(m * (1 - ICON.under));
     return buyMax > bidMaxPrice(s) ? null : row("icon", c, card, buyMax, R.roundDown(c.hi24 * ICON.sell), { buyNow: false, under: 1 - buyMax / m, won: wonBids(pv, buyMax, now) });
@@ -136,12 +136,12 @@
   }
 
   const soldTime = min => (min < 90 ? `${Math.max(1, Math.round(min))} min` : `${Math.round(min / 60)} h`);
-  const kr = n => n.toLocaleString("sv-SE");
+  const kr = n => n.toLocaleString("en-US");
   const REASON = {
-    volume: r => `Köp det billigaste, högst ${kr(r.buyMax)}, och lista över de andra på ${kr(r.sell)}. ${r.soldCount} såldes kring det priset på ${soldTime(r.soldMin)}. Lista om osålda i upp till ett dygn.`,
-    dip: r => `Har dippat ${Math.round(r.under * 100)} % under dygnets normalpris. Köp för ${kr(r.buyMax)} eller mindre och låt ligga upp till ett dygn.`,
-    icon: r => `Ligger vid dygnets botten. Köp inte direkt. Bjud högst ${kr(r.buyMax)} på auktioner, lista på ${kr(r.sell)} och låt ligga upp till ett dygn.`,
-    bid: r => `Köp inte direkt. Bjud högst ${kr(r.buyMax)} på auktioner.`,
+    volume: r => `Buy the cheapest one, at most ${kr(r.buyMax)}, and list above the others at ${kr(r.sell)}. ${r.soldCount} sold around that price in ${soldTime(r.soldMin)}. Relist unsold cards for up to 24h.`,
+    dip: r => `Has dipped ${Math.round(r.under * 100)}% below the 24h normal price. Buy at ${kr(r.buyMax)} or less and leave it listed for up to 24h.`,
+    icon: r => `At the 24h low. Do not use Buy Now. Bid at most ${kr(r.buyMax)} on auctions, list at ${kr(r.sell)} and leave it listed for up to 24h.`,
+    bid: r => `Do not use Buy Now. Bid at most ${kr(r.buyMax)} on auctions.`,
   };
   // Byter ett AVSTÅ från cardAdvice mot metoden kortet passar i, så att kortets sida säger samma sak som listorna.
   function adviceWithMethods(advice, c, s, positions, opts = {}) {

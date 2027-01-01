@@ -142,10 +142,10 @@
 
   function groupOf(rarity) {
     const r = String(rarity || "").toLowerCase();
-    if (r.includes("icon")) return "Ikoner";
+    if (r.includes("icon")) return "Icons";
     if (r.includes("hero")) return "Heroes";
     if (r.includes("team of the week")) return "TOTW";
-    return "Promokort";
+    return "Promo cards";
   }
 
   // Säljpris och max köp för kort som säljs ofta: sälj så högt som efterfrågan räcker till och
@@ -159,7 +159,7 @@
   }
 
   // ---------------------------------------------------------- beslut
-  const TIER_TEXT = { low: "köps på dygnslägsta", under: "köps minst 6 % under normalpriset", lazy: "samma priser som i Lazy" };
+  const TIER_TEXT = { low: "bought at the 24h low", under: "bought at least 6% below the normal price", lazy: "same prices as in Lazy" };
   // in: { current, graph, sales, listings[], rarity, addedDaysAgo, own, market, radar, minNet }
   // radar: { risk, conf, points, tier, touches, plan, futbinCap } från radarns prishistorik (ideaFor och tierPlan i lib.js)
   function verdict(inp) {
@@ -169,13 +169,13 @@
     // säljmål: grafens tak, men aldrig över vad kortet faktiskt säljer för
     let ceiling = null, basis = null;
     const liquid = liquidPrices(g, s), plan = inp.radar ? inp.radar.plan : null;
-    if (plan) { ceiling = plan.sell; basis = `${g ? "graf + " : ""}${plan.sales ? "riktiga försäljningar" : `normalpris + ${plan.capped ? "försäljningar" : "dagens priser"}`}`; }
-    else if (liquid) { ceiling = liquid.ceiling; basis = g ? "graf + försäljningar" : "försäljningar"; }
-    else if (g && s && s.count >= 5) { ceiling = Math.min(g.ceiling, s.ceiling); basis = "graf + försäljningar"; }
-    else if (g) { ceiling = g.ceiling; basis = "graf"; }
-    else if (s && s.count >= 5) { ceiling = s.ceiling; basis = "försäljningar"; }
-    else if (inp.own && inp.own.sell) { ceiling = inp.own.sell; basis = "egen data"; }
-    if (!ceiling) return { verdict: "OKAND", reason: "Hittar varken graf eller försäljningar på sidan än.", checks };
+    if (plan) { ceiling = plan.sell; basis = `${g ? "graph + " : ""}${plan.sales ? "real sales" : `normal price + ${plan.capped ? "sales" : "today’s prices"}`}`; }
+    else if (liquid) { ceiling = liquid.ceiling; basis = g ? "graph + sales" : "sales"; }
+    else if (g && s && s.count >= 5) { ceiling = Math.min(g.ceiling, s.ceiling); basis = "graph + sales"; }
+    else if (g) { ceiling = g.ceiling; basis = "graph"; }
+    else if (s && s.count >= 5) { ceiling = s.ceiling; basis = "sales"; }
+    else if (inp.own && inp.own.sell) { ceiling = inp.own.sell; basis = "own data"; }
+    if (!ceiling) return { verdict: "OKAND", reason: "No graph or sales found on the page yet.", checks };
 
     const sell = roundDown(ceiling);
     const buyMax = plan ? plan.buyMax : liquid ? liquid.buyMax : roundDown(sell * (1 - BUY_DISCOUNT));
@@ -192,102 +192,102 @@
 
     // 1. mönster
     if (g) {
-      if (g.falling) add("fail", "Trend", `Faller dag för dag (${g.trend} %). Fallande kniv.`);
-      else if (g.spike) add("fail", "Spik", "Taket kommer från en uppgång som vänt. Inget återkommande tak.");
-      else if (g.touches >= 2 && !g.narrow) add("pass", "Mönster", `Taket nått ${g.touches} gånger i grafen.`);
-      else if (g.narrow) add("warn", "Mönster", "Golv och tak ligger nära varandra.");
-      else add("warn", "Mönster", "Taket nått bara en gång. Svagt mönster.");
-    } else if (inp.radar && inp.radar.touches >= 2) add("pass", "Mönster", `Taket nått ${inp.radar.touches} gånger på 3 dagar (radarns historik).`);
-    else add("warn", "Mönster", "Ingen graf avläst. Välj 3 Days i grafen.");
+      if (g.falling) add("fail", "Trend", `Falling day after day (${g.trend}%). Falling knife.`);
+      else if (g.spike) add("fail", "Spike", "The ceiling comes from a rise that has turned. Not a recurring ceiling.");
+      else if (g.touches >= 2 && !g.narrow) add("pass", "Pattern", `Ceiling reached ${g.touches} times in the graph.`);
+      else if (g.narrow) add("warn", "Pattern", "Floor and ceiling are close together.");
+      else add("warn", "Pattern", "Ceiling reached only once. Weak pattern.");
+    } else if (inp.radar && inp.radar.touches >= 2) add("pass", "Pattern", `Ceiling reached ${inp.radar.touches} times in 3 days (radar history).`);
+    else add("warn", "Pattern", "No graph read. Choose 3 Days in the graph.");
 
     // 2. läge
     if (current) {
       const gap = (current - buyMax) / buyMax * 100;
-      if (current <= buyMax) add("pass", "Läge", `Pris ${fmt(current)} är under max köp.`);
-      else if (gap <= 5 || (plan && plan.tier === "snipe")) add("warn", "Läge", `Pris ${fmt(current)} är ${gap.toFixed(1)} % över max köp. Snipe eller bud.`);
-      else add("fail", "Läge", `Pris ${fmt(current)} är ${gap.toFixed(0)} % över max köp.`);
+      if (current <= buyMax) add("pass", "Entry", `Price ${fmt(current)} is below max buy.`);
+      else if (gap <= 5 || (plan && plan.tier === "snipe")) add("warn", "Entry", `Price ${fmt(current)} is ${gap.toFixed(1)}% above max buy. Snipe or bid.`);
+      else add("fail", "Entry", `Price ${fmt(current)} is ${gap.toFixed(0)}% above max buy.`);
     }
 
     // 3. marginal
-    if (net < (inp.minNet || 0)) add("fail", "Marginal", `För liten vinst: +${fmt(net)} efter skatt, du vill ha minst ${fmt(inp.minNet)}.`);
-    else if (roi >= 5) add("pass", "Marginal", `+${fmt(net)} (${roi.toFixed(1)} %) efter skatt.`);
-    else if (roi >= 3 || plan) add("warn", "Marginal", `Bara +${fmt(net)} (${roi.toFixed(1)} %).`);
-    else add("fail", "Marginal", `För liten vinst (+${fmt(net)}).`);
+    if (net < (inp.minNet || 0)) add("fail", "Margin", `Profit too small: +${fmt(net)} after tax, you want at least ${fmt(inp.minNet)}.`);
+    else if (roi >= 5) add("pass", "Margin", `+${fmt(net)} (${roi.toFixed(1)}%) after tax.`);
+    else if (roi >= 3 || plan) add("warn", "Margin", `Only +${fmt(net)} (${roi.toFixed(1)}%).`);
+    else add("fail", "Margin", `Profit too small (+${fmt(net)}).`);
 
     // 4. likviditet
     if (s) {
-      if (s.perHour >= 4) add("pass", "Säljer", `${s.perHour} försäljningar/h.`);
-      else if (s.perHour >= 2) add("warn", "Säljer", `${s.perHour} försäljningar/h. Kan ta tid.`);
-      else add("fail", "Säljer", `${s.perHour} försäljningar/h. Risk att fastna.`);
+      if (s.perHour >= 4) add("pass", "Sales", `${s.perHour} sales/h.`);
+      else if (s.perHour >= 2) add("warn", "Sales", `${s.perHour} sales/h. May take time.`);
+      else add("fail", "Sales", `${s.perHour} sales/h. Risk of getting stuck with it.`);
     }
 
     // FUTBIN visar även osålda kort (futbinCap = högsta nivån kortet säljs på, 0 = säljs inte, saknas när du inte öppnat det där)
     const futbinCap = (inp.radar && inp.radar.futbinCap) ?? Infinity;
-    if (sell > futbinCap) add("fail", "FUTBIN", futbinCap ? `Säljs bara upp till ${fmt(roundDown(futbinCap))} på FUTBIN.` : "Säljs för sällan på FUTBIN.");
+    if (sell > futbinCap) add("fail", "FUTBIN", futbinCap ? `Only sells up to ${fmt(roundDown(futbinCap))} on FUTBIN.` : "Sells too rarely on FUTBIN.");
 
     // tillgång: hur ofta kortet faktiskt säljs för max köp eller mindre
     if (s && s.count >= 5) {
       const perHour = supply;
-      if (!perHour) add("warn", "Tillgång", `Inget av de ${s.count} senaste sälj var Köp nu för ${fmt(buyMax)} eller lägre.`);
-      else add(perHour >= GOOD_SUPPLY_PER_HOUR ? "pass" : "warn", "Tillgång", `Ca ${Math.max(1, Math.round(perHour))} Köp nu-sälj/h för ${fmt(buyMax)} eller lägre.`);
+      if (!perHour) add("warn", "Supply", `None of the last ${s.count} sales were Buy Now at ${fmt(buyMax)} or lower.`);
+      else add(perHour >= GOOD_SUPPLY_PER_HOUR ? "pass" : "warn", "Supply", `About ${Math.max(1, Math.round(perHour))} Buy Now sales/h at ${fmt(buyMax)} or lower.`);
     }
 
     // 5. konkurrens
     if (listings.length && liquid) {
       const queueMin = Math.round(under / s.binPerHour * 60);
-      add(queueMin <= QUEUE_OK_MIN ? "pass" : queueMin <= QUEUE_WARN_MIN ? "warn" : "fail", "Konkurrens",
-        under ? `${under} listade under ditt säljpris (säljs på ca ${queueMin} min).` : "Ingen listad under ditt säljpris.");
+      add(queueMin <= QUEUE_OK_MIN ? "pass" : queueMin <= QUEUE_WARN_MIN ? "warn" : "fail", "Competition",
+        under ? `${under} listed below your sell price (sold in about ${queueMin} min).` : "None listed below your sell price.");
     } else if (listings.length) {
-      if (under <= 3) add("pass", "Konkurrens", `${under} listade under ditt säljpris.`);
-      else if (under <= 8) add("warn", "Konkurrens", `${under} listade under ditt säljpris.`);
-      else add("fail", "Konkurrens", `${under} listade under ditt säljpris.`);
+      if (under <= 3) add("pass", "Competition", `${under} listed below your sell price.`);
+      else if (under <= 8) add("warn", "Competition", `${under} listed below your sell price.`);
+      else add("fail", "Competition", `${under} listed below your sell price.`);
     }
 
     // 6. korttyp
     // TOTW som radarn bedömer som säkra gav +2,3 % per köp (22–28 dec 2026), så de stoppas bara utan radardata.
     const safeByRadar = inp.radar && (inp.radar.conf || (plan && /^(lazy|snipe)$/.test(plan.tier))) && !inp.radar.risk;
-    if (/team of the week/i.test(inp.rarity || "") && !safeByRadar) add("fail", "Korttyp", "TOTW: videon undviker dessa.");
-    else if (inp.addedDaysAgo != null && inp.addedDaysAgo < 4) add("warn", "Korttyp", `Släppt för ${Math.round(inp.addedDaysAgo)} dagar sedan. Kan vara i packs.`);
+    if (/team of the week/i.test(inp.rarity || "") && !safeByRadar) add("fail", "Card type", "TOTW: the video avoids these.");
+    else if (inp.addedDaysAgo != null && inp.addedDaysAgo < 4) add("warn", "Card type", `Days since release: ${Math.round(inp.addedDaysAgo)}. May be in packs.`);
 
     // 7. marknaden: faller hela gruppen, eller släpps nytt innehåll snart?
     if (inp.market) {
       const grp = groupOf(inp.rarity), gm = (inp.market.groups || {})[grp], win = inp.market.window || {};
       const g24 = gm && gm["24h"], g6 = gm && gm["6h"];
       if ((g24 != null && g24 <= -5) || (g6 != null && g6 <= -4))
-        add("fail", "Marknad", `${grp} faller (${String(g24 ?? g6).replace(".", ",")} %). Inget fyndläge.`);
-      else if (win.buy_ok === false) add("warn", "Marknad", win.label);
-      else if (win.label) add("pass", "Marknad", win.label);
+        add("fail", "Market", `${grp} are falling (${String(g24 ?? g6)}%). Not a bargain.`);
+      else if (win.buy_ok === false) add("warn", "Market", win.label);
+      else if (win.label) add("pass", "Market", win.label);
     }
 
     // 8. egen data
     if (inp.own) {
       if (inp.own.action === "UNDVIK" || (inp.own.flags || []).includes("EFTER_UPPGANG"))
-        add("fail", "Egen data", "FUT EDGE-historiken varnar för kortet.");
-      else if (inp.own.basis === "graf") add("pass", "Egen data", `Egen ${Math.round(inp.own.history_hours)} h-historik stödjer intervallet.`);
+        add("fail", "Own data", "The FUT EDGE history warns about this card.");
+      else if (inp.own.basis === "graph") add("pass", "Own data", `Own ${Math.round(inp.own.history_hours)} h of history supports the range.`);
     }
 
     // 9. säkerhet enligt radarns prishistorik
     const risk = inp.radar ? inp.radar.risk : null;
-    if (risk) add("warn", "Säkerhet", `Radarn varnar: ${risk}.`);
-    else if (inp.radar && inp.radar.conf) add("pass", "Säkerhet", `${inp.radar.conf} (${TIER_TEXT[inp.radar.tier] || `${inp.radar.points} av 6`}).`);
+    if (risk) add("warn", "Confidence", `Radar warning: ${risk}.`);
+    else if (inp.radar && inp.radar.conf) add("pass", "Confidence", `${inp.radar.conf} (${TIER_TEXT[inp.radar.tier] || `${inp.radar.points} of 6`}).`);
 
     const fails = checks.filter(c => c.status === "fail");
-    const hard = fails.find(c => ["Trend", "Spik", "Korttyp", "Egen data", "Marginal", "Marknad", "FUTBIN"].includes(c.label));
-    const lage = checks.find(c => c.label === "Läge");
+    const hard = fails.find(c => ["Trend", "Spike", "Card type", "Own data", "Margin", "Market", "FUTBIN"].includes(c.label));
+    const lage = checks.find(c => c.label === "Entry");
     let v, reason;
     if (hard) { v = "AVSTA"; reason = hard.text; }
-    else if (fails.length > 1) { v = "AVSTA"; reason = fails.map(c => c.label.toLowerCase()).join(" och ") + " talar emot."; }
-    else if (lage && lage.status === "pass" && !fails.length && risk) { v = "BEVAKA"; reason = `Priset är rätt, men kortet är osäkert: ${risk}.`; }
-    else if (lage && lage.status === "pass" && !fails.length) { v = "KOP"; reason = `Köp för högst ${fmt(buyMax)}, lista på ${fmt(sell)}.`; }
-    else if (!fails.length || (fails.length === 1 && fails[0].label === "Läge")) {
-      v = "BEVAKA"; reason = `Bra kort, men vänta på pris under ${fmt(buyMax)}.`;
+    else if (fails.length > 1) { v = "AVSTA"; reason = fails.map(c => c.label.toLowerCase()).join(" and ") + " count against it."; }
+    else if (lage && lage.status === "pass" && !fails.length && risk) { v = "BEVAKA"; reason = `The price is right, but the card is uncertain: ${risk}.`; }
+    else if (lage && lage.status === "pass" && !fails.length) { v = "KOP"; reason = `Buy for at most ${fmt(buyMax)}, list at ${fmt(sell)}.`; }
+    else if (!fails.length || (fails.length === 1 && fails[0].label === "Entry")) {
+      v = "BEVAKA"; reason = `Good card, but wait for a price below ${fmt(buyMax)}.`;
     } else { v = "AVSTA"; reason = fails[0].text; }
 
     return { verdict: v, reason, basis, checks, sell, buyMax, quick, lazy, net, roi: Math.round(roi * 10) / 10,
       plan, breakEven: breakEven(buyMax), cheapest, under, current };
   }
 
-  function fmt(n) { return n == null || Number.isNaN(n) ? "–" : Math.round(n).toLocaleString("sv-SE"); }
+  function fmt(n) { return n == null || Number.isNaN(n) ? "–" : Math.round(n).toLocaleString("en-US"); }
 
   // ---------------------------------------------------------- text från sidan
   function parseAgo(text) {

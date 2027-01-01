@@ -75,7 +75,7 @@ def break_even(buy: int) -> int:
 def percentile(values: list[float], q: float) -> float:
     """Linjär percentil, q i [0, 100]."""
     if not values:
-        raise ValueError("tom lista")
+        raise ValueError("empty list")
     s = sorted(values)
     if len(s) == 1:
         return float(s[0])
@@ -111,12 +111,12 @@ FOLLOWS_MARKET_PP = 4.0      # kortet måste falla minst så många %-enheter me
 def group_of(rarity: str) -> str:
     r = (rarity or "").lower()
     if "icon" in r:
-        return "Ikoner"
+        return "Icons"
     if "hero" in r:
         return "Heroes"
     if "team of the week" in r:
         return "TOTW"
-    return "Promokort"
+    return "Promo cards"
 
 
 def market_window(now: int, events: list[dict] | None = None) -> dict:
@@ -131,16 +131,16 @@ def market_window(now: int, events: list[dict] | None = None) -> dict:
                 local = start.astimezone(ZoneInfo("Europe/Stockholm"))
             except Exception:
                 local = start.astimezone(dt.timezone(dt.timedelta(hours=1)))
-            day = ["mån", "tis", "ons", "tor", "fre", "lör", "sön"][local.weekday()]
-            return {"label": f"{e['label']} släpps {day} {local:%H:%M}, priserna kan falla", "buy_ok": False}
+            day = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][local.weekday()]
+            return {"label": f"{e['label']} releases {day} {local:%H:%M} Swedish time, prices may fall", "buy_ok": False}
     wd, h = t.weekday(), t.hour + t.minute / 60   # mån=0
     if wd == 4 and 15 <= h < 18:
-        return {"label": "Nytt innehåll kl 19, priserna kan falla", "buy_ok": False}
+        return {"label": "New content at 19:00 Swedish time, prices may fall", "buy_ok": False}
     if wd == 3 and 7 <= h < 12:
-        return {"label": "Köpfönster: Rivals-belöningar ute", "buy_ok": True}
+        return {"label": "Buy window: Rivals rewards are out", "buy_ok": True}
     if (wd == 3 and h >= 18) or wd == 4 or (wd == 5 and h < 12):
-        return {"label": "Säljfönster: Champions-helg", "buy_ok": True}
-    return {"label": "Normalt läge", "buy_ok": True}
+        return {"label": "Sell window: Champions weekend", "buy_ok": True}
+    return {"label": "Normal market", "buy_ok": True}
 
 
 # ---------------------------------------------------------------- analys
@@ -172,7 +172,7 @@ def analyse_card(points: list[tuple[int, int | None]], now: int,
         flags.append("TIMING")
 
     if hours >= MIN_HOURS_FOR_PATTERN and len(prices) >= 12:
-        basis = "graf"
+        basis = "graph"
         floor = percentile(prices, 20)
         ceiling = percentile(prices, 80)
         mid = median(prices)
@@ -230,7 +230,7 @@ def analyse_card(points: list[tuple[int, int | None]], now: int,
         action = "BEVAKA"
     else:
         action = "VANTA"
-    if basis != "graf" and action == "KOP":
+    if basis != "graph" and action == "KOP":
         action = "KOLLA_GRAF"   # utan egen historik: aldrig blind köpsignal
     if action == "KOP" and ("SVAGT_MONSTER" in flags or "SMALT_INTERVALL" in flags):
         action = "BEVAKA"       # taket måste ha nåtts minst två gånger, med marginal
