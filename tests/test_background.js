@@ -6,7 +6,7 @@ const MIN = 60000, now = Date.now(), written = Math.floor((now - 6 * MIN) / 1000
 // Startar ett nytt bakgrundsskript och frågar efter livepriserna. fail = adresser som svarar med fel första gången.
 async function start(fail = []) {
   const files = { "manifest.json": { "player-prices-ps5": "a", "player-prices-ps5-dyn": "b" }, "player-prices-ps5.v1.a.json": { id0: 1, d: [1], s: [0, 0], p: [45000, 30000] },
-    "player-prices-ps5-dyn.v1.b.json": { s: [0, 1], p: [46000, 0] } };
+    "player-prices-ps5.v1.c.json": { id0: 1, d: [1], s: [0, 1], p: [44000, 30000] } };
   const calls = [], listeners = [], event = { addListener() {} };
   const fetch = async (url, { cache }) => {
     const name = url.split("/").pop(), ok = !(fail.includes(name) && cache !== "reload");
@@ -20,7 +20,7 @@ async function start(fail = []) {
   context.self = context;
   context.importScripts = (...names) => names.forEach(f => vm.runInContext(read(f), context));
   vm.runInContext(read("background.js"), context);
-  return { context, listeners, calls };
+  return { context, listeners, calls, files };
 }
 async function getLive(fail) {
   const { listeners, calls } = await start(fail);
@@ -30,12 +30,20 @@ async function getLive(fail) {
 
 (async () => {
   const { reply, calls } = await getLive();
-  assert.deepStrictEqual(reply.prices, { 1: 46000, 2: 30000 });
+  assert.deepStrictEqual(reply.prices, { 1: 45000, 2: 30000 });      // huvudfilen, aldrig den äldre dyn-filen
   assert.strictEqual(reply.ts, written);        // filens ålder, även när bakgrundsskriptet just startat
-  assert.deepStrictEqual(calls, ["manifest.json no-store", "player-prices-ps5.v1.a.json force-cache", "player-prices-ps5-dyn.v1.b.json force-cache"]);
+  assert.deepStrictEqual(calls, ["manifest.json no-store", "player-prices-ps5.v1.a.json force-cache"]);
 
-  const retried = await getLive(["player-prices-ps5.v1.a.json", "player-prices-ps5-dyn.v1.b.json"]);   // ett sparat fel hämtas om
-  assert.deepStrictEqual(retried.reply.prices, { 1: 46000, 2: 30000 });
+  // En ny fil hämtas vid nästa kontroll, men manifestet läses inte igen direkt
+  const run = await start(), ask = async () => JSON.parse(JSON.stringify(await run.context.getLive([1, 2]))).prices;
+  assert.deepStrictEqual(await ask(), { 1: 45000, 2: 30000 });
+  run.files["manifest.json"] = { "player-prices-ps5": "c" };
+  assert.deepStrictEqual(await ask(), { 1: 45000, 2: 30000 });
+  vm.runInContext("LIVE_CHECK -= 60000", run.context);
+  assert.deepStrictEqual(await ask(), { 1: 44000 });
+
+  const retried = await getLive(["player-prices-ps5.v1.a.json"]);   // ett sparat fel hämtas om
+  assert.deepStrictEqual(retried.reply.prices, { 1: 45000, 2: 30000 });
   // Notiserna om köp kommer även nära ett släpp, med en varning
   const card = { id: 1, name: "Kort", price: 25500, hours: 100, flags: [], ch: {}, liq3: 0.6, liq: 0.5, vol: 3, trend: 0, touches: 8, p10: 26000, low: 25500, med24: 28500, p50: 28500, p80: 30000, p90: 30600, high: 31000, strategies: [], reliability: 80 };
   const messages = async window => {

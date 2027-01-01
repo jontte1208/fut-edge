@@ -816,6 +816,16 @@ t("livepriser: nyare prisfil byter priset, felprisade listningar och gamla filer
   assert.strictEqual(card.price, 50000);
 });
 
+t("livepriser: ett fall räknas som stabilt först när det står i två prisfiler", () => {
+  const data = { generated_at: 1000, cards: [{ id: 1, price: 50000, med24: 50000 }] };
+  const first = R.withLivePrices(data, { ts: 2000000, prices: { 1: 47000 }, before: { 1: 50000 } });
+  assert.strictEqual(R.steadyPrice(first.cards[0], 47000), 50000);
+  const second = R.withLivePrices(first, { ts: 2060000, prices: { 1: 47000 }, before: { 1: 47000 } }).cards[0];
+  assert.deepStrictEqual([second.price, second.radar_price, R.steadyPrice(second, 47000)], [47000, 50000, 47000]);
+  const single = R.withLivePrices(first, { ts: 2060000, prices: { 1: 46000 } }).cards[0];   // ingen fil före: radarns pris gäller
+  assert.deepStrictEqual([single.live_prev, R.steadyPrice(single, 46000)], [undefined, 50000]);
+});
+
 t("bästa flippen nu: bara kort som säljs ofta, köpbara först, högst fem", () => {
   const now = Date.now(), s = R.withDefaults({}), base = { ...TIER, prev: 45000, low6: Array(15).fill(46000), n6: 60, liq: 0.7, liq3: 0.7, ch: {}, vol: 3, touches: 6, p10: 45000, p90: 55000 };
   const wait = { price: 48000, prev: 48000 }, cards = [{ ...base, ...wait, id: 1, liq: 0.8 }, { ...base, id: 2, liq: 0.6 }, { ...base, id: 3, liq: 0.59 }, { ...base, id: 4, liq: 0.65 }];

@@ -40,14 +40,19 @@
     render();
   }
 
-  // Livepriser: FUT.GG:s prisfil hämtas av tillägget var 3:e minut medan dashboarden är öppen.
+  // Livepriser: FUT.GG:s prisfil hämtas av tillägget varje minut medan dashboarden är öppen. Priserna i filen före sparas
+  // (before), så att ett pris räknas som stabilt när det stått kvar i två filer.
+  const LIVE_MS = 60000;
   function applyLive() { S.data = R.withLivePrices(S.data, S.live); }
   async function pullLive(rerender) {
     if (!Store.inExtension || !S.data) return;
     try {
       const r = await chrome.runtime.sendMessage({ type: "getLive", ids: S.data.cards.map(c => c.id) });
       if (!r || r.error) { S.liveErr = r && r.error; return; }
-      S.live = r; S.liveErr = null;
+      const old = S.live, isNew = !old || r.ts > old.ts;
+      S.liveErr = null;
+      if (!isNew) return header();
+      S.live = { ...r, before: old ? old.prices : null };
       applyLive();
       const a = document.activeElement;
       if (rerender && !(a && /INPUT|SELECT|TEXTAREA/.test(a.tagName))) render();
@@ -1085,7 +1090,7 @@
   }
   window.addEventListener("hashchange", render);
   if (Store.inExtension) window.addEventListener("pagehide", () => self.RadarCheck.closeTab());
-  setInterval(() => pullLive(true), 180000);
+  setInterval(() => pullLive(true), LIVE_MS);
   setInterval(() => { if (tab() === "big" && S.data && ((S.auctionBuys || []).length || S.nextAuction)) renderCalm(); }, 20000);      // räknar ned auktionerna
   const flash = t => { const m = $("#refmsg"); m.textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => (m.textContent = ""), 8000); };
   $("#refresh").onclick = async () => {

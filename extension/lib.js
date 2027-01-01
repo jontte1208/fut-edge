@@ -403,7 +403,9 @@
   // Priset som hållit i två mätningar: det högsta av priset nu (m) och mätningen före. Är det högre än köpgränsen var
   // kortet oftast en enda billig listning som redan är såld (Pass 22–29 dec 2026: 4 av 5 var borta vid nästa mätning).
   // Ett livepris som är lika med radarns är ingen ny mätning: då gäller radarns förra pris (prev).
-  const steadyPrice = (c, m) => Math.max(m, m !== c.price ? c.price : c.radar_price != null && c.radar_price !== m ? c.radar_price : c.prev ?? m);
+  // Har dashboarden hämtat två prisfiler är filen före mätningen före (live_prev). Av 76 prisfall på minst 4 % den 1 jan 2027
+  // (kort 20k–1M, 12 minuter) stod 75 % kvar efter en minut, 67 % efter två och 49 % efter fem.
+  const steadyPrice = (c, m) => Math.max(m, m !== c.price ? c.price : c.live_prev != null ? c.live_prev : c.radar_price != null && c.radar_price !== m ? c.radar_price : c.prev ?? m);
   // Köpgränsen på ett kort som går att köpa nu: högst 1 % över priset nu, så att den inte ligger över marknaden.
   const MARKET_SLACK = 1.01;
   const marketLimit = (c, m) => Math.min(steadyPrice(c, m), Math.max(m, roundDown(m * MARKET_SLACK)));
@@ -597,13 +599,13 @@
   function withLivePrices(data, live) {
     if (!data || !live || !live.prices || live.ts <= data.generated_at * 1000) return data;
     // Samma prisfil som radarn redan läst är ingen ny mätning.
-    if (data.cards.every(c => !live.prices[c.id] || live.prices[c.id] === c.price)) return data;
+    if (!live.before && data.cards.every(c => !live.prices[c.id] || live.prices[c.id] === c.price)) return data;
     const cards = data.cards.map(c => {
       const p = live.prices[c.id];
       if (!p) return c;
-      const { live_odd, price_ts, ...rest } = c, radar_price = c.radar_price ?? c.price;
+      const { live_odd, price_ts, live_prev, ...rest } = c, radar_price = c.radar_price ?? c.price;
       // Ett livepris långt från kortets normala nivå används inte (oftast en felprisad listning).
-      return oddPrice(c, p) === "far" ? { ...rest, radar_price, price: radar_price, live_odd: p } : { ...rest, radar_price, price: p, price_ts: live.ts };
+      return oddPrice(c, p) === "far" ? { ...rest, radar_price, price: radar_price, live_odd: p } : { ...rest, radar_price, price: p, price_ts: live.ts, ...(live.before && live.before[c.id] ? { live_prev: live.before[c.id] } : {}) };
     });
     return { ...data, cards };
   }

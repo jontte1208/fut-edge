@@ -92,6 +92,26 @@ async function checkAll(cards, bids, { stop, presses = 1, typing, auctions = {},
   return result;
 }
 
+// Fliken Dyra kort i tillägget efter varje ny prisfil. files = [sekunder sedan filen skrevs, priser].
+async function liveTab(cards, files) {
+  const dom = new JSDOM(read("dashboard.html").replace(/<script[^>]*><\/script>/g, ""), { url: "https://x.test/#big", runScripts: "outside-only" }), w = dom.window;
+  const timers = {}, texts = [], settle = () => new Promise(done => setTimeout(done, 50));
+  let n = 0;
+  w.chrome = {
+    storage: { local: { get: async def => def, set: async () => {} }, sync: { get: async def => def }, onChanged: { addListener() {} } },
+    runtime: { sendMessage: async m => (m.type === "getFile" ? { data: structuredClone({ ...data, regime: { state: "STABLE", m24: 0 }, cards }) } : m.type === "getLive" ? { ts: now - files[n][0] * 1000, prices: files[n][1] } : { error: "x" }) },
+  };
+  w.setInterval = (fn, ms) => { timers[ms] = fn; return 0; };
+  for (const f of ["lib.js", "methods.js", "store.js", "checkcards.js", "dashboard.js"]) w.eval(read(f));
+  for (; n < files.length; n++) {
+    if (n) timers[60000]();
+    await settle();
+    texts.push(w.document.querySelector("#main").textContent.replace(/\s+/g, " "));
+  }
+  w.close();
+  return texts;
+}
+
 (async () => {
   const sales = { ts: now - MIN, salesTs: now - MIN, sph: 4, salesMedian: 50000, salesCount: 12 };
   const onlySales = await radarTab(sales);
@@ -107,6 +127,10 @@ async function checkAll(cards, bids, { stop, presses = 1, typing, auctions = {},
   const lazy = await tab("lazy", cards, 0), big = await tab("big", cards, 0), stopped = await tab("big", cards, -5);
   assert.ok(/Många billiga kort 0 kort/.test(lazy) && !/Billig /.test(lazy), "okollade kort är inga köpförslag");
   assert.match(lazy, /Kollas bara av tillägget på datorn/);
+  // Snabbkollen: dippen visas som köp först när priset står i två olika prisfiler, samma fil två gånger räcker inte
+  const fell = live({ id: 2, name: "Dippad", price: 430000, med3: 402000, med24: 430000 }), low = { 2: 400000 };
+  const dips = (await liveTab([fell], [[100, { 2: 430000 }], [60, low], [60, low], [0, low]])).map(text => Number(text.match(/Dyra dippar (\d+) kort/)[1]));
+  assert.deepStrictEqual(dips, [0, 0, 0, 1]);
   assert.match(big, /Dyra dippar 1 kort.*Dippad.*Bud på dyra kort 1 kort.*Budkort/);
   assert.match(big, /Köp nu från 1.200.000, budet är \d+ % under/);
   assert.ok(!/Dippad|Budkort/.test(stopped) && /Marknaden har fallit senaste dygnet/.test(stopped), stopped);
