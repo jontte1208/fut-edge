@@ -33,9 +33,9 @@ async function radarTab(record) {
 }
 
 // Texten i en flik med de här korten.
-async function tab(hash, cards, m24) {
+async function tab(hash, cards, m24, extra = {}) {
   const dom = new JSDOM(read("dashboard.html").replace(/<script[^>]*><\/script>/g, ""), { url: "https://x.test/#" + hash, runScripts: "outside-only" }), w = dom.window;
-  w.fetch = async () => ({ ok: true, status: 200, json: async () => structuredClone({ ...data, regime: { state: "STABLE", m24 }, cards }) });
+  w.fetch = async () => ({ ok: true, status: 200, json: async () => structuredClone({ ...data, regime: { state: "STABLE", m24 }, cards, ...extra }) });
   w.setInterval = () => 0;
   for (const f of ["lib.js", "methods.js", "store.js", "dashboard.js"]) w.eval(read(f));
   await new Promise(done => setTimeout(done, 50));
@@ -110,6 +110,11 @@ async function checkAll(cards, bids, { stop, presses = 1, typing, auctions = {},
   assert.match(big, /Dyra dippar 1 kort.*Dippad.*Bud på dyra kort 1 kort.*Budkort/);
   assert.match(big, /Köp nu från 1.200.000, budet är \d+ % under/);
   assert.ok(!/Dippad|Budkort/.test(stopped) && /Marknaden har fallit senaste dygnet/.test(stopped), stopped);
+  // Ett släpp är bara en varning överst, listorna är kvar
+  const soon = { events: [{ at: new Date(now + 5 * 60 * MIN).toISOString(), label: "Running Riot" }], window: { buy_ok: false, label: "x" } };
+  for (const hash of ["big", "lazy", "pass"]) assert.match(await tab(hash, cards, 0, soon), /Running Riot släpps om 5 h. Priserna kan falla då/);
+  assert.match(await tab("big", cards, 0, soon), /Dyra dippar 1 kort.*Bud på dyra kort 1 kort/);
+  assert.ok(!/släpps/.test(big), big);
   for (const text of [lazy, big, stopped]) assert.ok(!/undefined|NaN/.test(text), text);
   assert.ok(!/Kolla alla/.test(lazy + big), "mobilsidan kan inte öppna och läsa kort");
 

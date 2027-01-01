@@ -437,13 +437,22 @@ t("dippen är köpläget: fall, trend och stort prisfall stoppar inte, men ras o
   assert.strictEqual(at({ liq: 0.4 }).skip, "börjar falla");                      // säljs sällan: de vanliga reglerna gäller
 });
 
-t("dygnslägsta och 6 % under pausas i orolig marknad och vid släpp, övriga säkra kort är kvar", () => {
+t("ett kort köpt strax före släppet ska inte säljas direkt, men ett äldre ska", () => {
+  const T = Date.parse("2027-01-01T18:00:00Z"), H = 3600000, now = T - 2 * H, events = [{ at: new Date(T).toISOString(), label: "Running Riot" }];
+  const ask = (strategy, buyTs) => R.positionStatus({ buyPrice: 45000, targetSell: 52000, qty: 1, strategy, buyTs }, { price: 45000, ch: {} }, events, "STABLE", now).level;
+  for (const strategy of ["pass", "idea"]) assert.deepStrictEqual([ask(strategy, now - 60000), ask(strategy, now - 1.5 * H)], ["HÅLL", "SÄLJ"]);
+});
+
+t("dygnslägsta och 6 % under pausas i orolig marknad, släpp ger bara en varning", () => {
   const s = R.withDefaults({}), at = "2027-01-01T18:00:00Z", events = [{ at, label: "Running Riot" }], T = Date.parse(at), H = 3600000;
-  assert.deepStrictEqual([-25, -23, 0, 5, 7].map(h => R.nearRelease(events, T + h * H)), [false, true, true, true, false]);
-  assert.strictEqual(R.nearRelease(undefined, T), false);
+  const warn = (h, o = { events }) => R.releaseWarning(o, T + h * H), part = h => (warn(h) || "").split(". ")[0];
+  assert.deepStrictEqual([-25, -23, -0.5, 0, 5, 7].map(part), ["", "Running Riot släpps om 23 h", "Running Riot släpps om 30 min", "Running Riot släpptes för 1 min sedan", "Running Riot släpptes för 5 h sedan", ""]);
+  assert.match(warn(2, { events: [...events, { at: new Date(T + 5 * H).toISOString(), label: "Nästa" }] }), /^Nästa släpps om 3 h/);
+  assert.deepStrictEqual([warn(0, {}), warn(0, { window: { buy_ok: true } })], [null, null]);
+  assert.match(warn(-30, { events, window: { buy_ok: false } }), /^Nytt innehåll släpps kl 19/);
   const run = (card, h, regime = "STABLE") => R.ideaFor(card, s, { regime, events, now: T + h * H });
   assert.strictEqual(run(TIER, -30).idea.tier, "low");
-  assert.deepStrictEqual([run(TIER, -20).skip, run(TIER, 3).skip], ["paus vid släpp", "paus vid släpp"]);
+  assert.deepStrictEqual([run(TIER, -20).idea.tier, run(TIER, 3).idea.tier], ["low", "low"]);
   assert.deepStrictEqual([run(TIER, -30, "VOLATILE").skip, run(TIER, -30, "MARKET CRASH").skip], ["orolig marknad", "orolig marknad"]);
   const safe = { id: 5, name: "Säker", hours: 100, flags: [], ch: {}, price: 25500, liq3: 0.6, vol: 3, trend: 0, touches: 8,
     p10: 26000, low: 25500, med24: 28500, p50: 28500, p80: 30000, p90: 30600 };
@@ -510,7 +519,8 @@ t("pass: kort att köpa, högst 3 av samma, och det som ska sänkas överst", ()
   const done = view([pos("a", 1, 5, { sellPrice: 50000, sellTs: now - H }), pos("b", 1, 40, { sellPrice: 50000, sellTs: now - 30 * H }), { ...pos("c", 1, 1), strategy: "slow" }]);
   assert.deepStrictEqual([done.sold, done.net, done.open.length], [1, 2000, 0]);
   assert.deepStrictEqual([view([], { regime: "VOLATILE" }).paused, view([], { stale: true }).paused, view([], { stale: true }).buys.length], ["orolig marknad", "datan är för gammal", 0]);
-  assert.strictEqual(view([], { events: [{ at: new Date(now + 5 * H).toISOString() }] }).paused, "paus vid släpp");
+  const near = view([], { events: [{ at: new Date(now + 5 * H).toISOString() }] });
+  assert.deepStrictEqual([near.paused, near.buys.length], [null, view([]).buys.length]);      // ett släpp stoppar inga köp
 });
 
 t("pass: bara kort som går att få tag i för köpgränsen", () => {
@@ -633,7 +643,7 @@ t("snipa: köp 2–3k under priset nu, lista 2–5k över där kortet varit uppe
   const found = { pageVerdicts: { 1: { ts: now, verdict: "KOP", buyMax: 25500, sell: 32000, price: 25500 } } };
   const bought = extra => R.passView([card({ ...cheap, ...extra })], s, [], { ...one, ...found }).buys.map(r => r.buyNow);
   assert.deepStrictEqual([at(cheap), bought({}), bought({ trend: -8 })], [null, [true], []]);
-  assert.deepStrictEqual([R.pagePlan(card(), 49000, s, one).tier, R.pagePlan(card(), 49000, s, { ...one, window: { buy_ok: false } }).tier], ["snipe", "under"]);
+  assert.deepStrictEqual([R.pagePlan(card(), 49000, s, one).tier, R.pagePlan(card(), 49000, s, { ...one, regime: "VOLATILE" }).tier], ["snipe", "under"]);
 });
 
 t("snipa: listningen du letar efter flyttar inte köpgränsen och ger samma besked överallt", () => {
@@ -812,7 +822,7 @@ t("bästa flippen nu: bara kort som säljs ofta, köpbara först, högst fem", (
   const top = (list, opts) => R.topFlips(list, s, [], { now, genTs: now / 1000 - 60, regime: "STABLE", events: [], ...opts });
   assert.deepStrictEqual(top(cards).buys.map(a => [a.c.id, a.verdict]), [[4, "KOP"], [2, "KOP"], [1, "BEVAKA"]]);
   assert.strictEqual(top(Array.from({ length: 9 }, (_, i) => ({ ...base, id: i + 1 }))).buys.length, 5);
-  assert.deepStrictEqual(top(cards, { regime: "MARKET CRASH" }), { paused: "orolig marknad", buys: [], dropped: 0 });
+  assert.deepStrictEqual(top(cards, { regime: "MARKET CRASH" }), { paused: "orolig marknad", buys: [], dropped: 0, warning: null });
 });
 
 t("bästa flippen nu: kort som radarn varnar för är inget köp", () => {
@@ -833,14 +843,17 @@ t("underlaget till beskedet: gammal data, fallande index, släpp, FUTBIN-pris oc
   assert.deepStrictEqual([input({}).events, input({ futbinPrices: prices }).fbPrices, input({ futbinSales: sales }).pageVerdicts[1].sph], [d.events, prices, 9]);
 });
 
-t("besked: sällan sålda kort och fredag före kl 19 är inget köp", () => {
+t("besked: sällan sålda kort är inget köp, och fredag före kl 19 ger bara en varning", () => {
   const now = Date.now(), s = R.withDefaults({}), c = { ...TIER, prev: 45000, low6: Array(15).fill(46000), n6: 60 }, one = { stale: false, regime: "STABLE", events: [], now, genTs: now / 1000 - 60 };
   const rate = sph => ({ ...one, pageVerdicts: { 1: { ts: now, salesTs: now, sph, bin: [], soldHours: 1 } } });
   assert.deepStrictEqual([R.cardAdvice(c, s, [], rate(5)).risk, R.cardAdvice(c, s, [], rate(5)).verdict], ["säljs sällan", "BEVAKA"]);
   assert.strictEqual(R.cardAdvice(c, s, [], rate(6)).verdict, "KOP");
   assert.strictEqual(R.lazyList([c], s, [], rate(5)).buys[0].risk, "säljs sällan");
   const friday = { ...one, window: { buy_ok: false, label: "Nytt innehåll kl 19 – vänta med köp" } };
-  assert.deepStrictEqual([R.topFlips([c], s, [], friday).paused, R.lazyList([c], s, [], friday).paused, R.passView([c], s, [], friday).paused], Array(3).fill("paus vid släpp"));
+  const flips = R.topFlips([c], s, [], friday);
+  assert.deepStrictEqual([flips.paused, R.lazyList([c], s, [], friday).paused, R.passView([c], s, [], friday).paused], [null, null, null]);
+  assert.ok(/kl 19/.test(flips.warning) && R.topFlips([c], s, [], one).warning === null);
+  assert.strictEqual(R.cardAdvice(c, s, [], { ...friday, ...rate(6), window: friday.window }).verdict, "KOP");
   assert.strictEqual(R.adviceInput({ window: friday.window, regime: {} }, R.SAVED, now).opts.window, friday.window);
 });
 

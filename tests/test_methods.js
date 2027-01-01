@@ -28,14 +28,15 @@ t("varje kort hamnar i rätt lista med pris, netto och ett dygns tid", () => {
   assert.ok([v, d, b].every(r => r.holdH === 24));
 });
 
-t("paus när marknaden faller, är orolig eller okänd, och före släpp", () => {
+t("paus när marknaden faller, är orolig eller okänd, men inte före släpp", () => {
   for (const [opts, why] of [[{ m24: -1.1 }, "marknaden faller"], [{ m24: null }, "okänd marknad"], [{ regime: "VOLATILE" }, "orolig marknad"],
-    [{ events: [{ at: new Date(now + 5 * 3600000).toISOString() }] }, "paus vid släpp"], [{ stale: true }, "datan är för gammal"]]) {
+    [{ stale: true }, "datan är för gammal"]]) {
     const l = lists([cheap, dear, rare], opts);
     assert.strictEqual(l.paused, why);
     assert.deepStrictEqual(ids(l), [[], [], []]);
   }
   assert.strictEqual(lists([cheap], { m24: -1 }).paused, null);
+  assert.deepStrictEqual(ids(lists([cheap, dear, rare], { events: [{ at: new Date(now + 5 * 3600000).toISOString() }], window: { buy_ok: false } })), [[1], [2], [3]]);
 });
 
 t("kort som faller, saknar trend eller är opålitliga kommer inte med", () => {

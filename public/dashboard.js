@@ -134,7 +134,8 @@
     if (reg.state === "MARKET CRASH") h += `<div class="banner err">Marknadskrasch: köpsignaler pausade, max antal satt till 0. ${esc(reg.reason || "")}</div>`;
     else if (reg.state === "VOLATILE") h += `<div class="banner warn">Volatil marknad: högre vinstkrav (+2 %) och halverat antal per spelare.</div>`;
     if (S.data && S.data.history_hours < 24) h += `<div class="banner info">Egen historik: ${S.data.history_hours} h. REBOUND kräver 24 h och full pålitlighet kräver 72 h – fram till dess blir det få köpsignaler, med flit.</div>`;
-    if (S.data && S.data.window && !S.data.window.buy_ok) h += `<div class="banner warn">${esc(S.data.window.label)}</div>`;
+    const release = S.data && R.releaseWarning(S.data, now());
+    if (release) h += `<div class="banner warn">${esc(release)}</div>`;
     return h;
   }
 
@@ -463,8 +464,7 @@
   // ---------------------------------------------------------- pass
   const ideaOpts = () => ({ now: now(), nameOf, fbPrices: S.futbinPrices, genTs: S.data.generated_at, pageVerdicts: pages(), pop: S.pop, regime: regime().state, m24: regime().m24, events: S.data.events, window: S.data.window });
   const hoursText = h => { const m = Math.round(h * 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
-  const PASS_PAUSED = { "orolig marknad": "Marknaden är orolig. Köp inget nu, sälj det du har ute.", "paus vid släpp": "Paus runt ett nytt släpp, från 24 timmar före till 6 timmar efter. Köp inget nu, sälj det du har ute.",
-    "datan är för gammal": "Priserna är för gamla. Vänta på en ny mätning innan du köper." };
+  const PASS_PAUSED = { "orolig marknad": "Marknaden är orolig. Köp inget nu, sälj det du har ute.", "datan är för gammal": "Priserna är för gamla. Vänta på en ny mätning innan du köper." };
   const METHOD_PAUSED = { ...PASS_PAUSED, "marknaden faller": "Marknaden har fallit senaste dygnet. Köp inget nu: då säljs fler kort med förlust.", "okänd marknad": "Marknadens rörelse senaste dygnet är okänd. Köp inget nu." };
   const cardLink = c => (c.url ? ` · <a href="${esc(c.url)}" target="_blank">FUT.GG</a>` : "");
   const tbl = (head, rows) => `<div class="tw"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;

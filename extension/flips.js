@@ -36,6 +36,7 @@
   function listHtml(d, flips, href, unseen) {
     if (d.error) return `<h3>Bästa flippen nu</h3><div class="err">${esc(d.error)}</div>`;
     return `<h3>Bästa flippen nu · data ${Math.round((Date.now() / 1000 - d.last_snapshot) / 60)} min</h3>`
+      + (flips.warning ? `<div class="p" style="color:#eab308;margin-bottom:8px">${esc(flips.warning)}</div>` : "")
       + (flips.paused ? `<div class="muted">Köp inget nu: ${esc(flips.paused)}.</div>`
       : flips.buys.map(a => flipHtml(a, href, unseen)).join("") + (flips.buys.length ? `<div class="muted">KÖP NU: priset är rätt just nu. SÖK: sök på priset i några minuter.</div>`
       : `<div class="muted">Inget bra kort just nu.${flips.dropped ? ` ${flips.dropped} kort du öppnat togs bort efter koll av kortets sida.` : ""} Kolla igen om en stund.</div>`));

@@ -80,7 +80,9 @@ async function listPage({ saved = {}, live = {}, regime = "STABLE", m24 = null, 
   await agree("säljs 3 i timmen", { body: cardPage(20) }, false);
   await agree("orolig marknad", { body: cardPage(3), regime: "MARKET CRASH" }, false);
   await agree("gammal data", { body: cardPage(3), age: 7200 }, false);
-  await agree("fredag före kl 19", { body: cardPage(3), window: { buy_ok: false, label: "Nytt innehåll kl 19" } }, false);
+  await agree("fredag före kl 19", { body: cardPage(3), window: { buy_ok: false, label: "Nytt innehåll kl 19" } }, true);
+  const friday = await listPage({ window: { buy_ok: false, label: "x" } });
+  assert.ok(/Nytt innehåll släpps kl 19. Priserna kan falla då/.test(friday.text) && friday.rows.length === 2 && !/släpps/.test(page.text), friday.text);
 
   // Snipan du letat efter ligger ute, och prisfilen har redan läst in den
   const market = 100000, first = { price: market, prev: market, med3: market, med24: market, p50: market, p10: 92000, p80: 103000, p90: 108000, low: 90000, high: 112000, peak3h: 110000, low6: [] };

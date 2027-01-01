@@ -182,11 +182,11 @@ class Market(unittest.TestCase):
                          group_move={"6h": 0.5, "24h": 1.0})
         self.assertEqual(a["action"], "KOP")
 
-    def test_timing_blocks_buy(self):
+    def test_timing_is_only_a_flag(self):
         pts = self.osc()
         a = analyse_card(pts, pts[-1][0], current=13_500, buy_ok=False)
         self.assertIn("TIMING", a["flags"])
-        self.assertEqual(a["action"], "BEVAKA")
+        self.assertEqual(a["action"], "KOP")
 
     def test_market_window(self):
         import datetime as dt

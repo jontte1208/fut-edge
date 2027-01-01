@@ -122,6 +122,7 @@ async function checkSignals() {
   if ((now / 1000 - data.last_snapshot) / 60 > s.staleMinutes) return; // gammal data: inga notiser
   const regime = data.regime.state;
   const minRank = Radar.SIG_RANK[s.notifyMin] ?? 3;
+  const release = Radar.releaseWarning(data, now) ? " · OBS: släpp nära, priserna kan falla" : "";
   const hits = [];
   for (const c of data.cards) {
     if (!c.name) continue;
@@ -137,7 +138,7 @@ async function checkSignals() {
     const how = best.buy_now ? `Köp nu ≤ ${best.max_buy.toLocaleString("sv-SE")}` : `Snipa ≤ ${best.max_buy.toLocaleString("sv-SE")}`;
     notify(key + ":" + now, { priority: 1,
       title: `${best.signal}: ${c.name} ${c.rating || ""}`,
-      message: `${how} · sälj ${best.sell.toLocaleString("sv-SE")} · netto ${best.net.toLocaleString("sv-SE")} (${best.roi} %) · score ${best.score}`,
+      message: `${how} · sälj ${best.sell.toLocaleString("sv-SE")} · netto ${best.net.toLocaleString("sv-SE")} (${best.roi} %) · score ${best.score}${release}`,
     }, log, { kind: "buy", eaId: c.id });
   }
   // Köpförslag från grafen där priset redan ligger under köpgränsen
@@ -150,7 +151,7 @@ async function checkSignals() {
       st.notified[key] = now; sent++;
       notify(key + ":" + now, { priority: 2,
         title: `Köpläge: ${r.name} ${r.c.rating || ""}`,
-        message: `Köp ≤ ${r.buyMax.toLocaleString("sv-SE")} (nu ${r.m.toLocaleString("sv-SE")}) · lista ${r.sell.toLocaleString("sv-SE")} · netto ${r.net.toLocaleString("sv-SE")} · säkerhet ${r.conf}`,
+        message: `Köp ≤ ${r.buyMax.toLocaleString("sv-SE")} (nu ${r.m.toLocaleString("sv-SE")}) · lista ${r.sell.toLocaleString("sv-SE")} · netto ${r.net.toLocaleString("sv-SE")} · säkerhet ${r.conf}${release}`,
       }, log, { kind: "idea", eaId: r.c.id });
     }
   }

@@ -250,13 +250,12 @@
     else if (inp.addedDaysAgo != null && inp.addedDaysAgo < 4) add("warn", "Korttyp", `Släppt för ${Math.round(inp.addedDaysAgo)} dagar sedan. Kan vara i packs.`);
 
     // 7. marknaden: faller hela gruppen, eller släpps nytt innehåll snart?
-    let timingWait = false;
     if (inp.market) {
       const grp = groupOf(inp.rarity), gm = (inp.market.groups || {})[grp], win = inp.market.window || {};
       const g24 = gm && gm["24h"], g6 = gm && gm["6h"];
       if ((g24 != null && g24 <= -5) || (g6 != null && g6 <= -4))
         add("fail", "Marknad", `${grp} faller (${String(g24 ?? g6).replace(".", ",")} %). Inget fyndläge.`);
-      else if (win.buy_ok === false) { add("warn", "Marknad", win.label); timingWait = true; }
+      else if (win.buy_ok === false) add("warn", "Marknad", win.label);
       else if (win.label) add("pass", "Marknad", win.label);
     }
 
@@ -278,8 +277,8 @@
     let v, reason;
     if (hard) { v = "AVSTA"; reason = hard.text; }
     else if (fails.length > 1) { v = "AVSTA"; reason = fails.map(c => c.label.toLowerCase()).join(" och ") + " talar emot."; }
-    else if (lage && lage.status === "pass" && !fails.length && !timingWait && risk) { v = "BEVAKA"; reason = `Priset är rätt, men kortet är osäkert: ${risk}.`; }
-    else if (lage && lage.status === "pass" && !fails.length && !timingWait) { v = "KOP"; reason = `Köp för högst ${fmt(buyMax)}, lista på ${fmt(sell)}.`; }
+    else if (lage && lage.status === "pass" && !fails.length && risk) { v = "BEVAKA"; reason = `Priset är rätt, men kortet är osäkert: ${risk}.`; }
+    else if (lage && lage.status === "pass" && !fails.length) { v = "KOP"; reason = `Köp för högst ${fmt(buyMax)}, lista på ${fmt(sell)}.`; }
     else if (!fails.length || (fails.length === 1 && fails[0].label === "Läge")) {
       v = "BEVAKA"; reason = `Bra kort, men vänta på pris under ${fmt(buyMax)}.`;
     } else { v = "AVSTA"; reason = fails[0].text; }

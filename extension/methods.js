@@ -18,7 +18,7 @@
   const FROM = { volume: "Lazy, många billiga", dip: "Dyra dippar", bid: "Bud" };
 
   // Varför inget ska köpas, annars null. opts.m24: hur mycket marknaden rört sig senaste dygnet, i procent.
-  const pauseReason = (opts, now) => R.pauseReason(opts, now) || (opts.m24 == null ? "okänd marknad" : opts.m24 < MIN_MARKET_24H ? "marknaden faller" : null);
+  const pauseReason = opts => R.pauseReason(opts) || (opts.m24 == null ? "okänd marknad" : opts.m24 < MIN_MARKET_24H ? "marknaden faller" : null);
 
   // Kortets sida avråder av ett skäl som gäller även här. Liten vinst och fel pris gör det inte, för priserna är egna.
   // Dyra kort säljs alltid sällan, och billiga kort listas över andra med flit och har ett eget krav på sälj.
@@ -102,7 +102,7 @@
   const free = (c, s, opts) => R.cardAdvice(c, s, [], opts).verdict === "AVSTA";
   // Alla tre listorna och pågående auktioner att bjuda på, den som slutar först överst. Dippar: störst rabatt först. Volym: flest sälj kring listpriset. Bud: se winnable.
   function lists(cards, s, positions, opts = {}) {
-    const now = opts.now || Date.now(), paused = pauseReason(opts, now);
+    const now = opts.now || Date.now(), paused = pauseReason(opts);
     if (paused) return { paused, volume: [], dips: [], bids: [], auctions: [], nextAuction: null, bidIds: [] };
     const known = (cards || []).map(c => ({ c, card: tradable(c, s, opts, now) })).filter(x => x.card);
     const list = (idea, order, rows, copies = 1) => known.map(({ c, card }) => idea(c, s, card, (opts.pageVerdicts || {})[c.id], now)).filter(Boolean)

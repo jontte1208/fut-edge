@@ -381,7 +381,7 @@ def clamp(x, lo=0, hi=100):
 
 
 def components(s: dict, strat: dict, regime: dict, popularity_rank: int | None,
-               group_6h: float | None, buy_ok: bool, meta_rating: float | None = None) -> dict:
+               group_6h: float | None, meta_rating: float | None = None) -> dict:
     c = {}
     if popularity_rank is not None:
         c["popularity"] = clamp(100 - (popularity_rank - 1) * 2, 20, 100)
@@ -421,8 +421,6 @@ def components(s: dict, strat: dict, regime: dict, popularity_rank: int | None,
     mk = {"BULLISH": 100, "STABLE": 80, "VOLATILE": 40, "OKÄNT": 50, "MARKET CRASH": 0}[regime["state"]]
     if group_6h is not None and group_6h <= -4:
         mk -= 30
-    if not buy_ok:
-        mk -= 30
     c["market"] = clamp(mk)
     return {k: (round(v) if v is not None else None) for k, v in c.items()}
 
@@ -448,7 +446,7 @@ def rel_label(r: int) -> str:
     return "HÖG" if r >= 70 else ("MEDEL" if r >= 45 else "LÅG")
 
 
-def signal_for(score: int, strat: dict, rel: int, s: dict, regime: dict, buy_ok: bool, stale_min: int):
+def signal_for(score: int, strat: dict, rel: int, s: dict, regime: dict, stale_min: int):
     sig = next(lbl for thr, lbl in SIGNALS if score >= thr)
     caps = []
     if not strat["valid"]:
@@ -462,13 +460,11 @@ def signal_for(score: int, strat: dict, rel: int, s: dict, regime: dict, buy_ok:
             sig, _ = "WATCH", caps.append("priset är för gammalt")
         elif regime["state"] == "MARKET CRASH":
             sig, _ = "WATCH", caps.append("marknadskrasch – köp pausade")
-        elif not buy_ok:
-            sig, _ = "WATCH", caps.append("innehållssläpp nära – vänta")
     return sig, caps
 
 
 def evaluate(s: dict, *, regime: dict, cfg: dict | None = None, popularity_rank: int | None = None,
-             group_6h: float | None = None, buy_ok: bool = True, known: bool = True,
+             group_6h: float | None = None, known: bool = True,
              meta_rating: float | None = None) -> dict:
     cfg = {**DEFAULTS, **(cfg or {})}
     adj = REGIME_ADJ[regime["state"]]
@@ -480,11 +476,11 @@ def evaluate(s: dict, *, regime: dict, cfg: dict | None = None, popularity_rank:
     rel = reliability(s, known, cfg["stale_minutes"])
     best = None
     for st in strats:
-        comp = components(s, st, regime, popularity_rank, group_6h, buy_ok, meta_rating)
+        comp = components(s, st, regime, popularity_rank, group_6h, meta_rating)
         st["meta_ok"] = meta_ok
         st["components"] = comp
         st["score"] = combine(comp)
-        st["signal"], st["caps"] = signal_for(st["score"], st, rel, s, regime, buy_ok, cfg["stale_minutes"])
+        st["signal"], st["caps"] = signal_for(st["score"], st, rel, s, regime, cfg["stale_minutes"])
         rank = (st["valid"], st["signal"] in BUY_SIGNALS, st["score"])
         if best is None or rank > best[0]:
             best = (rank, st)

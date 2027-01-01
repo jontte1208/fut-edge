@@ -86,9 +86,10 @@ assert.strictEqual(r.verdict, "AVSTA", r.reason);
 r = FE.verdict({ ...good, rarity: "Base Hero", market: { window: { label: "Normalt läge", buy_ok: true }, groups: { Ikoner: { "24h": -7.2 } } } });
 assert.strictEqual(r.verdict, "KOP", r.reason);
 
-// 10. Fel tidpunkt -> BEVAKA i stället för KÖP
+// 10. Släpp nära: bara en varning, köpet står kvar
 r = FE.verdict({ ...good, market: { window: { label: "Nytt innehåll kl 19 – vänta med köp", buy_ok: false }, groups: {} } });
-assert.strictEqual(r.verdict, "BEVAKA", r.reason);
+assert.strictEqual(r.verdict, "KOP", r.reason);
+assert.ok(r.checks.some(c => c.label === "Marknad" && c.status === "warn"));
 
 // 11. Inget att gå på
 assert.strictEqual(FE.verdict({}).verdict, "OKAND");

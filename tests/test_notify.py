@@ -1,7 +1,10 @@
+import json
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "collector"))
 import notify  # noqa: E402
@@ -59,7 +62,6 @@ class Notify(unittest.TestCase):
         c = self.tier(45_000, ch={"1h": -6, "6h": -10}, trend=-8)          # dippen är köpläget
         self.assertEqual([r["tier"] for r in notify.buy_ideas([c], "STABLE")], ["low"])
         self.assertEqual(notify.buy_ideas([c], "VOLATILE"), [])
-        self.assertEqual(notify.buy_ideas([c], "STABLE", release=True), [])
         self.assertEqual(notify.buy_ideas([{**c, "liq": 0.4}], "STABLE"), [])
         self.assertEqual(notify.buy_ideas([{**c, "ch": {"1h": -6, "6h": -17}}], "STABLE"), [])
 
@@ -68,6 +70,19 @@ class Notify(unittest.TestCase):
         events = [{"at": "2027-01-01T18:00:00Z", "label": "Running Riot"}]
         self.assertEqual([notify.near_release(events, at + h * 3600) for h in (-25, -23, 0, 5, 7)], [False, True, True, True, False])
         self.assertFalse(notify.near_release(None, at))
+
+    def test_release_only_adds_a_warning(self):
+        now = datetime(2027, 1, 1, 12, tzinfo=timezone.utc).timestamp()
+        def body(events, window=None):
+            with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {"NTFY_TOPIC": "t"}), mock.patch.object(notify.time, "time", return_value=now), \
+                    mock.patch.object(notify, "QUIET", (0, 0)), mock.patch.object(notify, "ZoneInfo", return_value=timezone.utc), mock.patch.object(notify, "send") as send:
+                (Path(d) / "cards.json").write_text(json.dumps({"cards": [self.tier(45_000)], "last_snapshot": now, "regime": {"state": "STABLE"}, "events": events, "window": window}))
+                notify.main(d)
+                self.assertEqual(send.call_count, 1)
+                return send.call_args.args[2]
+        self.assertIn("släpp nära", body([{"at": "2027-01-01T18:00:00Z", "label": "Running Riot"}]))
+        self.assertIn("släpp nära", body([], {"buy_ok": False}))      # fredag utan inlagt släpp
+        self.assertNotIn("släpp", body([], {"buy_ok": True}))
 
     def test_no_topic_no_send(self):
         self.assertEqual(notify.main("/nonexistent"), 0)

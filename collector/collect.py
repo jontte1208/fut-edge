@@ -296,7 +296,7 @@ def build_radar(h: dict, meta: dict, now: int, window: dict, groups: dict, data_
         mc = cards_meta.get(cid, {})
         grp = (group_of(mc.get("r", "")) if mc.get("s", True) else "Guld") if mc else None
         g6 = (groups.get(grp) or {}).get("6h") if grp else None
-        ev = evaluate(s, regime=regime, group_6h=g6, buy_ok=window["buy_ok"], known=bool(mc.get("n")),
+        ev = evaluate(s, regime=regime, group_6h=g6, known=bool(mc.get("n")),
                       meta_rating=gg.get(cid))
         evaluated[cid] = ev
         best = next(x for x in ev["strategies"] if x["key"] == ev["best"])

@@ -120,7 +120,7 @@ def group_of(rarity: str) -> str:
 
 
 def market_window(now: int, events: list[dict] | None = None) -> dict:
-    """Veckocykeln (UTC). buy_ok=False betyder: ge ingen KÖP-signal just nu."""
+    """Veckocykeln (UTC). buy_ok=False betyder: ett släpp är nära, varna men stoppa inga köp."""
     import datetime as dt
     t = dt.datetime.fromtimestamp(now, dt.timezone.utc)
     for e in events or []:
@@ -132,10 +132,10 @@ def market_window(now: int, events: list[dict] | None = None) -> dict:
             except Exception:
                 local = start.astimezone(dt.timezone(dt.timedelta(hours=1)))
             day = ["mån", "tis", "ons", "tor", "fre", "lör", "sön"][local.weekday()]
-            return {"label": f"Vänta: {e['label']} släpps {day} {local:%H:%M}", "buy_ok": False}
+            return {"label": f"{e['label']} släpps {day} {local:%H:%M}, priserna kan falla", "buy_ok": False}
     wd, h = t.weekday(), t.hour + t.minute / 60   # mån=0
     if wd == 4 and 15 <= h < 18:
-        return {"label": "Nytt innehåll kl 19 – vänta med köp", "buy_ok": False}
+        return {"label": "Nytt innehåll kl 19, priserna kan falla", "buy_ok": False}
     if wd == 3 and 7 <= h < 12:
         return {"label": "Köpfönster: Rivals-belöningar ute", "buy_ok": True}
     if (wd == 3 and h >= 18) or wd == 4 or (wd == 5 and h < 12):
@@ -236,8 +236,8 @@ def analyse_card(points: list[tuple[int, int | None]], now: int,
         action = "BEVAKA"       # taket måste ha nåtts minst två gånger, med marginal
     if "EFTER_UPPGANG" in flags and action in ("KOP", "BEVAKA"):
         action = "VANTA"        # vänta på att ett nytt intervall bildas
-    if action == "KOP" and ("FOLJER_MARKNADEN" in flags or "TIMING" in flags):
-        action = "BEVAKA"       # fallet är marknadens, eller fel tidpunkt
+    if action == "KOP" and "FOLJER_MARKNADEN" in flags:
+        action = "BEVAKA"       # fallet är marknadens
     if "GRUPP_FALLER" in flags and action in ("KOP", "BEVAKA", "KOLLA_GRAF"):
         action = "VANTA"        # hela gruppen är på väg ned: inget fyndläge
     if "FALLANDE_TREND" in flags:

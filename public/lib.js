@@ -445,11 +445,11 @@
   // Samma köp- och listpris på FUT.GG-sidan som i Lazy, för priset som visas där. null = kortet hör inte hemma i Lazy nu.
   function lazyPlan(c, price, s, opts) {
     const now = opts.now || Date.now(), card = price && price !== c.price ? { ...c, price, radar_price: c.price } : c;
-    const r = pauseReason(opts, now) ? null : lazyIdea(card, { ...s, budget: Infinity }, { ...opts, pageVerdicts: null, fbPrices: null }, now);
+    const r = pauseReason(opts) ? null : lazyIdea(card, { ...s, budget: Infinity }, { ...opts, pageVerdicts: null, fbPrices: null }, now);
     return r && { tier: "lazy", market: c.med3, sell: r.sell, buyMax: r.buyMax, net: r.net, capped: opts.sellCap < c.med3 * LAZY_SELL_CAP };
   }
   function lazyList(cards, s, positions, opts = {}) {
-    const now = opts.now || Date.now(), paused = pauseReason(opts, now);
+    const now = opts.now || Date.now(), paused = pauseReason(opts);
     const buys = paused ? [] : (cards || []).map(c => lazyIdea(c, s, opts, now)).filter(Boolean)
       .map(r => ({ ...r, have: openCopies(positions, r.c.id) })).filter(r => r.have < PASS_COPIES)
       .sort((a, b) => b.under - a.under).slice(0, LAZY_ROWS)
@@ -526,7 +526,7 @@
   function pagePlan(c, price, s, opts) {
     const now = opts.now || Date.now(), lazy = lazyPlan(c, price, s, opts);
     if (lazy) return lazy;
-    const tier = tierPlan(c, price, s.bidMinNet, opts.sellCap), calm = !pauseReason(opts, now);
+    const tier = tierPlan(c, price, s.bidMinNet, opts.sellCap), calm = !pauseReason(opts);
     const snipe = calm ? snipeIdea(c, { ...s, budget: Infinity }, { ...opts, pageVerdicts: { [c.id]: opts.page }, fbPrices: null, price }, now) : null;
     return snipe && (!tier || price > tier.buyMax || (snipe.sales && snipe.buyNow)) ? snipe : tier;
   }
@@ -613,12 +613,12 @@
   const sellsOften = (c, sph) => (sph != null ? sph >= POPULAR_SPH : (c.liq ?? 0) >= POPULAR_LIQ);
   const isPopular = (c, sph, rank) => (rank != null && rank <= POPULAR_RANK) || sellsOften(c, sph);
 
-  // Korten i de två stegen köps när de dyker, så de pausas helt när marknaden inte är lugn och vid kända släpp.
+  // Korten i de två stegen köps när de dyker, så de pausas helt när marknaden inte är lugn.
   // Juldagens ras gav annars stora förluster: med pauserna blev 11 % av dygnslägsta-köpen förluster, utan dem 15 %.
   const MAX_VOL = 8, RESTLESS = ["VOLATILE", "MARKET CRASH"];
 
-  // Raset på juldagen kom vid släppet kl 19, och köp redan kvällen innan gick back. Pausen håller i några timmar
-  // efter släppet, tills marknadsläget hunnit slå om.
+  // Raset på juldagen kom vid släppet kl 19, och köp redan kvällen innan gick back. Ett släpp stoppar ändå inga köp,
+  // det ger bara en varning, från ett dygn före till några timmar efter, tills marknadsläget hunnit slå om.
   const RELEASE_BEFORE_H = 24, RELEASE_AFTER_H = 6;
   // Insamlarens marknadsläge, sänkt när FUTBIN Index 100 faller (läses när du öppnar FUTBIN Market).
   function marketState(base, market, s, now) {
@@ -629,11 +629,16 @@
       : index.change <= -3 && (base.state === "STABLE" || base.state === "BULLISH") ? "VOLATILE" : base.state;
     return { ...base, state, note: `FUTBIN Index 100 ${index.change > 0 ? "+" : ""}${index.change} %` };
   }
-  function nearRelease(events, now) {
-    return (events || []).some(e => {
-      const hoursLeft = (Date.parse(e.at) - now) / 3600000;
-      return hoursLeft <= RELEASE_BEFORE_H && hoursLeft >= -RELEASE_AFTER_H;
-    });
+  const timeText = ms => (ms < 3600000 ? `${Math.max(1, Math.round(ms / 60000))} min` : `${Math.round(ms / 3600000)} h`);
+  // Varningen vid ett släpp, annars null. Nästa släpp går före det senaste.
+  // window: insamlarens köpfönster, stängt fredagar före kl 19 även när inget släpp är inlagt.
+  function releaseWarning(opts, now) {
+    const near = (opts.events || []).map(e => ({ label: e.label || "Nytt innehåll", left: Date.parse(e.at) - now }))
+      .filter(e => e.left <= RELEASE_BEFORE_H * 3600000 && e.left >= -RELEASE_AFTER_H * 3600000).sort((a, b) => a.left - b.left);
+    const next = near.find(e => e.left > 0), last = near[near.length - 1], advice = "Priserna kan falla då, så köp hellre färre kort och sälj före släppet.";
+    if (next) return `${next.label} släpps om ${timeText(next.left)}. ${advice}`;
+    if (last) return `${last.label} släpptes för ${timeText(-last.left)} sedan. Priserna kan fortfarande falla.`;
+    return opts.window && opts.window.buy_ok === false ? `Nytt innehåll släpps kl 19. ${advice}` : null;
   }
 
   // Ordning i listorna: 3 = på dygnslägsta nu, 2 = minst 6 % under nu (reserv), 1 = övriga, 0 = osäkert.
@@ -664,7 +669,6 @@
     if (ch6 <= CRASH_6H) return skip("rasar");
     const pv = opts.pageVerdicts && opts.pageVerdicts[c.id] && now - opts.pageVerdicts[c.id].ts < 12 * 3600000 ? opts.pageVerdicts[c.id] : null;
     if (tiered && RESTLESS.includes(opts.regime)) return skip("orolig marknad");
-    if (tiered && nearRelease(opts.events, now)) return skip("paus vid släpp");
     if (ch1 < DROP_1H && !falling && !tiered) return skip("börjar falla");
     if (ch1 >= RUSH_1H) return skip("rusar");
     if (c.trend != null && c.trend < -6 && !tiered) return skip("fallande trend");
@@ -1008,7 +1012,7 @@
       tasks = h < 15 ? ["Sälj under förmiddagens uppgång"] : ["Köp guldkort och promokort i kvällens försäljningsvåg"]; }
     else { mode = "LUGN"; title = "Söndag – lazy-lista och bevaka dippar";
       tasks = ["Lista om det som inte sålt", "Bevaka hero/icon-dippar när folk säljer för nya SBC:er"]; }
-    const warn = ev && hoursTo <= 24 ? `Nytt innehåll: ${ev.label} om ${Math.max(0, Math.round(hoursTo))} h – köp inte, sälj det du håller före.` : null;
+    const warn = ev && hoursTo <= 24 ? `Nytt innehåll: ${ev.label} om ${Math.max(0, Math.round(hoursTo))} h – priserna kan falla, sälj helst det du håller före.` : null;
     if (warn) mode = "SÄLJ";
     return { mode, title, tasks, warn, nextEvent: ev, hoursToEvent: hoursTo };
   }
@@ -1016,6 +1020,12 @@
   // ------------------------------------------------------------ exit-varningar för positioner
   // level: SÄLJ (gör något nu) | VARNING | HÅLL
   const SELL_WITHIN_H = 3;   // kort från Köpförslag ska vara sålda inom så här många timmar
+  // Släppet som gör att kortet ska säljas nu. Kort du köpt så sent att släppet redan var nära köptes med flit.
+  const SELL_BEFORE_RELEASE_MS = 3 * 3600000;
+  function releaseToSellBefore(p, events, now) {
+    const ev = nextEvent(events, now);
+    return ev && ev.ts - now <= SELL_BEFORE_RELEASE_MS && p.buyTs <= ev.ts - SELL_BEFORE_RELEASE_MS ? ev : null;
+  }
   function positionStatus(p, card, events, regimeState, now) {
     if (p.sellPrice) return null;
     if (p.strategy === "pass") return passStatus(p, card ? card.price : null, events, regimeState, now);
@@ -1026,8 +1036,8 @@
     if (price && price <= exit) out.push(["SÄLJ", `Under exit-nivån ${exit} – sälj för att begränsa förlusten (${netProfit(p.buyPrice, price) * p.qty} om du säljer nu)`]);
     const ch = (card && card.ch) || {};
     if ((ch["1h"] ?? 0) <= -3 || (ch["6h"] ?? 0) <= -6) out.push(["VARNING", `Faller: ${ch["1h"] ?? "–"} % 1h, ${ch["6h"] ?? "–"} % 6h`]);
-    const ev = nextEvent(events, now);
-    if (ev && ev.ts - now <= 3 * 3600000) out.push(["SÄLJ", `${ev.label} släpps om ${Math.max(0, Math.round((ev.ts - now) / 60000))} min – sälj eller sänk priset`]);
+    const ev = releaseToSellBefore(p, events, now);
+    if (ev) out.push(["SÄLJ", `${ev.label} släpps om ${Math.max(0, Math.round((ev.ts - now) / 60000))} min – sälj eller sänk priset`]);
     if (regimeState === "MARKET CRASH") out.push(["VARNING", "Marknadskrasch – överväg att sälja"]);
     if (price && p.strategy === "idea" && now - p.buyTs >= SELL_WITHIN_H * 3600000 && !out.length) {
       const zero = roundUp(p.buyPrice / 0.95);
@@ -1130,11 +1140,11 @@
   // lowerTo: priset kortet ska sänkas till nu. Saknas när listningen ska ligga kvar.
   function passStatus(p, price, events, regimeState, now) {
     const within = holdHours(p), hard = Math.max(PASS_HARD_H, within);
-    const hours = (now - p.buyTs) / HOUR, ev = nextEvent(events, now), late = hours >= within;
+    const hours = (now - p.buyTs) / HOUR, ev = releaseToSellBefore(p, events, now), late = hours >= within;
     const hold = { level: "HÅLL", reasons: ["Inget att göra – låt listningen ligga"] };
     if (!price) return late ? { level: "VARNING", reasons: ["Inget aktuellt pris för kortet"] } : hold;
     const lower = (level, why, to) => (to < p.targetSell ? { level, reasons: [`${why} – sänk till ${to}`], lowerTo: to } : hold);
-    if (ev && ev.ts - now <= 3 * HOUR) return lower("SÄLJ", `${ev.label} släpps om ${Math.round((ev.ts - now) / 60000)} min`, price);
+    if (ev) return lower("SÄLJ", `${ev.label} släpps om ${Math.round((ev.ts - now) / 60000)} min`, price);
     if (hours >= hard) return lower("SÄLJ", `Inte sålt på ${hard} h`, price);
     const even = Math.max(price, breakEven(p.buyPrice));
     if (regimeState === "MARKET CRASH") return lower("VARNING", "Marknadskrasch", even);
@@ -1212,11 +1222,9 @@
     return why ? { ...r, verdict: "AVSTA", reason: `Inget köpläge: ${why}.` } : r;
   }
 
-  // Varför inget ska köpas just nu, annars null.
-  // window: insamlarens köpfönster, stängt fredagar före kl 19 även när inget släpp är inlagt.
-  function pauseReason(opts, now) {
-    return opts.stale ? "datan är för gammal" : RESTLESS.includes(opts.regime) ? "orolig marknad"
-      : nearRelease(opts.events, now) || (opts.window && opts.window.buy_ok === false) ? "paus vid släpp" : null;
+  // Varför inget ska köpas just nu, annars null. Ett släpp är bara en varning, se releaseWarning.
+  function pauseReason(opts) {
+    return opts.stale ? "datan är för gammal" : RESTLESS.includes(opts.regime) ? "orolig marknad" : null;
   }
   const openCopies = (positions, id) => (positions || []).filter(p => p.strategy === "pass" && !p.sellPrice && String(p.eaId) === String(id))
     .reduce((sum, p) => sum + p.qty, 0);
@@ -1230,7 +1238,7 @@
       .map(p => ({ p, hoursLeft: holdHours(p) - (now - p.buyTs) / HOUR, ...positionStatus(p, byId.get(String(p.eaId)), opts.events, opts.regime, now) }))
       .sort((a, b) => urgency[b.level] - urgency[a.level] || a.p.buyTs - b.p.buyTs);
     const sold = mine.filter(p => p.sellPrice && now - p.sellTs <= PASS_SOLD_H * HOUR);
-    const paused = pauseReason(opts, now), copies = id => openCopies(positions, id);
+    const paused = pauseReason(opts), copies = id => openCopies(positions, id);
     const tiers = paused ? [] : buyIdeas(cards, s, { ...opts, now, planOnly: true, limit: Infinity })
       .map(r => passStep(r, pages[r.c.id], s, now, opts.genTs).row).filter(Boolean);
     const inTiers = new Set(tiers.map(r => r.c.id)), snipe = c => (lazyIdea(c, s, opts, now) ? null : snipeIdea(c, s, opts, now));
@@ -1246,7 +1254,7 @@
   // Radarns varning utifrån prishistoriken, utan budgetgräns och utan beskedet från FUT.GG-sidan (annars skulle det
   // bekräfta sig självt). sph = sålda/h på sidan du öppnat, med samma gräns som i ideaFor. risk = null: ingen varning.
   const MIN_SPH = 6, LOW_POINTS = /säkerhetspoäng$/;
-  const RISKS = ["ovanligt pris", "stort prisfall", "finns i packs", "rasar", "börjar falla", "rusar", "fallande trend", "faller", "hackig graf", "orolig marknad", "paus vid släpp"];
+  const RISKS = ["ovanligt pris", "stort prisfall", "finns i packs", "rasar", "börjar falla", "rusar", "fallande trend", "faller", "hackig graf", "orolig marknad"];
   function radarRisk(c, s, opts, sph) {
     const now = opts.now || Date.now(), sales = sph == null ? null : { [c.id]: { ts: now, sph } };
     const { idea, skip } = ideaFor(c, { ...s, budget: Infinity }, { ...opts, now, pageVerdicts: sales, pop: null });
@@ -1292,14 +1300,14 @@
   // (v0.12.17): 300–1 200 och 29–34 %. Ordningen betyder mindre, slumpvis ordning bland korten som säljs ofta låg nära.
   const FLIP_ROWS = 5;
   function topFlips(cards, s, positions, opts = {}) {
-    const now = opts.now || Date.now(), paused = pauseReason(opts, now);
+    const now = opts.now || Date.now(), paused = pauseReason(opts);
     const pages = opts.pageVerdicts || {}, listed = a => !a.risk && (a.from === "Lazy" || a.from === "Pass");
     const all = paused ? [] : (cards || []).filter(c => sellsOften(c) || knownSales(pages[c.id], now))
       .map(c => ({ c, ...cardAdvice(c, s, positions, { ...opts, now }) }));
     const buys = all.filter(listed).sort((a, b) => (b.verdict === "KOP") - (a.verdict === "KOP") || b.c.liq - a.c.liq).slice(0, FLIP_ROWS);
     // Kort som försvann ur listan när du öppnade dem, för att de riktiga säljen inte räckte.
     const dropped = all.filter(a => freshSales(pages[a.c.id], now) && !listed(a) && listed(cardAdvice(a.c, s, positions, { ...opts, now, pageVerdicts: null }))).length;
-    return { paused, buys, dropped };
+    return { paused, buys, dropped, warning: releaseWarning(opts, now) };
   }
 
   // ------------------------------------------------------------ FUTBIN-tolkning
@@ -1335,7 +1343,7 @@
     priceStep, roundDown, roundUp, tax, netProfit, maxBuyFor, breakEven,
     DEFAULT_SETTINGS, BID_PRESET, withDefaults, WEIGHTS, SIGNALS, SIG_RANK, isBuy, signalOf, combine,
     popularityComponent, popularityFor, applyUser, bestFor, riskOf,
-    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, lazyPlan, pagePlan, salesCap, oddPrice, buyIdeas, ideaFor, dipShare, tierPlan, isPopular, ideaRank, nearRelease, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, pageRecord, futbinSales, withFutbinSales, soldShare, pageCap, sellCeiling, seenVerdict, seenPrice, seenBuyNow, seenWait, hitsPerHour, pageVerdict, passView, pauseReason, openCopies, steadyPrice, marketLimit, soldAt, MIN_HITS, cardAdvice, radarRisk, snipeRisk, topFlips, SAVED, adviceInput, withLivePrices, liveOrNull, freshSales, marketState, tradeNet, priceRange, suggestions,
+    exposure, capital, maxQty, stats, bidList, markupFor, snipeCalc, liveFor, priceTs, topTrending, findNamesInText, normName, lazyList, lazyPlan, pagePlan, salesCap, oddPrice, buyIdeas, ideaFor, dipShare, tierPlan, isPopular, ideaRank, releaseWarning, fodderBoard, snipeFilters, customFilter, filterOptions, qualityOf, QUAL_SV, RAR_SV, swedishTime, nextEvent, dayPlan, positionStatus, pageRecord, futbinSales, withFutbinSales, soldShare, pageCap, sellCeiling, seenVerdict, seenPrice, seenBuyNow, seenWait, hitsPerHour, pageVerdict, passView, pauseReason, openCopies, steadyPrice, marketLimit, soldAt, MIN_HITS, cardAdvice, radarRisk, snipeRisk, topFlips, SAVED, adviceInput, withLivePrices, liveOrNull, freshSales, marketState, tradeNet, priceRange, suggestions,
     parseCoins, parseAgoMin, eaIdFromImg, futbinSalesUrl,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

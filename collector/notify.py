@@ -29,7 +29,7 @@ MIN_ROI = float(os.environ.get("NOTIFY_MIN_ROI", "4"))
 POPULAR_LIQ = 0.6              # så ofta ändras lägsta priset på populära kort (isPopular i lib.js)
 MAX_VOL = 8
 RESTLESS = ("VOLATILE", "MARKET CRASH")
-RELEASE_BEFORE_H, RELEASE_AFTER_H = 24, 6     # paus runt kända släpp (nearRelease i lib.js)
+RELEASE_BEFORE_H, RELEASE_AFTER_H = 24, 6     # varning runt kända släpp (releaseWarning i lib.js)
 TIER_MIN_PRICE, TIER_MAX_PRICE, TIER_UNDER = 30_000, 200_000, 0.06
 TIER_RANK = {"low": 3, "under": 2}            # ordningen i ideaRank i lib.js
 QUIET = (0, 8)                 # ingen notis 00–08 svensk tid
@@ -73,7 +73,7 @@ def near_release(events: list[dict] | None, now: float) -> bool:
     return any(-RELEASE_AFTER_H <= h <= RELEASE_BEFORE_H for h in left)
 
 
-def buy_ideas(cards: list[dict], regime: str | None = None, release: bool = False) -> list[dict]:
+def buy_ideas(cards: list[dict], regime: str | None = None) -> list[dict]:
     max_price = BUDGET * MAX_PCT / 100
     out = []
     for c in cards:
@@ -86,7 +86,7 @@ def buy_ideas(cards: list[dict], regime: str | None = None, release: bool = Fals
         ch6, ch1 = ch.get("6h") or 0, ch.get("1h") or 0
         # Säkra kort som fallit 5–16 % på 6 h är med: de studsade oftast (se FALL_6H i lib.js)
         tiered = is_tier_card(c)
-        if tiered and (release or regime in RESTLESS):
+        if tiered and regime in RESTLESS:
             continue                                    # köps när de dyker, så de pausas i orolig marknad
         if ch6 <= -16 or (ch1 < -2 and ch6 > -5 and not tiered) or ch1 >= 8:
             continue
@@ -168,15 +168,16 @@ def main(data_dir: str = "data") -> int:
     state = json.loads(state_path.read_text()) if state_path.exists() else {}
     state = {k: v for k, v in state.items() if now - v < 2 * 86400}
     sent = 0
-    for r in buy_ideas(cards.get("cards", []), (cards.get("regime") or {}).get("state"),
-                       near_release(cards.get("events"), now)):
+    release = near_release(cards.get("events"), now) or (cards.get("window") or {}).get("buy_ok") is False
+    warning = "\nOBS: släpp nära, priserna kan falla." if release else ""
+    for r in buy_ideas(cards.get("cards", []), (cards.get("regime") or {}).get("state")):
         key = f"idea:{r['id']}"
         if sent >= MAX_PER_RUN or now - state.get(key, 0) < DEDUPE_S:
             continue
         title = f"Köpläge: {r['name']} {r['rating'] or ''} ({r['rarity'] or ''})".replace(" ()", "").strip()
         body = (f"Köp ≤ {fmt(r['buy_max'])} (nu {fmt(r['price'])})\n"
                 f"Lista på {fmt(r['sell'])} · netto ca {fmt(r['net'])}\n"
-                f"Säkerhet {r['conf']} – kolla priset i spelet först.")
+                f"Säkerhet {r['conf']} – kolla priset i spelet först.{warning}")
         try:
             send(topic, title, body, r.get("url") or f"https://www.fut.gg/players/?search={urllib.parse.quote(r['name'])}")
             state[key] = now

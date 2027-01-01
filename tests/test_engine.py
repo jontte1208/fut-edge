@@ -179,12 +179,6 @@ class Strategies(unittest.TestCase):
         for st in ev["strategies"]:
             self.assertNotIn(st["signal"], ("BUY", "STRONG BUY"))
 
-    def test_event_window_blocks_buy(self):
-        ts, p = rebound_case()
-        ev = evaluate(series_stats(ts, p, T0 + 60), regime=STABLE, buy_ok=False)
-        for st in ev["strategies"]:
-            self.assertNotIn(st["signal"], ("BUY", "STRONG BUY"))
-
     def test_slow_flip_needs_floor_and_net(self):
         prices = wave(72, 48_000, 54_000)
         ts, p = series(prices + [48_250])

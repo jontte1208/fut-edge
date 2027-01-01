@@ -4,7 +4,7 @@ const read = f => fs.readFileSync(path.join(__dirname, "../extension", f), "utf8
 const MIN = 60000, now = Date.now(), written = Math.floor((now - 6 * MIN) / 1000) * 1000;
 
 // Startar ett nytt bakgrundsskript och frågar efter livepriserna. fail = adresser som svarar med fel första gången.
-async function getLive(fail = []) {
+async function start(fail = []) {
   const files = { "manifest.json": { "player-prices-ps5": "a", "player-prices-ps5-dyn": "b" }, "player-prices-ps5.v1.a.json": { id0: 1, d: [1], s: [0, 0], p: [45000, 30000] },
     "player-prices-ps5-dyn.v1.b.json": { s: [0, 1], p: [46000, 0] } };
   const calls = [], listeners = [], event = { addListener() {} };
@@ -20,6 +20,10 @@ async function getLive(fail = []) {
   context.self = context;
   context.importScripts = (...names) => names.forEach(f => vm.runInContext(read(f), context));
   vm.runInContext(read("background.js"), context);
+  return { context, listeners, calls };
+}
+async function getLive(fail) {
+  const { listeners, calls } = await start(fail);
   const reply = await new Promise(done => listeners.forEach(f => f({ type: "getLive", ids: [1, 2] }, {}, done)));
   return { reply: JSON.parse(JSON.stringify(reply)), calls };
 }
@@ -32,5 +36,17 @@ async function getLive(fail = []) {
 
   const retried = await getLive(["player-prices-ps5.v1.a.json", "player-prices-ps5-dyn.v1.b.json"]);   // ett sparat fel hämtas om
   assert.deepStrictEqual(retried.reply.prices, { 1: 46000, 2: 30000 });
-  console.log("background: livepriser OK");
+  // Notiserna om köp kommer även nära ett släpp, med en varning
+  const card = { id: 1, name: "Kort", price: 25500, hours: 100, flags: [], ch: {}, liq3: 0.6, liq: 0.5, vol: 3, trend: 0, touches: 8, p10: 26000, low: 25500, med24: 28500, p50: 28500, p80: 30000, p90: 30600, high: 31000, strategies: [], reliability: 80 };
+  const messages = async window => {
+    const { context } = await start(), sent = [], sec = Date.now() / 1000;
+    Object.assign(context, { getFile: async () => ({ cards: [card], texts: [], regime: { state: "STABLE" }, events: [], window, last_snapshot: sec, generated_at: sec }), notify: (id, o) => sent.push(o.message) });
+    context.Radar.bestFor = () => ({ best: { key: "safe", signal: "BUY", score: 80, buy_now: true, max_buy: 25500, sell: 30000, net: 3000, roi: 10 } });
+    await context.checkSignals();
+    return sent;
+  };
+  const near = await messages({ buy_ok: false }), calm = await messages({ buy_ok: true });
+  assert.ok(near.length === 2 && near.every(m => /OBS: släpp nära/.test(m)), near.join("\n"));
+  assert.ok(calm.length === 2 && !calm.some(m => /släpp/.test(m)), calm.join("\n"));
+  console.log("background: livepriser och notiser OK");
 })().catch(e => { console.error(e); process.exit(1); });
