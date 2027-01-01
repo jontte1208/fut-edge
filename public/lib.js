@@ -102,7 +102,7 @@
     if (!st.valid) sig = (strat.signal === "AVOID" || st.score < 60) ? "AVOID" : "HOLD/WAIT";
     if (isBuy(sig) && caps.length) sig = "WATCH";
     if (isBuy(sig) && st.key === "slow" && popRank == null && !st.meta_ok) {
-      sig = "WATCH"; caps.push("not confirmed as popular or meta – open FUTBIN Popular");
+      sig = "WATCH"; caps.push("not confirmed as popular or meta");
     }
     if (isBuy(sig) && regimeState === "MARKET CRASH") { sig = "WATCH"; caps.push("market crash – buying paused"); }
     st.signal = sig; st.reasonsText = reasons; st.capsText = caps;

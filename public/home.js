@@ -165,7 +165,7 @@
         <div class="tw"><table><thead><tr><th class="l">Type</th><th>1h</th><th>6h</th><th>24h</th><th class="hide-w"><span class="sr">24h bar</span></th><th>Down in 24h</th><th class="hide-m">Cards</th></tr></thead><tbody>
         ${groupRows().map(r => `<tr><td class="l"><b>${esc(r.g)}</b></td><td>${pct(r.h1)}</td><td>${pct(r.h6)}</td><td>${pct(r.h24)}</td><td class="hide-w">${bar(r.h24)}</td><td>${r.down == null ? "–" : Math.round(r.down) + "%"}</td><td class="hide-m">${fmt(r.n)}</td></tr>`).join("")}</tbody></table></div></section>
         <div class="stack">${ctx.planCard()}<section class="card flush"><div class="ch"><h2>Upcoming content</h2></div>${events.length ? `<ul class="cal">${events.map(e => `<li>${UI.icon("calendar")}<b>${esc(e.label)}</b><span>${when(e.ts)}</span><em>in ${ctx.leftText(e.ts - now())}</em></li>`).join("")}</ul>` : UI.empty("calendar", "No release is known right now")}</section></div></div>
-        <div class="duo">${table("Biggest rises", "Last 24 h, cards from 20,000 that trade often", 1)}${table("Biggest falls", "A fall alone is not a reason to buy", -1)}</div><p class="foot">FUTBIN’s index, gainers and losers are in <a href="#popular">Popular</a>.</p>`;
+        <div class="duo">${table("Biggest rises", "Last 24 h, cards from 20,000 that trade often", 1)}${table("Biggest falls", "A fall alone is not a reason to buy", -1)}</div>${S.market ? '<p class="foot">FUTBIN’s index, gainers and losers are in <a href="#popular">Popular</a>.</p>' : ""}`;
     }
     return { bestRow, viewHome, bindHome, viewMarket, profitCard, bindProfit, attention, actionCard };
   };

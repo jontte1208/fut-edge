@@ -35,13 +35,13 @@ if ($old -eq $new) { Write-Host "Already the latest version ($new)." } else { Wr
 } catch {
   Write-Host "ERROR: $($_.Exception.Message)"
 } finally {
-  # Den automatiska uppdateringen körs i bakgrunden utan fönster (via uppdatera-dolt.vbs).
+  # Den automatiska uppdateringen körs i bakgrunden utan fönster (via uppdatera-dolt.vbs), var 10:e minut.
   try {
     $vbs = Join-Path $PSScriptRoot "uppdatera-dolt.vbs"
     $q = schtasks /Query /TN "FC27 Radar uppdatering" /XML 2>$null | Out-String
-    if ($q -and (Test-Path $vbs) -and ($q -notmatch "uppdatera-dolt.vbs")) {
-      schtasks /Create /F /SC HOURLY /TN "FC27 Radar uppdatering" /TR "wscript.exe `"$vbs`"" | Out-Null
-      Write-Host "Automatic updates now run hidden in the background."
+    if ($q -and (Test-Path $vbs) -and (($q -notmatch "uppdatera-dolt.vbs") -or ($q -match "<Interval>PT1H</Interval>"))) {
+      schtasks /Create /F /SC MINUTE /MO 10 /TN "FC27 Radar uppdatering" /TR "wscript.exe `"$vbs`"" | Out-Null
+      Write-Host "Automatic updates now run hidden in the background every 10 minutes."
     }
   } catch { }
   Stop-Transcript | Out-Null

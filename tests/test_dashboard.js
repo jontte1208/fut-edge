@@ -306,5 +306,19 @@ async function liveTab(cards, files) {
     await w.chrome.storage.local.set({ settings: { ...mem.settings, budget: 400000 } }); await new Promise(done => setTimeout(done, 30));
     assert.ok(!w.document.querySelector('[data-list="dbuy"]') && /no longer in Expensive Cards/.test(panel(w).text), panel(w).text);
   } });
-  console.log("dashboard: 8 tester OK");
+  // FUTBIN är valfritt: ingen sida ber dig öppna FUTBIN, och filtret Popular only finns bara när en färsk lista är inläst
+  const ASKS = /(?<!Optional: )(?<!If you )open (the )?FUTBIN/i, popular = ageH => ({ ts: Date.now() - ageH * 60 * MIN, items: [{ eaId: 99, name: "Other", rank: 1, url: "u", price: 50000 }] });
+  for (const [ageH, hasList] of [[null, false], [30, false], [1, true]]) {
+    const saved = { filters: { minSig: "AVOID", afford: false, popular: true, bidPop: true }, ...(ageH === null ? {} : { futbinPopular: popular(ageH) }) };
+    await checkAll([dip], {}, { presses: 0, saved, after: async ({ w, main }) => {
+      const go = async hash => { w.location.hash = "#" + hash; await new Promise(done => setTimeout(done, 20)); return main(); };
+      for (const hash of ["home", "pass", "ideas", "lazy", "big", "bids", "popular", "market", "radar", "settings"]) assert.doesNotMatch(await go(hash), ASKS, hash);
+      assert.strictEqual(/Top 10 trending/.test(await go("bids")), hasList);
+      assert.strictEqual(!!w.document.querySelector("#bid-pop"), hasList);
+      await go("radar");
+      assert.deepStrictEqual([!!w.document.querySelector("#f-popular"), !!w.document.querySelector('tr[data-id]')], [hasList, !hasList]);
+    } });
+  }
+
+  console.log("dashboard: 9 tester OK");
 })().catch(e => { console.error(e); process.exit(1); });

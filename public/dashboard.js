@@ -97,7 +97,7 @@
     bids: ["Bid List", "Max bid and max Buy Now for cards that trade often, and a calculator."],
     radar: ["All Cards", "Every tracked card with its signal. Click a card to see all the numbers."],
     rebound: ["Rebound", "Cards that have fallen and are slowing down."],
-    popular: ["Popular", "What others are buying on FUTBIN, and FUTBIN’s own index."],
+    popular: ["Popular", "Optional: what others are buying on FUTBIN, and FUTBIN’s own index."],
     portfolio: ["My Portfolio", "Your buys, sales and profit."],
     watch: ["Watchlist", "Cards you wait for, with your target price."],
     paper: ["Paper Trading", "How the radar’s own signals have done, without real coins."],
@@ -153,6 +153,8 @@
   };
   const nameOf = c => c.name || popName(c.id) || `Card #${c.id}`;
   const rar = c => (c.rarity || "") + (c.holo ? (c.holo === "pristine" ? " · PRISTINE HOLO" : c.holo === "trolig" ? " · likely HOLO" : " · HOLO") : "");
+  // FUTBIN är valfritt: utan en färsk FUTBIN Popular visas inget som kräver listan.
+  const hasPopular = () => !!S.pop && (now() - S.pop.ts) / 3600000 <= S.settings.popularMaxAgeH;
   const fbUrl = c => (S.futbinIds[c.id] && S.futbinIds[c.id].url) || `https://www.futbin.com/players?search=${encodeURIComponent(c.name || popName(c.id) || "")}`;
   // Kortets försäljningar på FUTBIN, eller sökningen när radarn inte vet vilken sida kortet har.
   const fbSalesUrl = c => (S.futbinIds[c.id] ? R.futbinSalesUrl(S.futbinIds[c.id].futbinId) : fbUrl(c));
@@ -177,7 +179,7 @@
     out = out.filter(r => R.SIG_RANK[r.st.signal] >= minR
       && (!f.q || [r.name, r.c.club, r.c.league, r.c.rarity].join(" ").toLowerCase().includes(f.q.toLowerCase()))
       && (!f.min || r.c.price >= +f.min) && (!f.max || r.c.price <= +f.max)
-      && (!f.buyNow || r.st.buy_now) && (!f.popular || r.popRank != null)
+      && (!f.buyNow || r.st.buy_now) && (!f.popular || !hasPopular() || r.popRank != null)
       && (!f.group || r.c.group === f.group)
       && (!f.afford || r.c.price <= S.settings.budget * S.settings.maxPlayerPctStrong / 100));
     out.sort((a, b) => (R.SIG_RANK[b.st.signal] - R.SIG_RANK[a.st.signal]) || ((b.c.reliability >= 45) - (a.c.reliability >= 45)) || (b.st.score - a.st.score));
@@ -265,7 +267,7 @@
       ${sel("minSig", "Lowest signal", ["STRONG BUY", "BUY", "WATCH", "HOLD/WAIT", "AVOID"].map(k => [k, k]), f.minSig)}
       <input id="f-min" name="f-min" type="number" inputmode="numeric" aria-label="Lowest price" placeholder="Price from…" value="${esc(f.min)}"><input id="f-max" name="f-max" type="number" inputmode="numeric" aria-label="Highest price" placeholder="Price to…" value="${esc(f.max)}">
       ${sel("group", "Card type", [["", "All card types"], ...groups.map(g => [g, g])], f.group)}
-      ${chk("buyNow", "Buy now")}${chk("popular", "Popular only")}${chk("named", "Known names")}${chk("afford", `Up to ${fmt(S.settings.budget * S.settings.maxPlayerPctStrong / 100)}`, "Hides cards that cost more than your max per player")}</div></details>`;
+      ${chk("buyNow", "Buy now")}${hasPopular() ? chk("popular", "Popular only") : ""}${chk("named", "Known names")}${chk("afford", `Up to ${fmt(S.settings.budget * S.settings.maxPlayerPctStrong / 100)}`, "Hides cards that cost more than your max per player")}</div></details>`;
   }
   function bindFilters() {
     const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
@@ -475,7 +477,7 @@
         <div class="kv"><span>Change 30m/1h/3h/6h/12h/24h/7d</span><span>${["30m", "1h", "3h", "6h", "12h", "24h", "7d"].map(k => pct(c.ch?.[k])).join(" ")}</span></div>
         <div class="kv"><span>Volatility / swing / liquidity*</span><span>${c.vol ?? "–"}% / ${c.range_pct ?? "–"}% / ${c.liq != null ? Math.round(c.liq * 100) + "%" : "–"}</span></div>
         <div class="kv"><span>Peaks at the ceiling (72 h)</span><span>${c.touches ?? "–"}</span></div>
-        <div class="kv"><span>Popularity / meta</span><span>${r.popRank ? `FUTBIN Popular #${r.popRank}` : "not on FUTBIN Popular"} · FUT.GG meta ${c.meta != null ? c.meta.toFixed(1) : "–"}${st.meta_ok ? " (meta card)" : ""}</span></div>
+        <div class="kv"><span>Popularity / meta</span><span>${r.popRank ? `FUTBIN Popular #${r.popRank} · ` : hasPopular() ? "not on FUTBIN Popular · " : ""}FUT.GG meta ${c.meta != null ? c.meta.toFixed(1) : "–"}${st.meta_ok ? " (meta card)" : ""}</span></div>
         <div class="note">*Liquidity is an estimate: how often the lowest price changes between scans. Sales volume, supply and whether the card is in packs cannot be read from the data sources, so they are not shown.</div>`, "More numbers")}
         ${help("strategies", `<div class="tw"><table><thead><tr><th class="l">Strategy</th><th>Valid</th><th>Max buy</th><th>Sell</th><th>Net</th><th>Score</th><th>Signal</th><th class="l">Why</th></tr></thead>
         <tbody>${r.all.map(strRow).join("")}</tbody></table></div><div class="note" style="margin-top:6px">${esc(st.rule || "")}</div>`, "Compare strategies")}</div>`;
@@ -553,7 +555,7 @@
   // ---------------------------------------------------------- routing
   const tab = () => { const h = location.hash.slice(1); return h.startsWith("card=") ? "radar" : Object.hasOwn(PAGES, h) ? h : "home"; };
   const ctx = { S, R, M, UI, Store, $, esc, fmt, pct, signed, now, save, render, renderCalm, load, tab, fetchData, banners, help, who, px, tag, stat, statusTag, showRows, panel, kpi, sigTag, regime, stale, rowFor, nameOf, rar, popName, fbUrl, fbSalesUrl, pages, cardOf, currentPrice, stPrice, trendLabel, sortTool, bindSort, rewatch,
-    ideaOpts, PASS_PAUSED, METHOD_PAUSED, REGC, STRAT, leftText, planCard, notifCard, bindPositions, addPosition, copyText };
+    hasPopular, ideaOpts, PASS_PAUSED, METHOD_PAUSED, REGC, STRAT, leftText, planCard, notifCard, bindPositions, addPosition, copyText };
   ctx.home = self.RadarHome(ctx);
   const buy = self.RadarBuy(ctx), mine = self.RadarMine(ctx);
   Object.assign(ctx, { logBuy: buy.logBuy, payFor: buy.payFor, followAs: buy.followAs, buyNotes: buy.buyNotes, methodLists: buy.methodLists, ideaRow: buy.ideaRow });

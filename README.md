@@ -121,8 +121,8 @@ Repot `jontte1208/fut-edge` kör GitHub Actions var 30:e minut och publicerar ti
    (Token måste läggas in igen eftersom det är ett nytt tillägg.)
 
 ### 4. Använd
-1. Öppna **futbin.com/27/popular** en gång om dagen (popularitet vägs in i 24 h).
-2. Öppna **futbin.com/market** när du börjar en session (FUTBIN-index i marknadsläget).
+1. Valfritt: öppna **futbin.com/27/popular** (popularitet vägs in i 24 h). Alla köplistor fungerar utan FUTBIN.
+2. Valfritt: öppna **futbin.com/market** när du börjar en session (FUTBIN-index i marknadsläget).
 3. Öppna dashboarden: **Radar** visar topp 10. Klicka på ett kort för max köp, sälj,
    stresstest, exit och skäl. Klicka på talen för att kopiera.
 4. Gå till konsolen och gör köpet själv. Logga det med **Logga köp** och markera **Sålt** när det sålt.

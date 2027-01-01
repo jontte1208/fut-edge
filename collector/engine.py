@@ -332,7 +332,7 @@ def strategy_slow(s: dict, cfg: dict, adj: dict, popular: bool | None) -> dict:
     out.update({"key": "slow", "label": "SLOW FLIP", "valid": not reasons, "reasons": reasons, "markup": mk,
                 "rule": f"Snipe below market and list at +{mk:,} (hypothesis range); needs ≥{cfg['slow_min_net']:,} net and ≥{cfg['slow_min_roi']:g}% ROI"})
     if popular is None:
-        out["note"] = "not confirmed as popular or meta – open FUTBIN Popular with the extension"
+        out["note"] = "not confirmed as popular or meta"
     return out
 
 

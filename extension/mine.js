@@ -186,17 +186,17 @@
 
     // ---------------------------------------------------------- populärt
     function viewPopular() {
-      const reg = regime(), p = S.pop, m = S.market, open = (url, text) => (Store.inExtension ? `<a class="btn" href="${url}" target="_blank" rel="noopener">${text} ${UI.icon("external")}</a>` : "");
-      const from = Store.inExtension ? "Open the page once, and the extension reads it." : "FUTBIN is read by the Chrome extension on the computer. The mobile page does not have it.";
+      const reg = regime(), p = S.pop, m = S.market;
+      const from = Store.inExtension ? "Optional. All buy lists work without it. If you visit the page on FUTBIN, it shows up here." : "Optional. All buy lists work without it. Only the Chrome extension can show it.";
       const isOld = p && (now() - p.ts) / HOUR > S.settings.popularMaxAgeH;
       const row = it => { const c = cardOf(it.eaId), r = c ? rowFor(c, reg) : null; return `<tr${c ? ` data-id="${c.id}"` : ""}>${who(c, it.name, `#${it.rank} · ${esc(it.version || "")} · ${ext(it.url, "FUTBIN")}`, it.rating)}<td class="l">${r ? sigTag(r.st.signal) : `<span class="mut">${it.eaId ? "no history" : "not matched"}</span>`}</td>
         <td>${fmt(it.price)}</td><td>${c ? fmt(c.price) : "–"}</td><td>${r ? stPrice(r.st, "max_buy", "buyp") : "–"}</td><td>${r ? stPrice(r.st, "sell", "lst") : "–"}</td><td class="hide-m">${r ? fmt(r.st.net) : "–"}</td><td class="hide-m">${r ? r.st.score : "–"}</td></tr>`; };
       const mover = it => { const c = cardOf(it.eaId); return `<tr${c ? ` data-id="${c.id}"` : ""}>${who(c, it.name, ext(it.url, "FUTBIN"), it.rating)}<td>${fmt(it.price)}</td><td>${pct(it.pct)}</td><td class="l">${c ? sigTag(rowFor(c, reg).st.signal) : "–"}</td></tr>`; };
       const movers = (title, list) => panel(title, "FUTBIN Market", list && list.length ? tbl('<th class="l">Player</th><th>Price</th><th>Change</th><th class="l">Signal</th>', list.slice(0, 15).map(mover).join("")) : UI.empty("inbox", "Empty list"));
       return banners() + (m ? `<div class="kpis">${m.indices.map(i => kpi(esc(i.name), i.last, pct(i.change, 2))).join("")}</div>` : "")
-        + panel("FUTBIN Popular", p ? `Read ${minAgo(p.ts)} min ago. Popularity is 20% of the score in All Cards` : "What others are buying", (isOld ? `<p class="foot warn">The list is more than ${S.settings.popularMaxAgeH} h old and is not used in the score. Open FUTBIN Popular again.</p>` : "")
-          + (p ? tbl('<th class="l">Player</th><th class="l">Signal</th><th>FUTBIN price</th><th>Radar price</th><th>Max buy</th><th>Sell</th><th class="hide-m">Net</th><th class="hide-m">Score</th>', p.items.map(row).join("")) : UI.empty("popular", "The list is not loaded", from, open("https://www.futbin.com/27/popular", "Open FUTBIN Popular"))))
-        + (m ? `<div class="duo">${movers("Top gainers", m.gainers)}${movers("Top losers", m.losers)}</div><p class="foot">FUTBIN Market read ${minAgo(m.ts)} min ago. The radar’s own market status is in Market Overview.</p>` : panel("FUTBIN Market", "FUTBIN’s own index, used in the market status", UI.empty("market", "The index is not loaded", from, open("https://www.futbin.com/market", "Open FUTBIN Market"))));
+        + panel("FUTBIN Popular", p ? `Read ${minAgo(p.ts)} min ago. Popularity is 20% of the score in All Cards` : "What others are buying", (isOld ? `<p class="foot warn">The list is more than ${S.settings.popularMaxAgeH} h old and is not used in the score.</p>` : "")
+          + (p ? tbl('<th class="l">Player</th><th class="l">Signal</th><th>FUTBIN price</th><th>Radar price</th><th>Max buy</th><th>Sell</th><th class="hide-m">Net</th><th class="hide-m">Score</th>', p.items.map(row).join("")) : UI.empty("popular", "The list is not loaded", from)))
+        + (m ? `<div class="duo">${movers("Top gainers", m.gainers)}${movers("Top losers", m.losers)}</div><p class="foot">FUTBIN Market read ${minAgo(m.ts)} min ago. The radar’s own market status is in Market Overview.</p>` : panel("FUTBIN Market", "FUTBIN’s own index, used in the market status", UI.empty("market", "The index is not loaded", from)));
     }
 
     // ---------------------------------------------------------- inställningar
