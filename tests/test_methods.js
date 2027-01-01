@@ -100,6 +100,17 @@ t("ett kort som dippat får inget bud, och ett Pass-kort du har tre av byter int
   assert.deepStrictEqual(ids(lists([lazy], {}, own)), [[], [], []]);
 });
 
+t("ett livepris som är lika med radarns räknas inte som en andra mätning", () => {
+  // Valverde 1 jan 2027: 570 000 → 463 000 i en enda mätning, och kopian var redan såld.
+  const flash = { ...dear, price: 463000, prev: 570000, med3: 520000, med24: 540000, peak3h: 559000 };
+  const live = (c, price) => R.withLivePrices({ generated_at: 1000, cards: [c, { id: 99, price: 5000 }] }, { ts: 2000000, prices: { [c.id]: price, 99: 5100 } }).cards.slice(0, 1);
+  const rich = { ...s, budget: 2300000 }, dips = cards => M.lists(cards, rich, [], calm).dips.map(r => r.m);
+  assert.deepStrictEqual(dips([flash]), []);
+  assert.deepStrictEqual(dips(live(flash, 463000)), []);
+  assert.deepStrictEqual(dips(live({ ...flash, prev: 463000 }, 463000)), [463000]);   // höll i två av radarns mätningar
+  assert.deepStrictEqual(dips(live(flash, 464000)), [464000]);                        // en ny mätning på samma nivå
+});
+
 t("dippens köpgräns ryms i taket", () => {
   assert.strictEqual(lists([{ ...dear, price: 498000, prev: 504000, med3: 505000, med24: 540000, peak3h: 545000 }]).dips.length, 0);
 });
@@ -154,6 +165,33 @@ t("billiga kort: priserna kommer från sidan oavsett ordning, och en sida utan s
   const small = { ...cheap, price: 10000, prev: 10000, med3: 10500, med24: 10500, peak3h: 11500 };
   assert.deepStrictEqual(ask(small, [7000, 7000, 7000], Array(12).fill(7900)), []);
   assert.strictEqual(ask(small, [10500, 10500, 10500], Array(12).fill(11750)).length, 1);
+});
+
+const icon = card({ id: 7, group: "Ikoner", price: 130000, prev: 130000, med3: 132000, med24: 140000, peak3h: 150000, lo24: 131000, hi24: 152000, liq: 0.4 });
+t("ikoner vid dygnets botten: bjud 5 % under, lista strax under dygnets topp", () => {
+  const ask = (o = {}, opts) => lists([{ ...icon, ...o }], opts).icons, [r] = ask();
+  assert.deepStrictEqual([r.buyMax, r.sell, r.net, r.buyNow, r.holdH, r.won], [R.roundDown(123500), R.roundDown(147440), R.netProfit(r.buyMax, r.sell), false, 24, null]);
+  assert.ok(r.net / r.buyMax > 0.1, String(r.net));
+  assert.deepStrictEqual(ids(lists([icon])), [[], [], []]);      // bara i ikonlistan
+  for (const bad of [{ group: "Heroes" }, { price: 132000, prev: 132000 }, { prev: 140000 }, { hi24: 143000 }, { lo24: undefined }, { hi24: undefined }, { holo: "pristine" },
+    { price: 99000, prev: 99000, lo24: 99000 }, { price: 200000, prev: 200000, lo24: 200000, hi24: 240000, med3: 201000, med24: 205000 }]) assert.deepStrictEqual(ask(bad), [], JSON.stringify(bad));
+  assert.strictEqual(ask({ trend: -12 }).length, 1);             // trenden gjorde ingen skillnad i omspelningen
+  assert.deepStrictEqual([ask({}, { m24: -2 }), M.lists([icon], { ...s, budget: 150000 }, [], calm).icons], [[], []]);
+  assert.strictEqual(lists([icon], {}, [{ eaId: 7, qty: 1, strategy: "pass", buyPrice: 1, buyTs: now }]).icons.length, 0);
+});
+
+t("ikoner: kortets sida, vunna bud och pågående auktioner räknas som för andra bud", () => {
+  const limit = lists([icon]).icons[0].buyMax, pv = (o, id = 7) => ({ [id]: { bidsTs: now, auctionsTs: now, auctions: [{ ends: now + 3 * 60000, start: 90000, bin: 140000 }], ...o } });
+  const ask = o => lists([icon], { pageVerdicts: pv(o) });
+  assert.deepStrictEqual(ask({ bids: [limit, 129000] }).icons.map(r => r.won), [{ count: 2, under: 1 }]);
+  assert.deepStrictEqual(ask({ bids: [limit] }).auctions.map(r => [r.c.id, r.buyMax, r.auction.start]), [[7, limit, 90000]]);
+  assert.deepStrictEqual([ask({ bids: [128000, 129000, 130000] }).icons, ask({ bids: [128000] }).auctions], [[], []]);
+  assert.deepStrictEqual(["Säljer", "Konkurrens", "Trend"].map(f => ask({ bids: [], fails: [f], failsTs: now }).icons.length), [1, 1, 0]);
+  const wide = { ...icon, id: 8, hi24: 170000 };
+  assert.deepStrictEqual(lists([icon, wide]).icons.map(r => r.c.id), [8, 7]);
+  assert.deepStrictEqual(lists([wide, icon], { pageVerdicts: pv({ bids: [limit] }) }).icons.map(r => r.c.id), [7, 8]);
+  const advice = M.adviceWithMethods({ verdict: "AVSTA" }, icon, s, [], calm);
+  assert.deepStrictEqual([advice.verdict, advice.method, advice.from, advice.buyMax], ["BEVAKA", "icon", "Ikoner", limit]);
 });
 
 t("en auktion med oklar sluttid går att köpa men inte att bjuda på", () => {

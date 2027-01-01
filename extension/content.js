@@ -354,7 +354,7 @@
     for (const { a, id } of tiles()) {
       const v = advice.get(id), buy = v && !v.risk && F.BUY[v.verdict], old = a.querySelector(".fe-tag");
       if (!buy) { if (old) old.remove(); continue; }
-      const [verb, color, back] = buy, label = v.method === "bid" ? "BUD" : verb, text = `${R.isPopular(byId.get(id)) ? "★ " : ""}${label} ≤ ${fmt(v.buyMax)}`;
+      const [verb, color, back] = buy, label = v.method === "bid" || v.method === "icon" ? "BUD" : verb, text = `${R.isPopular(byId.get(id)) ? "★ " : ""}${label} ≤ ${fmt(v.buyMax)}`;
       if (old && old.textContent === text) continue;
       const tag = old || document.createElement("span");
       if (!old) {

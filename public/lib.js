@@ -402,7 +402,8 @@
   // 5 minuter gick bara 77 % av korten att köpa. 2 % under dök upp inom 5 minuter i 14 % av fallen, 5 % under i 3 %.
   // Priset som hållit i två mätningar: det högsta av priset nu (m) och mätningen före. Är det högre än köpgränsen var
   // kortet oftast en enda billig listning som redan är såld (Pass 22–29 dec 2026: 4 av 5 var borta vid nästa mätning).
-  const steadyPrice = (c, m) => Math.max(m, m === c.price ? c.radar_price ?? c.prev ?? m : c.price);
+  // Ett livepris som är lika med radarns är ingen ny mätning: då gäller radarns förra pris (prev).
+  const steadyPrice = (c, m) => Math.max(m, m !== c.price ? c.price : c.radar_price != null && c.radar_price !== m ? c.radar_price : c.prev ?? m);
   // Köpgränsen på ett kort som går att köpa nu: högst 1 % över priset nu, så att den inte ligger över marknaden.
   const MARKET_SLACK = 1.01;
   const marketLimit = (c, m) => Math.min(steadyPrice(c, m), Math.max(m, roundDown(m * MARKET_SLACK)));
